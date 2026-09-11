@@ -1,0 +1,322 @@
+"""Unit tests for Dynamic CIM Loader."""
+
+from typing import Any
+import pytest
+
+from p_swamp.cim.cim_loader import (
+    CIMRepository,
+    DynamicCIMObject,
+    LazyObject,
+    LazyList,
+    debug_object,
+)
+
+
+class MockCIMDB:
+    """Mock triplestore responding to SPARQL queries with in-memory graph triples."""
+
+    def __init__(
+        self,
+        triples: list[tuple[str, str, Any]],
+        ontology: list[tuple[str, str, str]] | None = None,
+    ):
+        self.triples = triples
+        self.ontology = ontology or []
+        self.query_log: list[str] = []
+
+    def execute(self, sparql: str) -> dict[str, Any]:
+        self.query_log.append(sparql)
+        normalized = " ".join(sparql.split())
+
+        # 1. Lookup by mRID: SELECT ?s WHERE { ?s ?p "..." . } LIMIT 1
+        if "LIMIT 1" in normalized and "SELECT ?s" in normalized:
+            for s, p, o in self.triples:
+                if f'"{o}"' in sparql:
+                    return {"results": {"bindings": [{"s": {"value": s}}]}}
+            return {"results": {"bindings": []}}
+
+        # 2. Get rdf:type: SELECT ?type WHERE { <uri> ... ?type . }
+        if "SELECT ?type" in normalized:
+            for s, p, o in self.triples:
+                if (
+                    p == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+                    and f"<{s}>" in sparql
+                ):
+                    return {"results": {"bindings": [{"type": {"value": o}}]}}
+            return {"results": {"bindings": []}}
+
+        # 3. Schema domain/range query: SELECT ?property ?range
+        if "SELECT ?property ?range" in normalized:
+            bindings = []
+            for prop, domain, rng in self.ontology:
+                if f"<{domain}>" in sparql:
+                    row = {"property": {"value": prop}}
+                    if rng:
+                        row["range"] = {"value": rng}
+                    bindings.append(row)
+            return {"results": {"bindings": bindings}}
+
+        # 4. Inheritance subClassOf: SELECT ?parent
+        if "SELECT ?parent" in normalized:
+            bindings = []
+            for s, p, o in self.ontology:
+                if (
+                    p == "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+                    and f"<{s}>" in sparql
+                ):
+                    bindings.append({"parent": {"value": o}})
+            return {"results": {"bindings": bindings}}
+
+        # 5. Forward instance query: SELECT ?p ?o WHERE { <uri> ?p ?o . }
+        if "SELECT ?p ?o" in normalized:
+            bindings = []
+            for s, p, o in self.triples:
+                if f"<{s}>" in sparql:
+                    bindings.append({"p": {"value": p}, "o": {"value": str(o)}})
+            return {"results": {"bindings": bindings}}
+
+        # 6. Reverse instance query: SELECT ?s ?p ?type WHERE { ?s ?p <uri> . ... }
+        if "SELECT ?s ?p" in normalized:
+            bindings = []
+            for s, p, o in self.triples:
+                if f"<{o}>" in sparql:
+                    row = {"s": {"value": s}, "p": {"value": p}}
+                    s_types = [
+                        t_o
+                        for t_s, t_p, t_o in self.triples
+                        if t_s == s
+                        and t_p == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+                    ]
+                    if s_types:
+                        row["type"] = {"value": s_types[0]}
+                    bindings.append(row)
+            return {"results": {"bindings": bindings}}
+
+        return {"results": {"bindings": []}}
+
+
+@pytest.fixture
+def sample_cim_data():
+    """Graph with an ACLineSegment, 2 Terminals, Location, and 2 PositionPoints."""
+    RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    CIM = "http://iec.ch/TC57/CIM100#"
+
+    triples = [
+        # Line
+        ("http://grid/Line_1", RDF_TYPE, f"{CIM}ACLineSegment"),
+        ("http://grid/Line_1", f"{CIM}IdentifiedObject.mRID", "LINE-NIDAROS-STJORDAL"),
+        ("http://grid/Line_1", f"{CIM}IdentifiedObject.name", "LINE-NIDAROS-STJORDAL"),
+        ("http://grid/Line_1", f"{CIM}Conductor.r", "0.052"),
+        ("http://grid/Line_1", f"{CIM}Conductor.x", "0.145"),
+        (
+            "http://grid/Line_1",
+            f"{CIM}PowerSystemResource.Location",
+            "http://grid/Loc_1",
+        ),
+        # Location
+        ("http://grid/Loc_1", RDF_TYPE, f"{CIM}Location"),
+        ("http://grid/Loc_1", f"{CIM}IdentifiedObject.mRID", "LOC-1"),
+        ("http://grid/Loc_1", f"{CIM}IdentifiedObject.name", "Line1_Location"),
+        # Position points for Location
+        ("http://grid/Point_1", RDF_TYPE, f"{CIM}PositionPoint"),
+        ("http://grid/Point_1", f"{CIM}PositionPoint.Location", "http://grid/Loc_1"),
+        ("http://grid/Point_1", f"{CIM}PositionPoint.xPosition", "10.45"),
+        ("http://grid/Point_1", f"{CIM}PositionPoint.yPosition", "63.42"),
+        ("http://grid/Point_1", f"{CIM}PositionPoint.sequenceNumber", "1"),
+        ("http://grid/Point_2", RDF_TYPE, f"{CIM}PositionPoint"),
+        ("http://grid/Point_2", f"{CIM}PositionPoint.Location", "http://grid/Loc_1"),
+        ("http://grid/Point_2", f"{CIM}PositionPoint.xPosition", "10.89"),
+        ("http://grid/Point_2", f"{CIM}PositionPoint.yPosition", "63.48"),
+        ("http://grid/Point_2", f"{CIM}PositionPoint.sequenceNumber", "2"),
+        # Terminals pointing to Line
+        ("http://grid/Term_1", RDF_TYPE, f"{CIM}Terminal"),
+        ("http://grid/Term_1", f"{CIM}IdentifiedObject.mRID", "TERM-1"),
+        ("http://grid/Term_1", f"{CIM}IdentifiedObject.name", "Line1_T1"),
+        (
+            "http://grid/Term_1",
+            f"{CIM}Terminal.ConductingEquipment",
+            "http://grid/Line_1",
+        ),
+        ("http://grid/Term_1", f"{CIM}Terminal.ConnectivityNode", "http://grid/CN_1"),
+        ("http://grid/Term_2", RDF_TYPE, f"{CIM}Terminal"),
+        ("http://grid/Term_2", f"{CIM}IdentifiedObject.mRID", "TERM-2"),
+        ("http://grid/Term_2", f"{CIM}IdentifiedObject.name", "Line1_T2"),
+        (
+            "http://grid/Term_2",
+            f"{CIM}Terminal.ConductingEquipment",
+            "http://grid/Line_1",
+        ),
+        ("http://grid/Term_2", f"{CIM}Terminal.ConnectivityNode", "http://grid/CN_2"),
+        # ConnectivityNodes
+        ("http://grid/CN_1", RDF_TYPE, f"{CIM}ConnectivityNode"),
+        ("http://grid/CN_1", f"{CIM}IdentifiedObject.name", "NIDAROS_BUS"),
+        ("http://grid/CN_2", RDF_TYPE, f"{CIM}ConnectivityNode"),
+        ("http://grid/CN_2", f"{CIM}IdentifiedObject.name", "STJORDAL_BUS"),
+    ]
+    return triples
+
+
+def test_missing_ontology_model_generation(sample_cim_data):
+    """Test that when ontology is missing, models are dynamically generated from discovered attributes."""
+    db = MockCIMDB(triples=sample_cim_data, ontology=[])  # Empty ontology
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+
+    assert line is not None
+    assert isinstance(line, DynamicCIMObject)
+    assert line.__class__.__name__ == "ACLineSegment"
+    assert line.mRID == "LINE-NIDAROS-STJORDAL"
+    assert line.name == "LINE-NIDAROS-STJORDAL"
+    assert line.r == 0.052
+    assert line.x == 0.145
+
+
+def test_lazy_loading_only_on_access(sample_cim_data):
+    """Test that linked objects are only loaded when their attributes are accessed."""
+    db = MockCIMDB(triples=sample_cim_data, ontology=[])
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+
+    # Location should be a LazyObject and not loaded yet
+    assert isinstance(line.Location, LazyObject)
+    assert line.Location._cached is None
+
+    queries_before = len(db.query_log)
+
+    # Accessing an attribute on Location triggers its loading
+    loc_name = line.Location.name
+    assert loc_name == "Line1_Location"
+    assert line.Location._cached is not None
+    assert len(db.query_log) > queries_before
+
+
+def test_reverse_relationships_terminals_and_positions(sample_cim_data):
+    """Test that reverse relationships (Terminals of ACLineSegment, PositionPoints of Location) are resolved."""
+    db = MockCIMDB(triples=sample_cim_data, ontology=[])
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+
+    # line.Terminals should be a LazyList with 2 terminals
+    assert isinstance(line.Terminals, LazyList)
+    assert len(line.Terminals) == 2
+
+    # Access first terminal
+    t1 = line.Terminals[0]
+    assert t1.name == "Line1_T1"
+    assert t1.ConductingEquipment.name == "LINE-NIDAROS-STJORDAL"
+
+    # Terminal.ConnectivityNode
+    cn1 = t1.ConnectivityNode
+    assert cn1.name == "NIDAROS_BUS"
+
+    # Check Location PositionPoints
+    loc = line.Location
+    assert len(loc.PositionPoints) == 2
+    pt1 = loc.PositionPoints[0]
+    assert pt1.xPosition == 10.45 or pt1.x == 10.45
+    assert pt1.yPosition == 63.42 or pt1.y == 63.42
+    assert pt1.sequenceNumber == 1 or pt1.seq == 1
+
+
+def test_case_insensitivity_and_aliases(sample_cim_data):
+    """Test accessing attributes case-insensitively and via singular/plural aliases."""
+    db = MockCIMDB(triples=sample_cim_data, ontology=[])
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+
+    assert line.mrid == "LINE-NIDAROS-STJORDAL"
+    assert line.location.name == "Line1_Location"
+    assert len(line.Terminal) == 2
+    assert line.Terminal[0].name == "Line1_T1"
+
+    loc = line.Location
+    pts = loc.points
+    assert len(pts) == 2
+    assert pts[0].x == 10.45
+    assert pts[0].y == 63.42
+
+
+def test_ontology_schema_discovery(sample_cim_data):
+    """Test when RDFS ontology is present in the database."""
+    CIM = "http://iec.ch/TC57/CIM100#"
+    RDFS_SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    XSD_FLOAT = "http://www.w3.org/2001/XMLSchema#float"
+    XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+
+    ontology = [
+        (f"{CIM}ACLineSegment", RDFS_SUBCLASS, f"{CIM}Conductor"),
+        (f"{CIM}Conductor", RDFS_SUBCLASS, f"{CIM}ConductingEquipment"),
+        (f"{CIM}ConductingEquipment", RDFS_SUBCLASS, f"{CIM}Equipment"),
+        (f"{CIM}Equipment", RDFS_SUBCLASS, f"{CIM}PowerSystemResource"),
+        (f"{CIM}PowerSystemResource", RDFS_SUBCLASS, f"{CIM}IdentifiedObject"),
+        (f"{CIM}Conductor.r", f"{CIM}Conductor", XSD_FLOAT),
+        (f"{CIM}Conductor.x", f"{CIM}Conductor", XSD_FLOAT),
+        (f"{CIM}IdentifiedObject.name", f"{CIM}IdentifiedObject", XSD_STRING),
+        (f"{CIM}IdentifiedObject.mRID", f"{CIM}IdentifiedObject", XSD_STRING),
+    ]
+
+    db = MockCIMDB(triples=sample_cim_data, ontology=ontology)
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+    assert line.name == "LINE-NIDAROS-STJORDAL"
+    assert line.r == 0.052
+    assert line.x == 0.145
+    assert "r" in line.__class__.model_fields
+    assert "name" in line.__class__.model_fields
+
+
+def test_circular_reference_and_caching(sample_cim_data):
+    """Test that circular references don't cause infinite loops and re-use cache."""
+    db = MockCIMDB(triples=sample_cim_data, ontology=[])
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+    t1 = line.Terminals[0]
+    # t1.ConductingEquipment resolves to the identical cached line object
+    assert t1.ConductingEquipment == line
+    assert t1.ConductingEquipment.load() is line
+    assert t1.ConductingEquipment.Terminals[0] is t1
+
+
+def test_lazy_list_slicing_and_calling(sample_cim_data):
+    """Test slicing, explicit calling, and debug representation on LazyList."""
+    db = MockCIMDB(triples=sample_cim_data, ontology=[])
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+    terminals = line.Terminals
+
+    # Slice
+    sliced = terminals[0:1]
+    assert len(sliced) == 1
+    assert sliced[0].name == "Line1_T1"
+
+    # Call
+    all_terminals = terminals()
+    assert isinstance(all_terminals, list)
+    assert len(all_terminals) == 2
+
+    # Debug helper
+    debug_object(line)
+
+
+def test_no_duplicate_reverse_keys_in_model_dump(sample_cim_data):
+    """Test that reverse relationships use only canonical plural names in model_dump without duplication."""
+    db = MockCIMDB(triples=sample_cim_data, ontology=[])
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+    dump = line.model_dump()
+
+    # Should contain 'Terminals', but not duplicate 'Terminal' in dict keys
+    assert "Terminals" in dump
+    assert "Terminal" not in dump
+
+    # But attribute access works for both
+    assert line.Terminals is not None
+    assert line.Terminal is not None
