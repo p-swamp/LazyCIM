@@ -1,0 +1,441 @@
+"""SPARQL graph repository and dynamic CIM instance loader."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from p_swamp.cim.constants import (
+    RDF_TYPE,
+    RDFS_DOMAIN,
+    RDFS_RANGE,
+    RDFS_SUBCLASS_OF,
+    XSD_TYPE_MAP,
+)
+from p_swamp.cim.lazy import LazyList, LazyObject
+from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
+
+
+class CIMRepository:
+    """Client repository for loading and introspecting CIM models from a SPARQL database.
+
+    Attributes and linked relationships are lazily resolved upon property access.
+    If the ontology is missing from the database, models are dynamically generated
+    and expanded based on the discovered instance attributes.
+
+    Parameters
+    ----------
+    cim_db : Any
+        A database connection interface providing an `execute(sparql: str)` method.
+    """
+
+    def __init__(self, cim_db: Any) -> None:
+        self.db = cim_db
+        self.models = DynamicModelFactory()
+        self.schema_cache: dict[str, dict[str, type]] = {}
+        self.object_cache: dict[str, DynamicCIMObject] = {}
+
+    # ======================================================
+    # Public API
+    # ======================================================
+
+    def from_mRID(self, mrid: str) -> DynamicCIMObject:
+        """Fetch a CIM object by its unique Master Resource Identifier (`mRID`).
+
+        Parameters
+        ----------
+        mrid : str
+            The unique identifier string of the CIM entity.
+
+        Returns
+        -------
+        DynamicCIMObject
+            The dynamically constructed CIM object instance.
+
+        Raises
+        ------
+        ValueError
+            If no matching entity with the specified `mRID` is found.
+        """
+        if mrid in self.object_cache:
+            return self.object_cache[mrid]
+
+        uri = self._uri_from_mrid(mrid)
+        if uri is None:
+            raise ValueError(f"Could not find object with mRID={mrid}")
+
+        return self.from_uri(uri)
+
+    def from_uri(self, uri: str) -> DynamicCIMObject:
+        """Fetch a CIM object by its full RDF URI.
+
+        Parameters
+        ----------
+        uri : str
+            The RDF resource URI.
+
+        Returns
+        -------
+        DynamicCIMObject
+            The dynamically constructed CIM object instance.
+        """
+        if uri in self.object_cache:
+            return self.object_cache[uri]
+
+        try:
+            rdf_type = self._get_rdf_type(uri)
+            class_name = (
+                rdf_type.split("#")[-1] if "#" in rdf_type else rdf_type.split("/")[-1]
+            )
+        except (ValueError, KeyError):
+            rdf_type = None
+            class_name = "DynamicCIMObject"
+
+        # 1. Discover schema from ontology if present
+        schema = self._get_schema(rdf_type) if rdf_type else {}
+
+        # 2. Load instance attributes (both forward and reverse links)
+        values = self._load_instance(uri)
+
+        # 3. Augment schema based on discovered attributes if ontology is missing or incomplete
+        for field_name, value in values.items():
+            if field_name not in schema:
+                schema[field_name] = self._infer_python_type(value)
+
+        # 4. Create or fetch dynamic Pydantic model
+        model_cls = self.models.get_or_create(class_name, schema)
+
+        # 5. Instantiate and validate
+        obj = model_cls.model_validate(values)
+        obj._repo = self
+        obj._uri = uri
+
+        self.object_cache[uri] = obj
+        mrid = getattr(obj, "mRID", None)
+        if mrid:
+            self.object_cache[mrid] = obj
+
+        return obj
+
+    # ======================================================
+    # Query wrapper
+    # ======================================================
+
+    def _query(self, sparql: str) -> list[dict[str, str]]:
+        """Execute a SPARQL query and normalize result bindings into a list of string dicts."""
+        result = self.db.execute(sparql)
+
+        if isinstance(result, list):
+            return result
+
+        bindings = result.get("results", {}).get("bindings", [])
+        rows: list[dict[str, str]] = []
+
+        for row in bindings:
+            normalized: dict[str, str] = {}
+            for key, value in row.items():
+                if isinstance(value, dict) and "value" in value:
+                    normalized[key] = value["value"]
+                else:
+                    normalized[key] = str(value)
+            rows.append(normalized)
+
+        return rows
+
+    # ======================================================
+    # Helpers
+    # ======================================================
+
+    @staticmethod
+    def _cim_property_name(uri: str) -> str:
+        """Extract the local property name from a predicate URI."""
+        name = uri.split("#")[-1] if "#" in uri else uri.split("/")[-1]
+        if "." in name:
+            name = name.split(".")[-1]
+        return name
+
+    @staticmethod
+    def _looks_like_uri(value: Any) -> bool:
+        """Check if a value looks like a URI or URN."""
+        if not isinstance(value, str):
+            return False
+        return value.startswith(("http:", "https:", "urn:"))
+
+    @staticmethod
+    def _coerce_literal(value: Any) -> Any:
+        """Coerce RDF string literals to native Python bool, int, or float when possible."""
+        if not isinstance(value, str):
+            return value
+
+        lower = value.lower()
+        if lower == "true":
+            return True
+        if lower == "false":
+            return False
+
+        try:
+            if "." in value or "e" in lower:
+                return float(value)
+            return int(value)
+        except (ValueError, TypeError):
+            return value
+
+    def _python_type(self, range_uri: str | None) -> type:
+        """Map XSD datatype URI to corresponding Python primitive type."""
+        if range_uri is None:
+            return Any
+        return XSD_TYPE_MAP.get(range_uri, Any)
+
+    @staticmethod
+    def _infer_python_type(value: Any) -> type:
+        """Infer basic Python type from an instance value."""
+        if isinstance(value, bool):
+            return bool
+        if isinstance(value, int):
+            return int
+        if isinstance(value, float):
+            return float
+        if isinstance(value, str):
+            return str
+        if isinstance(value, (LazyObject, LazyList)):
+            return Any
+        if isinstance(value, list):
+            return list
+        if isinstance(value, dict):
+            return dict
+        return Any
+
+    @staticmethod
+    def _pluralize(name: str) -> str:
+        """Compute canonical English plural for a CIM class name."""
+        if name.endswith(("s", "x", "ch", "sh")):
+            return f"{name}es"
+        if name.endswith("y") and not name.endswith(("ay", "ey", "oy", "uy")):
+            return f"{name[:-1]}ies"
+        return f"{name}s"
+
+    # ======================================================
+    # Lookup by MRID
+    # ======================================================
+
+    def _uri_from_mrid(self, mrid: str) -> str | None:
+        """Find the subject URI for a given mRID literal."""
+        query = f"""
+        SELECT ?s
+        WHERE {{
+            ?s ?p "{mrid}" .
+        }}
+        LIMIT 1
+        """
+        rows = self._query(query)
+        if rows:
+            return rows[0]["s"]
+
+        # Fallback with STR comparison for typed literals
+        query_fallback = f"""
+        SELECT ?s
+        WHERE {{
+            ?s ?p ?val .
+            FILTER(STR(?val) = "{mrid}")
+        }}
+        LIMIT 1
+        """
+        rows = self._query(query_fallback)
+        if rows:
+            return rows[0]["s"]
+
+        return None
+
+    # ======================================================
+    # RDF Type
+    # ======================================================
+
+    def _get_rdf_type(self, uri: str) -> str:
+        """Get the primary rdf:type URI for a given resource."""
+        query = f"""
+        SELECT ?type
+        WHERE {{
+            <{uri}> <{RDF_TYPE}> ?type .
+        }}
+        """
+        rows = self._query(query)
+        if not rows:
+            query_alt = f"""
+            SELECT ?type
+            WHERE {{
+                <{uri}> a ?type .
+            }}
+            """
+            rows = self._query(query_alt)
+
+        if not rows:
+            raise ValueError(f"No rdf:type found for {uri}")
+
+        types = [r["type"] for r in rows if "type" in r]
+        # Filter out root OWL/RDFS generic types if a more specific CIM type exists
+        meaningful_types = [
+            t
+            for t in types
+            if not t.endswith(("#Thing", "#Resource", "/Thing", "/Resource"))
+        ]
+        return meaningful_types[0] if meaningful_types else types[0]
+
+    # ======================================================
+    # Schema Discovery
+    # ======================================================
+
+    def _get_schema(self, rdf_type: str) -> dict[str, type]:
+        """Discover property names and types for an RDF type via ontology domain/range."""
+        if rdf_type in self.schema_cache:
+            return self.schema_cache[rdf_type]
+
+        schema: dict[str, type] = {"mRID": str}
+
+        try:
+            for cls in self._inheritance_chain(rdf_type):
+                query = f"""
+                SELECT ?property ?range
+                WHERE {{
+                    ?property <{RDFS_DOMAIN}> <{cls}> .
+                    OPTIONAL {{
+                        ?property <{RDFS_RANGE}> ?range .
+                    }}
+                }}
+                """
+                rows = self._query(query)
+                for row in rows:
+                    property_uri = row.get("property")
+                    if not property_uri:
+                        continue
+                    field_name = self._cim_property_name(property_uri)
+                    field_type = self._python_type(row.get("range"))
+                    schema[field_name] = field_type
+        except (ValueError, KeyError):
+            pass
+
+        self.schema_cache[rdf_type] = schema
+        return schema
+
+    # ======================================================
+    # Inheritance Discovery
+    # ======================================================
+
+    def _inheritance_chain(self, rdf_type: str) -> list[str]:
+        """Discover the full rdfs:subClassOf inheritance hierarchy for an RDF class."""
+        chain = [rdf_type]
+        try:
+            query = f"""
+            SELECT ?parent
+            WHERE {{
+                 <{rdf_type}> <{RDFS_SUBCLASS_OF}> ?parent .
+            }}
+            """
+            rows = self._query(query)
+            for row in rows:
+                parent = row.get("parent")
+                if parent and parent not in chain:
+                    chain.extend(self._inheritance_chain(parent))
+        except (ValueError, KeyError):
+            pass
+        return list(dict.fromkeys(chain))
+
+    # ======================================================
+    # Instance Loading
+    # ======================================================
+
+    def _load_instance(self, uri: str) -> dict[str, Any]:
+        """Load direct outgoing and incoming CIM links for a resource."""
+        result: dict[str, Any] = {}
+
+        # 1. Forward properties: <uri> ?p ?o
+        forward_query = f"""
+        SELECT ?p ?o
+        WHERE {{
+            <{uri}> ?p ?o .
+        }}
+        """
+        forward_rows = self._query(forward_query)
+        references: dict[str, list[str]] = {}
+
+        for row in forward_rows:
+            p = row.get("p")
+            o = row.get("o")
+            if not p or o is None or p == RDF_TYPE:
+                continue
+
+            field_name = self._cim_property_name(p)
+
+            if self._looks_like_uri(o):
+                references.setdefault(field_name, []).append(o)
+            else:
+                result[field_name] = self._coerce_literal(o)
+
+        for field_name, values in references.items():
+            if len(values) == 1:
+                result[field_name] = LazyObject(self, values[0])
+            else:
+                result[field_name] = LazyList(self, values)
+
+        # 2. Reverse properties: ?s ?p <uri> (e.g. Terminal.ConductingEquipment)
+        reverse_query = f"""
+        SELECT ?s ?p ?type
+        WHERE {{
+            ?s ?p <{uri}> .
+            OPTIONAL {{
+                ?s <{RDF_TYPE}> ?type .
+            }}
+        }}
+        """
+        try:
+            reverse_rows = self._query(reverse_query)
+        except (ValueError, KeyError):
+            reverse_rows = []
+
+        reverse_references: dict[str, list[str]] = {}
+
+        for row in reverse_rows:
+            s = row.get("s")
+            p = row.get("p")
+            t = row.get("type")
+            if not s or not p or p == RDF_TYPE:
+                continue
+
+            # Derive canonical plural name for reverse collection
+            p_name = p.split("#")[-1] if "#" in p else p.split("/")[-1]
+            if "." in p_name:
+                source_class = p_name.split(".")[0]
+            elif t:
+                source_class = t.split("#")[-1] if "#" in t else t.split("/")[-1]
+            else:
+                source_class = p_name
+
+            canonical_plural = self._pluralize(source_class)
+
+            if s not in reverse_references.setdefault(canonical_plural, []):
+                reverse_references[canonical_plural].append(s)
+
+        for field_name, uris in reverse_references.items():
+            if field_name not in result:
+                result[field_name] = LazyList(self, uris)
+
+        return result
+
+
+def debug_object(obj: Any) -> None:
+    """Print an inspection summary of a DynamicCIMObject and its lazy fields."""
+    print(f"\n{obj.__class__.__name__}")
+    fields: dict[str, Any] = {}
+    if hasattr(obj, "__dict__"):
+        fields.update(obj.__dict__)
+    if hasattr(obj, "__pydantic_extra__") and obj.__pydantic_extra__:
+        fields.update(obj.__pydantic_extra__)
+
+    for k, v in fields.items():
+        if k.startswith("_"):
+            continue
+        if isinstance(v, LazyObject):
+            state = "LAZY" if v._cached is None else "LOADED"
+        elif isinstance(v, LazyList):
+            state = "LAZY_LIST"
+        else:
+            state = "LOADED"
+        print(f"{k:30} {state:12} {v}")

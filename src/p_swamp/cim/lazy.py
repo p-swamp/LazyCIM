@@ -1,0 +1,129 @@
+"""Lazy proxy evaluation containers for linked CIM resources."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Union
+
+if TYPE_CHECKING:
+    from p_swamp.cim.models import DynamicCIMObject
+    from p_swamp.cim.repository import CIMRepository
+
+
+class LazyObject:
+    """A lazy proxy that loads the linked CIM object from repository on attribute access.
+
+    This avoids upfront traversal of graph links and circular query recursion.
+    The linked object is retrieved via SPARQL only when an attribute is accessed or
+    when the proxy is explicitly loaded via :meth:`load` or `()`.
+
+    Parameters
+    ----------
+    repo : CIMRepository
+        The repository used to fetch the target object when requested.
+    target_uri : str
+        The full RDF URI of the target CIM entity.
+    """
+
+    def __init__(self, repo: CIMRepository, target_uri: str) -> None:
+        self._repo = repo
+        self._target_uri = target_uri
+        self._cached: DynamicCIMObject | None = None
+
+    def load(self) -> DynamicCIMObject:
+        """Resolve and return the underlying CIM object from the repository.
+
+        Returns
+        -------
+        DynamicCIMObject
+            The loaded CIM object instance.
+        """
+        if self._cached is None:
+            self._cached = self._repo.from_uri(self._target_uri)
+        return self._cached
+
+    def __getattr__(self, item: str) -> Any:
+        if item.startswith("_"):
+            raise AttributeError(item)
+        return getattr(self.load(), item)
+
+    def __setattr__(self, key: str, value: Any) -> None:
+        if key.startswith("_"):
+            super().__setattr__(key, value)
+        else:
+            setattr(self.load(), key, value)
+
+    def __call__(self) -> DynamicCIMObject:
+        return self.load()
+
+    def __repr__(self) -> str:
+        if self._cached is not None:
+            return repr(self._cached)
+        return f"<LazyObject uri={self._target_uri}>"
+
+    def __str__(self) -> str:
+        if self._cached is not None:
+            return str(self._cached)
+        return f"<LazyObject uri={self._target_uri}>"
+
+    def __dir__(self) -> list[str]:
+        return dir(self.load())
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, LazyObject):
+            return self._target_uri == other._target_uri
+        if self._cached is not None:
+            return self._cached == other
+        if hasattr(other, "uri"):
+            return self._target_uri == other.uri
+        return False
+
+
+class LazyList:
+    """A lazy collection of CIM objects that resolves elements on demand.
+
+    Elements are indexed and fetched individually on request, preventing bulk
+    SPARQL loading of linked lists (such as terminals or position points) until needed.
+
+    Parameters
+    ----------
+    repo : CIMRepository
+        The repository used to fetch entities when elements are accessed.
+    uris : list[str]
+        Ordered list of target RDF URIs.
+    """
+
+    def __init__(self, repo: CIMRepository, uris: list[str]) -> None:
+        self._repo = repo
+        self._uris = list(uris)
+        self._cached: list[DynamicCIMObject | None] = [None] * len(self._uris)
+
+    def __getitem__(self, item: Union[int, slice]) -> Any:
+        if isinstance(item, slice):
+            return [self[i] for i in range(*item.indices(len(self._uris)))]
+        if self._cached[item] is None:
+            self._cached[item] = self._repo.from_uri(self._uris[item])
+        return self._cached[item]
+
+    def __iter__(self):
+        for i in range(len(self._uris)):
+            yield self[i]
+
+    def __len__(self) -> int:
+        return len(self._uris)
+
+    def __call__(self) -> list[DynamicCIMObject]:
+        """Convert the entire lazy sequence into a fully resolved Python list."""
+        return list(self)
+
+    def __repr__(self) -> str:
+        return f"<LazyList count={len(self._uris)}>"
+
+    def __str__(self) -> str:
+        return f"<LazyList count={len(self._uris)}>"
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, LazyList):
+            return self._uris == other._uris
+        if isinstance(other, list):
+            return list(self) == other
+        return False
