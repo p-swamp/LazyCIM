@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from loguru import logger
@@ -15,6 +16,10 @@ from p_swamp.cim.constants import (
 )
 from p_swamp.cim.lazy import LazyList, LazyObject
 from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
+
+# Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
+# such as RDFStore that emit file:// resource URIs are still treated as references.
+_URI_SCHEME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
 
 class CIMRepository:
@@ -210,10 +215,12 @@ class CIMRepository:
 
     @staticmethod
     def _looks_like_uri(value: Any) -> bool:
-        """Check if a value looks like a URI or URN."""
+        """Check if a value looks like a URI or URN reference (any scheme, not just http/https)."""
         if not isinstance(value, str):
             return False
-        return value.startswith(("http:", "https:", "urn:"))
+        if value.startswith("urn:"):
+            return True
+        return bool(_URI_SCHEME_PATTERN.match(value))
 
     @staticmethod
     def _coerce_literal(value: Any) -> Any:
