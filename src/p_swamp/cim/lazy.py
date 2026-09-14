@@ -127,3 +127,10 @@ class LazyList:
         if isinstance(other, list):
             return list(self) == other
         return False
+
+    def load(self) -> list[DynamicCIMObject]:
+        """Force loading of all elements in the lazy list."""
+        for i in range(len(self._uris)):
+            if self._cached[i] is None:
+                self._cached[i] = self._repo.from_uri(self._uris[i])
+        return self._cached

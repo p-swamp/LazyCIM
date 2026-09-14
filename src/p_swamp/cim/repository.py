@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from loguru import logger
+
 from p_swamp.cim.constants import (
     RDF_TYPE,
     RDFS_DOMAIN,
@@ -79,6 +81,7 @@ class CIMRepository:
             The dynamically constructed CIM object instance.
         """
         if uri in self.object_cache:
+            logger.trace("Returning cached object for URI {uri}", uri=uri)
             return self.object_cache[uri]
 
         try:
@@ -86,20 +89,66 @@ class CIMRepository:
             class_name = (
                 rdf_type.split("#")[-1] if "#" in rdf_type else rdf_type.split("/")[-1]
             )
+            logger.trace(
+                "Resolved RDF type for {uri}: {rdf_type} -> class {class_name}",
+                uri=uri,
+                rdf_type=rdf_type,
+                class_name=class_name,
+            )
         except (ValueError, KeyError):
             rdf_type = None
             class_name = "DynamicCIMObject"
+            logger.trace(
+                "No RDF type available for {uri}; falling back to generic DynamicCIMObject",
+                uri=uri,
+            )
 
         # 1. Discover schema from ontology if present
         schema = self._get_schema(rdf_type) if rdf_type else {}
+        schema_source = (
+            "ontology"
+            if schema and (rdf_type and rdf_type in self.schema_cache)
+            else "discovered"
+        )
+        if rdf_type:
+            logger.trace(
+                "Schema source for {class_name} ({uri}) is {source}: {fields}",
+                class_name=class_name,
+                uri=uri,
+                source=schema_source,
+                fields=sorted(schema),
+            )
+        else:
+            logger.trace(
+                "Schema source for {class_name} ({uri}) is {source}: {fields}",
+                class_name=class_name,
+                uri=uri,
+                source="empty",
+                fields=sorted(schema),
+            )
 
         # 2. Load instance attributes (both forward and reverse links)
         values = self._load_instance(uri)
+        logger.trace(
+            "Discovered {count} instance fields for {class_name} ({uri})",
+            count=len(values),
+            class_name=class_name,
+            uri=uri,
+        )
 
         # 3. Augment schema based on discovered attributes if ontology is missing or incomplete
+        new_fields = []
         for field_name, value in values.items():
             if field_name not in schema:
                 schema[field_name] = self._infer_python_type(value)
+                new_fields.append(field_name)
+
+        if new_fields:
+            logger.trace(
+                "Ontology schema incomplete for {class_name}; added discovered fields: {fields}",
+                class_name=class_name,
+                fields=new_fields,
+            )
 
         # 4. Create or fetch dynamic Pydantic model
         model_cls = self.models.get_or_create(class_name, schema)
@@ -108,6 +157,12 @@ class CIMRepository:
         obj = model_cls.model_validate(values)
         obj._repo = self
         obj._uri = uri
+        logger.trace(
+            "Validated object {class_name} for {uri} with {field_count} values",
+            class_name=class_name,
+            uri=uri,
+            field_count=len(values),
+        )
 
         self.object_cache[uri] = obj
         mrid = getattr(obj, "mRID", None)
@@ -286,6 +341,11 @@ class CIMRepository:
     def _get_schema(self, rdf_type: str) -> dict[str, type]:
         """Discover property names and types for an RDF type via ontology domain/range."""
         if rdf_type in self.schema_cache:
+            logger.trace(
+                "Ontology schema cache hit for {rdf_type}: {fields}",
+                rdf_type=rdf_type,
+                fields=sorted(self.schema_cache[rdf_type]),
+            )
             return self.schema_cache[rdf_type]
 
         schema: dict[str, type] = {"mRID": str}
@@ -309,8 +369,16 @@ class CIMRepository:
                     field_name = self._cim_property_name(property_uri)
                     field_type = self._python_type(row.get("range"))
                     schema[field_name] = field_type
+            logger.trace(
+                "Ontology schema discovered for {rdf_type}: {fields}",
+                rdf_type=rdf_type,
+                fields=sorted(schema),
+            )
         except (ValueError, KeyError):
-            pass
+            logger.trace(
+                "Failed to discover ontology schema for {rdf_type}", rdf_type=rdf_type
+            )
+            # pass
 
         self.schema_cache[rdf_type] = schema
         return schema
@@ -375,6 +443,13 @@ class CIMRepository:
             else:
                 result[field_name] = LazyList(self, values)
 
+        logger.trace(
+            "Loaded {forward_count} forward fields for {uri} (plus {ref_count} linked references)",
+            forward_count=len(result),
+            uri=uri,
+            ref_count=len(references),
+        )
+
         # 2. Reverse properties: ?s ?p <uri> (e.g. Terminal.ConductingEquipment)
         reverse_query = f"""
         SELECT ?s ?p ?type
@@ -416,6 +491,13 @@ class CIMRepository:
         for field_name, uris in reverse_references.items():
             if field_name not in result:
                 result[field_name] = LazyList(self, uris)
+
+        if reverse_references:
+            logger.trace(
+                "Discovered reverse links for {uri}: {fields}",
+                uri=uri,
+                fields=sorted(reverse_references),
+            )
 
         return result
 

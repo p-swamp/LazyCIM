@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, create_model
 
 from p_swamp.cim.lazy import LazyObject
@@ -191,7 +192,25 @@ class DynamicModelFactory:
         new_fields = {k: v for k, v in fields.items() if k not in known}
 
         if class_name in self.cache and not new_fields:
+            logger.trace(
+                "Dynamic model cache hit for {class_name} with {field_count} known fields",
+                class_name=class_name,
+                field_count=len(known),
+            )
             return self.cache[class_name]
+
+        if new_fields:
+            logger.trace(
+                "Expanding dynamic model {class_name} with {new_field_count} new fields from {source}",
+                class_name=class_name,
+                new_field_count=len(new_fields),
+                source="ontology + instance discovery",
+            )
+        else:
+            logger.trace(
+                "Creating dynamic model {class_name} from cached schema",
+                class_name=class_name,
+            )
 
         known.update(fields)
         model_fields = {}
@@ -208,4 +227,9 @@ class DynamicModelFactory:
         )
 
         self.cache[class_name] = model
+        logger.trace(
+            "Dynamic model created for {class_name} with {field_count} fields",
+            class_name=class_name,
+            field_count=len(model_fields),
+        )
         return model
