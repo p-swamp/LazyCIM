@@ -128,6 +128,16 @@ class LazyList:
             return list(self) == other
         return False
 
+    @property
+    def is_loaded(self) -> bool:
+        """Return True once every element has been resolved from the repository."""
+        return len(self._uris) > 0 and all(item is not None for item in self._cached)
+
+    @property
+    def loaded_count(self) -> int:
+        """Return the number of elements already resolved."""
+        return sum(1 for item in self._cached if item is not None)
+
     def load(self) -> list[DynamicCIMObject]:
         """Force loading of all elements in the lazy list."""
         for i in range(len(self._uris)):

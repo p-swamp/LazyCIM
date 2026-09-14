@@ -504,6 +504,24 @@ class CIMRepository:
 
 def debug_object(obj: Any) -> None:
     """Print an inspection summary of a DynamicCIMObject and its lazy fields."""
+    if isinstance(obj, LazyObject):
+        state = "LAZY" if obj._cached is None else "LOADED"
+        print(f"\n<LazyObject uri={obj._target_uri}> [{state}]")
+        debug_object(obj.load())
+        return
+
+    if isinstance(obj, LazyList):
+        state = (
+            f"LOADED ({obj.loaded_count}/{len(obj)})"
+            if obj.is_loaded
+            else f"LAZY_LIST ({obj.loaded_count}/{len(obj)})"
+        )
+        print(f"\n{obj} [{state}]")
+        for index, element in enumerate(obj):
+            print(f"[{index}]")
+            debug_object(element)
+        return
+
     print(f"\n{obj.__class__.__name__}")
     fields: dict[str, Any] = {}
     if hasattr(obj, "__dict__"):
@@ -516,8 +534,16 @@ def debug_object(obj: Any) -> None:
             continue
         if isinstance(v, LazyObject):
             state = "LAZY" if v._cached is None else "LOADED"
+            print(f"{k:30} {state:12} {v}")
         elif isinstance(v, LazyList):
-            state = "LAZY_LIST"
+            if v.is_loaded:
+                state = f"LOADED ({v.loaded_count}/{len(v)})"
+                print(f"{k:30} {state:12} {v}")
+                for index, element in enumerate(v):
+                    print(f"    [{index}] {element}")
+            else:
+                state = f"LAZY_LIST ({v.loaded_count}/{len(v)})"
+                print(f"{k:30} {state:12} {v}")
         else:
             state = "LOADED"
-        print(f"{k:30} {state:12} {v}")
+            print(f"{k:30} {state:12} {v}")
