@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from p_swamp.cim.models import DynamicCIMObject
@@ -97,7 +97,7 @@ class LazyList:
         self._uris = list(uris)
         self._cached: list[DynamicCIMObject | None] = [None] * len(self._uris)
 
-    def __getitem__(self, item: Union[int, slice]) -> Any:
+    def __getitem__(self, item: int | slice) -> Any:
         if isinstance(item, slice):
             return [self[i] for i in range(*item.indices(len(self._uris)))]
         if self._cached[item] is None:
