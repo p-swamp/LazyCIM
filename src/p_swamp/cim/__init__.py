@@ -11,16 +11,22 @@ from p_swamp.cim.lazy import LazyList, LazyObject
 from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
 from p_swamp.cim.repository import CIMRepository, debug_object
 
+from .backend import GraphBackendModel, SparqlJsonResult
+from .backends.rdflib import RdflibGraphBackend
+
 __all__ = [
-    "CIMRepository",
-    "debug_object",
-    "DynamicCIMObject",
-    "DynamicModelFactory",
-    "LazyList",
-    "LazyObject",
-    "RDF_TYPE",
     "RDFS_DOMAIN",
     "RDFS_RANGE",
     "RDFS_SUBCLASS_OF",
+    "RDF_TYPE",
     "XSD_TYPE_MAP",
+    "CIMRepository",
+    "DynamicCIMObject",
+    "DynamicModelFactory",
+    "GraphBackendModel",
+    "LazyList",
+    "LazyObject",
+    "RdflibGraphBackend",
+    "SparqlJsonResult",
+    "debug_object",
 ]
