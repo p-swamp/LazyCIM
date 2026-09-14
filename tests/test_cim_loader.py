@@ -1,13 +1,15 @@
 """Unit tests for Dynamic CIM Loader."""
 
 from typing import Any
+
 import pytest
+from rdflib import BNode, Graph, Literal, URIRef
 
 from p_swamp.cim.cim_loader import (
     CIMRepository,
     DynamicCIMObject,
-    LazyObject,
     LazyList,
+    LazyObject,
     debug_object,
 )
 
@@ -93,6 +95,65 @@ class MockCIMDB:
             return {"results": {"bindings": bindings}}
 
         return {"results": {"bindings": []}}
+
+
+class RDFStore:
+    """Minimal rdflib-backed SPARQL store using one base URI across split files."""
+
+    def __init__(
+        self,
+        files: list[str],
+        format: str | None = None,
+        public_id: str = "urn:cim",
+    ):
+        self.graph = Graph()
+        self.public_id = public_id
+        for file in files:
+            self.graph.parse(file, format=format, publicID=public_id)
+        self._normalise_relative_uris()
+
+    def _normalise_relative_uris(self) -> None:
+        replacements = []
+        for subject, predicate, obj in self.graph:
+            new_subject = self._absolute_uri(subject)
+            new_predicate = self._absolute_uri(predicate)
+            new_obj = self._absolute_uri(obj)
+            if (new_subject, new_predicate, new_obj) != (subject, predicate, obj):
+                replacements.append(
+                    ((subject, predicate, obj), (new_subject, new_predicate, new_obj))
+                )
+
+        for old_triple, new_triple in replacements:
+            self.graph.remove(old_triple)
+            self.graph.add(new_triple)
+
+    def _absolute_uri(self, term):
+        if isinstance(term, URIRef) and str(term).startswith("#"):
+            return URIRef(f"{self.public_id}{term}")
+        return term
+
+    def _convert_term(self, term):
+        if isinstance(term, URIRef):
+            return {"type": "uri", "value": str(term)}
+        if isinstance(term, Literal):
+            return {"type": "literal", "value": str(term)}
+        if isinstance(term, BNode):
+            return {"type": "bnode", "value": str(term)}
+        return None
+
+    def execute(self, query: str) -> dict[str, Any]:
+        raw_result = self.graph.query(query)
+        variables = [str(v) for v in raw_result.vars]
+        bindings = []
+
+        for row in raw_result:
+            binding = {}
+            for variable, value in zip(variables, row):
+                if value is not None:
+                    binding[variable] = self._convert_term(value)
+            bindings.append(binding)
+
+        return {"head": {"vars": variables}, "results": {"bindings": bindings}}
 
 
 @pytest.fixture
@@ -320,3 +381,43 @@ def test_no_duplicate_reverse_keys_in_model_dump(sample_cim_data):
     # But attribute access works for both
     assert line.Terminals is not None
     assert line.Terminal is not None
+
+
+def test_rdflib_split_xml_files_merge_same_fragment_resources(tmp_path):
+    """Test RDF/XML files split by profile can still resolve the same CIM fragment."""
+    rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    cim = "http://iec.ch/TC57/CIM100#"
+    eq_file = tmp_path / "grid_EQ.xml"
+    gl_file = tmp_path / "grid_GL.xml"
+
+    eq_file.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{rdf}" xmlns:cim="{cim}">
+    <cim:ACLineSegment rdf:ID="_line1">
+        <cim:IdentifiedObject.mRID>LINE-1</cim:IdentifiedObject.mRID>
+        <cim:IdentifiedObject.name>Line in EQ</cim:IdentifiedObject.name>
+    </cim:ACLineSegment>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
+    gl_file.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{rdf}" xmlns:cim="{cim}">
+    <cim:ACLineSegment rdf:about="#_line1">
+        <cim:PowerSystemResource.Location rdf:resource="#_loc1" />
+    </cim:ACLineSegment>
+    <cim:Location rdf:ID="_loc1">
+        <cim:IdentifiedObject.name>Location in GL</cim:IdentifiedObject.name>
+    </cim:Location>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
+
+    repo = CIMRepository(RDFStore([str(eq_file), str(gl_file)], format="xml"))
+    line = repo.from_mRID("LINE-1")
+
+    assert line.name == "Line in EQ"
+    assert isinstance(line.Location, LazyObject)
+    assert line.Location.name == "Location in GL"
