@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import ClassVar, Self
 
-from rdflib import BNode, Graph, Literal, URIRef
+from kgraphpy.graph import CIMGraph
+from kgraphpy.utilities import load_graphs_from_cimxml
+from rdflib import BNode, Literal, URIRef
 
 from p_swamp.core.datagateway.config import (
     EnvSetting,
@@ -50,20 +52,23 @@ class RdflibGraphBackend(GraphBackendModel):
                 identifiers.
         """
         self.name = name
-        self.graph = Graph()
+        self.graph = CIMGraph()
         self.public_id = public_id.rstrip("#")
 
         if files is None:
             files = []
 
-        for file in files:
-            self.graph.parse(
-                file,
-                format=format,
-                publicID=self.public_id,
-            )
+        processors = load_graphs_from_cimxml(files, format=format)
 
-        self._normalise_instance_uris()
+        for processor in processors:
+            # Merge namespaces
+            for prefix, uri in processor.graph.namespace_manager.namespaces():
+                self.graph.namespace_manager.bind(prefix, uri)
+
+            # Add all triples from each graph
+            self.graph += processor.graph
+
+        # self._normalise_instance_uris()
 
     def execute(self, query: str) -> SparqlJsonResult:
         """
@@ -137,58 +142,58 @@ class RdflibGraphBackend(GraphBackendModel):
             public_id=overrides.get("public_id", "urn:cim"),
         )
 
-    def _normalise_instance_uris(self):
-        """
-        Normalise CIM instance URIs throughout the graph.
+    # def _normalise_instance_uris(self):
+    #     """
+    #     Normalise CIM instance URIs throughout the graph.
 
-        Rewrites subjects and objects representing CIM instances so that blank
-        instance fragments are consistently referenced using the configured
-        public identifier.
-        """
-        replacements = []
-        for subject, predicate, obj in self.graph:
-            new_subject = self._canonical_instance_uri(subject)
-            new_obj = self._canonical_instance_uri(obj)
+    #     Rewrites subjects and objects representing CIM instances so that blank
+    #     instance fragments are consistently referenced using the configured
+    #     public identifier.
+    #     """
+    #     replacements = []
+    #     for subject, predicate, obj in self.graph:
+    #         new_subject = self._canonical_instance_uri(subject)
+    #         new_obj = self._canonical_instance_uri(obj)
 
-            if (new_subject, new_obj) != (subject, obj):
-                replacements.append(
-                    (
-                        (subject, predicate, obj),
-                        (new_subject, predicate, new_obj),
-                    )
-                )
+    #         if (new_subject, new_obj) != (subject, obj):
+    #             replacements.append(
+    #                 (
+    #                     (subject, predicate, obj),
+    #                     (new_subject, predicate, new_obj),
+    #                 )
+    #             )
 
-        for old_triple, new_triple in replacements:
-            self.graph.remove(old_triple)
-            self.graph.add(new_triple)
+    #     for old_triple, new_triple in replacements:
+    #         self.graph.remove(old_triple)
+    #         self.graph.add(new_triple)
 
-    def _canonical_instance_uri(self, term):
-        """
-        Convert a URI reference to its canonical CIM instance URI.
+    # def _canonical_instance_uri(self, term):
+    #     """
+    #     Convert a URI reference to its canonical CIM instance URI.
 
-        URI fragments beginning with ``_`` are rewritten to use the configured
-        public identifier. Non-URI terms are returned unchanged.
+    #     URI fragments beginning with ``_`` are rewritten to use the configured
+    #     public identifier. Non-URI terms are returned unchanged.
 
-        Args:
-            term: RDF term to normalise.
+    #     Args:
+    #         term: RDF term to normalise.
 
-        Returns:
-            The canonicalised RDF term.
-        """
-        if not isinstance(term, URIRef):
-            return term
+    #     Returns:
+    #         The canonicalised RDF term.
+    #     """
+    #     if not isinstance(term, URIRef):
+    #         return term
 
-        value = str(term)
-        fragment = None
-        if value.startswith("#"):
-            fragment = value[1:]
-        elif "#" in value:
-            fragment = value.rsplit("#", 1)[-1]
+    #     value = str(term)
+    #     fragment = None
+    #     if value.startswith("#"):
+    #         fragment = value[1:]
+    #     elif "#" in value:
+    #         fragment = value.rsplit("#", 1)[-1]
 
-        if fragment and fragment.startswith("_"):
-            return URIRef(f"{self.public_id}#{fragment}")
+    #     if fragment and fragment.startswith("_"):
+    #         return URIRef(f"{self.public_id}#{fragment}")
 
-        return term
+    #     return term
 
     def _convert_term(self, term):
         """
