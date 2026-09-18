@@ -22,21 +22,21 @@ class RdflibGraphBackend(GraphBackendModel):
             "Comma separated list of CIM files to load, such as file1.rdf,file2.rdf",
             required=True,
         ),
-        EnvSetting(
-            "CIM_FORMAT",
-            "Format of the CIM files, such as xml or turtle",
-            required=False,
-            default="xml",
-        ),
-        EnvSetting(
-            "CIM_PUBLIC_ID",
-            "Public ID to use for CIM instances",
-            required=False,
-            default="urn:cim",
-        ),
+        # EnvSetting(
+        #     "CIM_FORMAT",
+        #     "Format of the CIM files, such as xml or turtle",
+        #     required=False,
+        #     default="xml",
+        # ),
+        # EnvSetting(
+        #     "CIM_PUBLIC_ID",
+        #     "Public ID to use for CIM instances",
+        #     required=False,
+        #     default="urn:cim",
+        # ),
     )
 
-    def __init__(self, name: str = "CIM", files=None, format=None, public_id="urn:cim"):
+    def __init__(self, name: str = "CIM", files=None):  # format=None, public_id=None):
         """
         Initialise an RDFLib-backed CIM graph.
 
@@ -46,19 +46,19 @@ class RdflibGraphBackend(GraphBackendModel):
         Args:
             name: Name of the backend instance.
             files: Iterable of RDF files to load into the graph.
-            format: RDF serialization format understood by RDFLib (for example
-                ``xml`` or ``turtle``). If ``None``, RDFLib attempts to infer it.
-            public_id: Base URI used when parsing files and normalising instance
-                identifiers.
+            # format: RDF serialization format understood by RDFLib (for example
+            #     ``xml`` or ``turtle``). If ``None``, RDFLib attempts to infer it.
+            # public_id: Base URI used when parsing files and normalising instance
+            #     identifiers.
         """
         self.name = name
         self.graph = CIMGraph()
-        self.public_id = public_id.rstrip("#")
+        # self.public_id = public_id.rstrip("#")|
 
         if files is None:
             files = []
 
-        processors = load_graphs_from_cimxml(files, format=format)
+        processors = load_graphs_from_cimxml(files)
 
         for processor in processors:
             # Merge namespaces
