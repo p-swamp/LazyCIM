@@ -111,6 +111,12 @@ class LazyList:
     def __len__(self) -> int:
         return len(self._uris)
 
+    def where(self, expression):
+        """Create a lazy query over this collection without loading its elements."""
+        from p_swamp.cim.query import CIMQuery
+
+        return CIMQuery(self._repo, tuple(self._uris)).where(expression)
+
     def __call__(self) -> list[DynamicCIMObject]:
         """Convert the entire lazy sequence into a fully resolved Python list."""
         return list(self)

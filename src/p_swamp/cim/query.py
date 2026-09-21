@@ -1,0 +1,281 @@
+"""Lazy SPARQL-backed queries over CIM resource collections."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from p_swamp.cim.expressions import (
+    AnyExpression,
+    CollectionCount,
+    ComparisonExpression,
+    ExistsExpression,
+    Expression,
+    LogicalExpression,
+    NotExpression,
+    Path,
+    StringExpression,
+)
+
+if TYPE_CHECKING:
+    from p_swamp.cim.models import DynamicCIMObject
+    from p_swamp.cim.repository import CIMRepository
+
+
+@dataclass(frozen=True)
+class _ScopedExpression:
+    traversal: tuple[str, ...]
+    expression: Expression
+
+
+@dataclass(frozen=True)
+class CIMQuery:
+    """An immutable query rooted in a collection of CIM resource URIs."""
+
+    repository: CIMRepository
+    uris: tuple[str, ...]
+    traversal: tuple[str, ...] = ()
+    expressions: tuple[_ScopedExpression, ...] = ()
+
+    def __getattr__(self, name: str) -> CIMQuery:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return CIMQuery(
+            self.repository,
+            self.uris,
+            (*self.traversal, name),
+            self.expressions,
+        )
+
+    def where(self, expression: Expression) -> CIMQuery:
+        """Return a query with an additional filter without executing it."""
+        if not isinstance(expression, Expression):
+            raise TypeError("where() expects a CIM filter expression built from F.")
+        return CIMQuery(
+            self.repository,
+            self.uris,
+            self.traversal,
+            (*self.expressions, _ScopedExpression(self.traversal, expression)),
+        )
+
+    def all(self) -> list[DynamicCIMObject]:
+        """Materialize all matching resources through the repository cache."""
+        return [self.repository.from_uri(uri) for uri in self._matching_uris()]
+
+    def first(self) -> DynamicCIMObject | None:
+        """Materialize the first matching resource, if present."""
+        uris = self._matching_uris(limit=1)
+        return self.repository.from_uri(uris[0]) if uris else None
+
+    def count(self) -> int:
+        """Return the count of matching resources without loading them."""
+        patterns, result_variable = self._compile_plan()
+        rows = self.repository._query(
+            f"""
+            SELECT (COUNT(DISTINCT {result_variable}) AS ?count)
+            WHERE {{
+                {patterns}
+            }}
+            """
+        )
+        return int(rows[0]["count"]) if rows else 0
+
+    def exists(self) -> bool:
+        """Return whether at least one matching resource exists."""
+        return bool(self._matching_uris(limit=1))
+
+    def _matching_uris(self, limit: int | None = None) -> list[str]:
+        if not self.uris:
+            return []
+        patterns, result_variable = self._compile_plan()
+        limit_clause = f"LIMIT {limit}" if limit is not None else ""
+        rows = self.repository._query(
+            f"""
+            SELECT DISTINCT ({result_variable} AS ?resource)
+            WHERE {{
+                {patterns}
+            }}
+            {limit_clause}
+            """
+        )
+        return [row["resource"] for row in rows if "resource" in row]
+
+    def _compile_plan(self) -> tuple[str, str]:
+        compiler = _SparqlCompiler()
+        root_variable = "?root"
+        values = " ".join(f"<{uri}>" for uri in self.uris)
+        patterns = [f"VALUES {root_variable} {{ {values} }}"]
+        scope_variables = [root_variable]
+        current_variable = root_variable
+
+        for segment in self.traversal:
+            traversal_patterns, current_variable = compiler.traverse(
+                current_variable, (segment,)
+            )
+            patterns.append(traversal_patterns)
+            scope_variables.append(current_variable)
+
+        for scoped_expression in self.expressions:
+            scope_variable = scope_variables[len(scoped_expression.traversal)]
+            patterns.append(
+                compiler.expression(scoped_expression.expression, scope_variable)
+            )
+
+        return "\n".join(patterns), current_variable
+
+
+class _SparqlCompiler:
+    """Compile the backend-neutral expression AST into portable SPARQL 1.1."""
+
+    def __init__(self) -> None:
+        self._index = 0
+
+    def expression(self, expression: Expression, base_variable: str) -> str:
+        if isinstance(expression, ComparisonExpression):
+            if isinstance(expression.path, CollectionCount):
+                return self._collection_count(expression, base_variable)
+            return self._scalar(
+                expression.path, expression.operator, expression.value, base_variable
+            )
+
+        if isinstance(expression, StringExpression):
+            function = {
+                "contains": "CONTAINS",
+                "startswith": "STRSTARTS",
+                "endswith": "STRENDS",
+            }[expression.operator]
+            return self._scalar_function(
+                expression.path, function, expression.value, base_variable
+            )
+
+        if isinstance(expression, ExistsExpression):
+            patterns, _ = self.traverse(base_variable, expression.path.segments)
+            return f"FILTER EXISTS {{ {patterns} }}"
+
+        if isinstance(expression, AnyExpression):
+            collection_patterns, collection_variable = self.traverse(
+                base_variable, expression.path.segments
+            )
+            child_patterns = self.expression(expression.expression, collection_variable)
+            return f"FILTER EXISTS {{ {collection_patterns} {child_patterns} }}"
+
+        if isinstance(expression, NotExpression):
+            return f"FILTER NOT EXISTS {{ {self.expression(expression.expression, base_variable)} }}"
+
+        if isinstance(expression, LogicalExpression):
+            left = self.expression(expression.left, base_variable)
+            right = self.expression(expression.right, base_variable)
+            if expression.operator == "and":
+                return f"{{ {left} {right} }}"
+            return f"{{ {{ {left} }} UNION {{ {right} }} }}"
+
+        raise TypeError(
+            f"Unsupported CIM filter expression: {type(expression).__name__}"
+        )
+
+    def traverse(
+        self, base_variable: str, segments: tuple[str, ...]
+    ) -> tuple[str, str]:
+        patterns: list[str] = []
+        current_variable = base_variable
+        for segment in segments:
+            next_variable = self._variable("node")
+            predicate_variable = self._variable("predicate")
+            if self._is_collection(segment):
+                source_class = self._singular(segment)
+                type_variable = self._variable("type")
+                patterns.append(
+                    f"""
+                    {next_variable} a {type_variable} .
+                    {next_variable} {predicate_variable} {current_variable} .
+                    FILTER(STRENDS(STR({type_variable}), {self._literal(source_class)}))
+                    FILTER(CONTAINS(STR({predicate_variable}), {self._literal(f"{source_class}.")}))
+                    """
+                )
+            else:
+                patterns.append(
+                    f"""
+                    {current_variable} {predicate_variable} {next_variable} .
+                    FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{segment}")}))
+                    """
+                )
+            current_variable = next_variable
+        return "\n".join(patterns), current_variable
+
+    def _scalar(
+        self, path: Path, operator: str, value: object, base_variable: str
+    ) -> str:
+        patterns, value_variable = self._property(path, base_variable)
+        return (
+            f"{patterns}\nFILTER({self._comparison(value_variable, operator, value)})"
+        )
+
+    def _scalar_function(
+        self, path: Path, function: str, value: str, base_variable: str
+    ) -> str:
+        patterns, value_variable = self._property(path, base_variable)
+        return f"{patterns}\nFILTER({function}(STR({value_variable}), {self._literal(value)}))"
+
+    def _property(self, path: Path, base_variable: str) -> tuple[str, str]:
+        if not path.segments:
+            raise ValueError("A CIM property path cannot be empty.")
+        traversal_patterns, owner_variable = self.traverse(
+            base_variable, path.segments[:-1]
+        )
+        predicate_variable = self._variable("property")
+        value_variable = self._variable("value")
+        property_name = path.segments[-1]
+        pattern = f"""
+            {owner_variable} {predicate_variable} {value_variable} .
+            FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{property_name}")}))
+        """
+        return f"{traversal_patterns}\n{pattern}", value_variable
+
+    def _collection_count(
+        self, expression: ComparisonExpression, base_variable: str
+    ) -> str:
+        assert isinstance(expression.path, CollectionCount)
+        patterns, collection_variable = self.traverse(
+            base_variable, expression.path.path.segments
+        )
+        return f"""
+        {{
+            SELECT {base_variable}
+            WHERE {{ {patterns} }}
+            GROUP BY {base_variable}
+            HAVING(COUNT(DISTINCT {collection_variable}) {expression.operator} {self._literal(expression.value)})
+        }}
+        """
+
+    def _variable(self, prefix: str) -> str:
+        self._index += 1
+        return f"?{prefix}_{self._index}"
+
+    def _comparison(self, variable: str, operator: str, value: object) -> str:
+        if isinstance(value, bool) and operator in {"=", "!="}:
+            lexical_values = '"true", "1"' if value else '"false", "0"'
+            membership = "IN" if operator == "=" else "NOT IN"
+            return f"LCASE(STR({variable})) {membership} ({lexical_values})"
+        return f"{variable} {operator} {self._literal(value)}"
+
+    @staticmethod
+    def _is_collection(segment: str) -> bool:
+        return segment[:1].isupper() and segment.endswith("s")
+
+    @staticmethod
+    def _singular(segment: str) -> str:
+        return segment[:-3] + "y" if segment.endswith("ies") else segment[:-1]
+
+    @staticmethod
+    def _literal(value: object) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (int, float)):
+            return str(value)
+        if isinstance(value, str):
+            return json.dumps(value)
+        raise TypeError(f"Unsupported CIM filter literal: {type(value).__name__}")
+
+
+__all__ = ["CIMQuery"]

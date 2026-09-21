@@ -1,0 +1,159 @@
+"""Immutable expression objects for lazy CIM graph filtering."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+
+class Expression:
+    """Base class for a predicate that is compiled by a query backend later."""
+
+    def __and__(self, other: Expression) -> LogicalExpression:
+        return LogicalExpression("and", self, other)
+
+    def __or__(self, other: Expression) -> LogicalExpression:
+        return LogicalExpression("or", self, other)
+
+    def __invert__(self) -> NotExpression:
+        return NotExpression(self)
+
+    def __bool__(self) -> bool:
+        raise TypeError("CIM filter expressions do not have a truth value; use & or |.")
+
+
+@dataclass(frozen=True)
+class Path:
+    """An unresolved CIM property path rooted at the query resource."""
+
+    segments: tuple[str, ...] = ()
+
+    def __getattr__(self, name: str) -> Path:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return Path((*self.segments, name))
+
+    def __eq__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
+        return ComparisonExpression(self, "=", value)
+
+    def __ne__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
+        return ComparisonExpression(self, "!=", value)
+
+    def __lt__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, "<", value)
+
+    def __le__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, "<=", value)
+
+    def __gt__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, ">", value)
+
+    def __ge__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, ">=", value)
+
+    @property
+    def count(self) -> CollectionCount:
+        return CollectionCount(self)
+
+    def contains(self, value: str) -> StringExpression:
+        return StringExpression(self, "contains", value)
+
+    def startswith(self, value: str) -> StringExpression:
+        return StringExpression(self, "startswith", value)
+
+    def endswith(self, value: str) -> StringExpression:
+        return StringExpression(self, "endswith", value)
+
+    def has(self) -> ExistsExpression:
+        return ExistsExpression(self)
+
+    def any(self, expression: Expression) -> AnyExpression:
+        if not isinstance(expression, Expression):
+            raise TypeError("any() expects a CIM filter expression built from F.")
+        return AnyExpression(self, expression)
+
+
+@dataclass(frozen=True)
+class ComparisonExpression(Expression):
+    path: Path | CollectionCount
+    operator: str
+    value: object
+
+
+@dataclass(frozen=True)
+class StringExpression(Expression):
+    path: Path
+    operator: str
+    value: str
+
+
+@dataclass(frozen=True)
+class LogicalExpression(Expression):
+    operator: str
+    left: Expression
+    right: Expression
+
+
+@dataclass(frozen=True)
+class NotExpression(Expression):
+    expression: Expression
+
+
+@dataclass(frozen=True)
+class CollectionCount:
+    path: Path
+
+    def __eq__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
+        return ComparisonExpression(self, "=", value)
+
+    def __ne__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
+        return ComparisonExpression(self, "!=", value)
+
+    def __lt__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, "<", value)
+
+    def __le__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, "<=", value)
+
+    def __gt__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, ">", value)
+
+    def __ge__(self, value: object) -> ComparisonExpression:
+        return ComparisonExpression(self, ">=", value)
+
+
+@dataclass(frozen=True)
+class ExistsExpression(Expression):
+    path: Path
+
+
+@dataclass(frozen=True)
+class AnyExpression(Expression):
+    path: Path
+    expression: Expression
+
+
+class FieldBuilder:
+    """Entry point for an expression path, exported as :data:`F`."""
+
+    def __getattr__(self, name: str) -> Path:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return Path((name,))
+
+
+F = FieldBuilder()
+
+__all__ = [
+    "AnyExpression",
+    "CollectionCount",
+    "ComparisonExpression",
+    "ExistsExpression",
+    "Expression",
+    "F",
+    "FieldBuilder",
+    "LogicalExpression",
+    "NotExpression",
+    "Path",
+    "StringExpression",
+]

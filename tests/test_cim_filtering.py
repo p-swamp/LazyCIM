@@ -1,0 +1,214 @@
+"""Public behavior tests for LazyCIM graph filtering."""
+
+from typing import Any
+
+import pytest
+from rdflib import Graph, Literal, URIRef
+
+from p_swamp.cim import CIMRepository, F
+from p_swamp.cim.constants import RDF_TYPE
+
+CIM = "http://iec.ch/TC57/CIM100#"
+TOPOLOGY_URI = "http://grid/topology"
+ARENDAL_URI = "http://grid/cn-arendal"
+OSLO_URI = "http://grid/cn-oslo"
+KRISTIANSAND_URI = "http://grid/cn-kristiansand"
+TERMINAL_A1_URI = "http://grid/terminal-a1"
+TERMINAL_A2_URI = "http://grid/terminal-a2"
+TERMINAL_O1_URI = "http://grid/terminal-o1"
+
+
+class CountingRDFStore:
+    """Small RDFLib-backed store that records backend executions."""
+
+    def __init__(self, graph: Graph) -> None:
+        self.graph = graph
+        self.query_count = 0
+
+    def execute(self, query: str) -> dict[str, Any]:
+        self.query_count += 1
+        result = self.graph.query(query)
+        variables = [str(variable) for variable in result.vars]
+        bindings = []
+
+        for row in result:
+            binding = {}
+            for variable, value in zip(variables, row):
+                if value is not None:
+                    binding[variable] = {"value": str(value)}
+            bindings.append(binding)
+
+        return {"head": {"vars": variables}, "results": {"bindings": bindings}}
+
+
+@pytest.fixture
+def topology_repository() -> tuple[CIMRepository, CountingRDFStore]:
+    """Repository containing a topology with two connectivity nodes."""
+    graph = Graph()
+    rdf_type = URIRef(RDF_TYPE)
+    topology = URIRef(TOPOLOGY_URI)
+    arendal = URIRef(ARENDAL_URI)
+    oslo = URIRef(OSLO_URI)
+    kristiansand = URIRef(KRISTIANSAND_URI)
+    terminal_a1 = URIRef(TERMINAL_A1_URI)
+    terminal_a2 = URIRef(TERMINAL_A2_URI)
+    terminal_o1 = URIRef(TERMINAL_O1_URI)
+    line = URIRef("http://grid/line-1")
+    base_voltage = URIRef("http://grid/base-voltage-300")
+
+    graph.add((topology, rdf_type, URIRef(f"{CIM}TopologicalIsland")))
+    graph.add((topology, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal("TOPO-1")))
+    graph.add((topology, URIRef(f"{CIM}TopologicalIsland.ConnectivityNodes"), arendal))
+    graph.add((topology, URIRef(f"{CIM}TopologicalIsland.ConnectivityNodes"), oslo))
+    graph.add(
+        (topology, URIRef(f"{CIM}TopologicalIsland.ConnectivityNodes"), kristiansand)
+    )
+    graph.add((arendal, rdf_type, URIRef(f"{CIM}ConnectivityNode")))
+    graph.add(
+        (arendal, URIRef(f"{CIM}IdentifiedObject.name"), Literal("ARENDAL CN 002"))
+    )
+    graph.add((oslo, rdf_type, URIRef(f"{CIM}ConnectivityNode")))
+    graph.add((oslo, URIRef(f"{CIM}IdentifiedObject.name"), Literal("OSLO CN 001")))
+    graph.add((kristiansand, rdf_type, URIRef(f"{CIM}ConnectivityNode")))
+    graph.add(
+        (
+            kristiansand,
+            URIRef(f"{CIM}IdentifiedObject.name"),
+            Literal("KRISTIANSAND CN 003"),
+        )
+    )
+    graph.add((line, rdf_type, URIRef(f"{CIM}ACLineSegment")))
+    graph.add((line, URIRef(f"{CIM}IdentifiedObject.name"), Literal("ARENDAL LINE")))
+    graph.add((line, URIRef(f"{CIM}ConductingEquipment.BaseVoltage"), base_voltage))
+    graph.add((base_voltage, rdf_type, URIRef(f"{CIM}BaseVoltage")))
+    graph.add((base_voltage, URIRef(f"{CIM}BaseVoltage.nominalVoltage"), Literal(300)))
+
+    for terminal, node, sequence_number in (
+        (terminal_a1, arendal, 1),
+        (terminal_a2, arendal, 2),
+        (terminal_o1, oslo, 1),
+    ):
+        graph.add((terminal, rdf_type, URIRef(f"{CIM}Terminal")))
+        graph.add((terminal, URIRef(f"{CIM}Terminal.ConnectivityNode"), node))
+        graph.add((terminal, URIRef(f"{CIM}Terminal.ConductingEquipment"), line))
+        graph.add(
+            (
+                terminal,
+                URIRef(f"{CIM}ACDCTerminal.sequenceNumber"),
+                Literal(sequence_number),
+            )
+        )
+
+    graph.add((terminal_a1, URIRef(f"{CIM}ACDCTerminal.connected"), Literal("true")))
+    graph.add((terminal_a2, URIRef(f"{CIM}ACDCTerminal.connected"), Literal("false")))
+    graph.add((terminal_o1, URIRef(f"{CIM}ACDCTerminal.connected"), Literal("false")))
+
+    store = CountingRDFStore(graph)
+    return CIMRepository(store), store
+
+
+def test_query_construction_is_lazy(topology_repository) -> None:
+    """Building a filter must not execute a new backend query."""
+    repository, store = topology_repository
+    topology = repository.from_mRID("TOPO-1")
+    queries_before_filter = store.query_count
+
+    query = topology.ConnectivityNodes.where(F.name.contains("ARENDAL"))
+
+    assert store.query_count == queries_before_filter
+    assert query.all()[0].name == "ARENDAL CN 002"
+    assert store.query_count > queries_before_filter
+
+
+def test_query_filters_relationship_collection(topology_repository) -> None:
+    """A scalar expression filters the related CIM resources."""
+    repository, _ = topology_repository
+    topology = repository.from_mRID("TOPO-1")
+
+    results = topology.ConnectivityNodes.where(F.name == "ARENDAL CN 002").all()
+
+    assert [result.uri for result in results] == [ARENDAL_URI]
+
+
+def test_string_and_logical_filters(topology_repository) -> None:
+    """String predicates and boolean expression trees filter one collection."""
+    repository, _ = topology_repository
+    topology = repository.from_mRID("TOPO-1")
+
+    results = topology.ConnectivityNodes.where(
+        (F.name.startswith("ARENDAL") | F.name.startswith("KRISTIANSAND"))
+        & ~F.name.endswith("001")
+    ).all()
+
+    assert {result.uri for result in results} == {ARENDAL_URI, KRISTIANSAND_URI}
+
+
+def test_relationship_and_collection_filters(topology_repository) -> None:
+    """Relationship paths use existential semantics and support collection operators."""
+    repository, _ = topology_repository
+    topology = repository.from_mRID("TOPO-1")
+
+    sequence_one = topology.ConnectivityNodes.where(
+        F.Terminals.sequenceNumber == 1
+    ).all()
+    two_terminals = topology.ConnectivityNodes.where(F.Terminals.count >= 2).all()
+    no_terminals = topology.ConnectivityNodes.where(~F.Terminals.has()).all()
+    any_sequence_one = topology.ConnectivityNodes.where(
+        F.Terminals.any(F.sequenceNumber == 1)
+    ).all()
+
+    assert {result.uri for result in sequence_one} == {ARENDAL_URI, OSLO_URI}
+    assert [result.uri for result in two_terminals] == [ARENDAL_URI]
+    assert [result.uri for result in no_terminals] == [KRISTIANSAND_URI]
+    assert {result.uri for result in any_sequence_one} == {ARENDAL_URI, OSLO_URI}
+
+
+def test_deep_relationship_filter(topology_repository) -> None:
+    """A path can traverse reverse and forward CIM relationships in one predicate."""
+    repository, _ = topology_repository
+    topology = repository.from_mRID("TOPO-1")
+
+    results = topology.ConnectivityNodes.where(
+        F.Terminals.ConductingEquipment.BaseVoltage.nominalVoltage >= 300
+    ).all()
+
+    assert {result.uri for result in results} == {ARENDAL_URI, OSLO_URI}
+
+
+def test_query_chaining_and_materializers(topology_repository) -> None:
+    """Queries traverse relationships lazily and expose all materializers."""
+    repository, _ = topology_repository
+    topology = repository.from_mRID("TOPO-1")
+
+    terminals = topology.ConnectivityNodes.where(
+        F.name.contains("ARENDAL")
+    ).Terminals.where(F.sequenceNumber == 1)
+
+    assert terminals.exists()
+    assert terminals.count() == 1
+    assert terminals.first().uri == TERMINAL_A1_URI
+    assert [result.uri for result in terminals.all()] == [TERMINAL_A1_URI]
+
+
+def test_boolean_filter_matches_lexically_serialized_cim_values(
+    topology_repository,
+) -> None:
+    """Boolean filters work when a CIM profile serializes true or false as text."""
+    repository, _ = topology_repository
+    node = repository.from_uri(ARENDAL_URI)
+
+    results = node.Terminals.where(F.connected == True).all()
+
+    assert [result.uri for result in results] == [TERMINAL_A1_URI]
+
+
+def test_filter_expressions_cannot_be_used_as_booleans() -> None:
+    """Python boolean operators cannot silently discard part of a filter."""
+    with pytest.raises(TypeError, match="truth value"):
+        bool(F.name == "ARENDAL")
+
+
+def test_any_requires_an_expression() -> None:
+    """Collection any() rejects a path that lacks a predicate."""
+    with pytest.raises(TypeError, match="expression"):
+        F.Terminals.any(F.sequenceNumber)
