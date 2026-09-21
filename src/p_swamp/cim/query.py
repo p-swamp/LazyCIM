@@ -17,9 +17,11 @@ from p_swamp.cim.expressions import (
     Path,
     StringExpression,
 )
+from p_swamp.cim.models import DynamicCIMObject, LazyObject
 
 if TYPE_CHECKING:
-    from p_swamp.cim.models import DynamicCIMObject
+    from pandas import DataFrame
+
     from p_swamp.cim.repository import CIMRepository
 
 
@@ -84,6 +86,25 @@ class CIMQuery:
     def exists(self) -> bool:
         """Return whether at least one matching resource exists."""
         return bool(self._matching_uris(limit=1))
+
+    def to_dataframe(self) -> DataFrame:
+        """Materialize all matching resources as a pandas DataFrame."""
+        import pandas as pd
+
+        elements = self.all()
+        elements = [element.dict() for element in elements]
+
+        processed_elements = []
+
+        for element in elements:
+            for key, value in element.items():
+                if isinstance(value, LazyObject):
+                    element[key] = value._target_uri
+                if isinstance(value, DynamicCIMObject):
+                    element[key] = value._uri
+            processed_elements.append(element)
+
+        return pd.DataFrame(processed_elements)
 
     def _matching_uris(self, limit: int | None = None) -> list[str]:
         if not self.uris:
