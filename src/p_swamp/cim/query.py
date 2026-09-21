@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
@@ -20,7 +20,8 @@ from p_swamp.cim.expressions import (
     Path,
     StringExpression,
 )
-from p_swamp.cim.models import DynamicCIMObject, LazyObject
+from p_swamp.cim.lazy import LazyList, LazyObject
+from p_swamp.cim.models import DynamicCIMObject
 
 if TYPE_CHECKING:
     from pandas import DataFrame
@@ -32,6 +33,17 @@ if TYPE_CHECKING:
 class _ScopedExpression:
     traversal: tuple[str, ...]
     expression: Expression
+
+
+@dataclass(frozen=True)
+class _CompiledPlan:
+    patterns: str
+    result_variable: str
+    scope_variables: tuple[str, ...]
+
+    def __iter__(self):
+        yield self.patterns
+        yield self.result_variable
 
 
 @dataclass(frozen=True)
@@ -86,12 +98,12 @@ class CIMQuery:
 
     def count(self) -> int:
         """Return the count of matching resources without loading them."""
-        patterns, result_variable = self._compile_plan()
+        plan = self._compile_plan()
         rows = self.repository._query(
             f"""
-            SELECT (COUNT(DISTINCT {result_variable}) AS ?count)
+            SELECT (COUNT(DISTINCT {plan.result_variable}) AS ?count)
             WHERE {{
-                {patterns}
+                {plan.patterns}
             }}
             """
         )
@@ -101,42 +113,175 @@ class CIMQuery:
         """Return whether at least one matching resource exists."""
         return bool(self._matching_uris(limit=1))
 
-    def to_dataframe(self) -> DataFrame:
-        """Materialize all matching resources as a pandas DataFrame."""
+    def to_dataframe(self, depth: int = 0, **columns: Path) -> DataFrame:
+        """Materialize matching resources as a flattened pandas DataFrame."""
         import pandas as pd
 
-        elements = self.all()
-        elements = [element.dict() for element in elements]
+        if not isinstance(depth, int) or depth < 0:
+            raise ValueError("depth must be a non-negative integer.")
+        for name, column in columns.items():
+            if not isinstance(column, Path):
+                raise TypeError(
+                    f"DataFrame projection {name!r} must be a Path built from F."
+                )
 
-        processed_elements = []
+        if not self.uris and self.root_class is None:
+            return pd.DataFrame(columns=list(columns))
 
-        for element in elements:
-            for key, value in element.items():
-                if isinstance(value, LazyObject):
-                    element[key] = value._target_uri
-                if isinstance(value, DynamicCIMObject):
-                    element[key] = value._uri
-            processed_elements.append(element)
+        plan = self._compile_plan()
+        scope_count = len(plan.scope_variables)
+        for column in columns.values():
+            self._resolve_scope_index(column, scope_count)
 
-        return pd.DataFrame(processed_elements)
+        scope_rows = self._scope_rows(plan)
+        records: list[dict[str, Any]] = []
+
+        for scope_row in scope_rows:
+            objects = {
+                index: self.repository.from_uri(uri) for index, uri in scope_row.items()
+            }
+            record: dict[str, Any] = {}
+
+            if columns:
+                for name, path in columns.items():
+                    scope_index = self._resolve_scope_index(path, scope_count)
+                    record[name] = self._flatten_value(
+                        self._evaluate_path(objects.get(scope_index), path)
+                    )
+            else:
+                record.update(self._automatic_projection(objects, depth))
+
+            records.append(record)
+
+        return pd.DataFrame(records)
+
+    def _scope_rows(self, plan: _CompiledPlan) -> list[dict[int, str]]:
+        select_variables = " ".join(
+            f"({variable} AS ?scope_{index})"
+            for index, variable in enumerate(plan.scope_variables)
+        )
+        rows = self.repository._query(
+            f"""
+            SELECT DISTINCT {select_variables}
+            WHERE {{
+                {plan.patterns}
+            }}
+            """
+        )
+
+        scope_rows: list[dict[int, str]] = []
+        for row in rows:
+            scope_rows.append(
+                {
+                    index: row[f"scope_{index}"]
+                    for index in range(len(plan.scope_variables))
+                    if f"scope_{index}" in row
+                }
+            )
+        return scope_rows
+
+    def _resolve_scope_index(self, path: Path, scope_count: int) -> int:
+        root = path.root
+        if root is None or root == -1:
+            index = scope_count - 1
+        elif root < 0:
+            index = scope_count + root
+        else:
+            index = root
+
+        if index < 0 or index >= scope_count:
+            raise ValueError(
+                f"Path index {root} is outside the query path with {scope_count} objects."
+            )
+        return index
+
+    def _evaluate_path(self, obj: DynamicCIMObject | None, path: Path) -> Any:
+        value: Any = obj
+        for segment in path.segments:
+            if value is None:
+                return None
+            try:
+                value = getattr(value, segment)
+            except AttributeError:
+                return None
+        return value
+
+    def _automatic_projection(
+        self, objects: dict[int, DynamicCIMObject], depth: int
+    ) -> dict[str, Any]:
+        if not objects:
+            return {}
+
+        current_index = max(objects)
+        min_index = max(0, current_index - depth)
+        record: dict[str, Any] = {}
+
+        for index in range(current_index, min_index - 1, -1):
+            obj = objects.get(index)
+            if obj is None:
+                continue
+            prefix = self._automatic_prefix(index, current_index)
+            for name, value in self._object_fields(obj).items():
+                record[f"{prefix}{name}"] = self._flatten_value(value)
+        return record
+
+    def _automatic_prefix(self, index: int, current_index: int) -> str:
+        if index == current_index:
+            return ""
+        if index == 0:
+            return "root."
+        return f"{self.traversal[index - 1]}."
+
+    @staticmethod
+    def _object_fields(obj: DynamicCIMObject) -> dict[str, Any]:
+        fields = obj.model_dump()
+        if getattr(obj, "__pydantic_extra__", None):
+            fields.update(obj.__pydantic_extra__ or {})
+        return {
+            key: value
+            for key, value in fields.items()
+            if not key.startswith("_") and value is not None
+        }
+
+    def _flatten_value(self, value: Any) -> Any:
+        if isinstance(value, LazyObject):
+            return self._object_identifier(value.load(), value._target_uri)
+        if isinstance(value, DynamicCIMObject):
+            return self._object_identifier(value, getattr(value, "_uri", None))
+        if isinstance(value, LazyList):
+            return [
+                self._object_identifier(item, uri)
+                for item, uri in zip(value.load(), value._uris)
+            ]
+        if isinstance(value, list):
+            return [self._flatten_value(item) for item in value]
+        return value
+
+    @staticmethod
+    def _object_identifier(
+        obj: DynamicCIMObject | None, fallback_uri: str | None = None
+    ) -> str | None:
+        if obj is None:
+            return fallback_uri
+        return getattr(obj, "mRID", None) or fallback_uri or getattr(obj, "_uri", None)
 
     def _matching_uris(self, limit: int | None = None) -> list[str]:
         if not self.uris and self.root_class is None:
             return []
-        patterns, result_variable = self._compile_plan()
+        plan = self._compile_plan()
         limit_clause = f"LIMIT {limit}" if limit is not None else ""
         rows = self.repository._query(
             f"""
-            SELECT DISTINCT ({result_variable} AS ?resource)
+            SELECT DISTINCT ({plan.result_variable} AS ?resource)
             WHERE {{
-                {patterns}
+                {plan.patterns}
             }}
             {limit_clause}
             """
         )
         return [row["resource"] for row in rows if "resource" in row]
 
-    def _compile_plan(self) -> tuple[str, str]:
+    def _compile_plan(self) -> _CompiledPlan:
         logger.trace(
             "Compiling CIM query: root_class={}, namespace={}, uris={}, traversal={}, filters={}",
             self.root_class,
@@ -172,7 +317,7 @@ class CIMQuery:
             current_variable,
             plan,
         )
-        return plan, current_variable
+        return _CompiledPlan(plan, current_variable, tuple(scope_variables))
 
     def _root_pattern(self, root_variable: str, compiler: _SparqlCompiler) -> str:
         if self.root_class is None:

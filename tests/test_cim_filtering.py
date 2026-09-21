@@ -64,12 +64,21 @@ def topology_repository() -> tuple[CIMRepository, CountingRDFStore]:
         (topology, URIRef(f"{CIM}TopologicalIsland.ConnectivityNodes"), kristiansand)
     )
     graph.add((arendal, rdf_type, URIRef(f"{CIM}ConnectivityNode")))
+    graph.add((arendal, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal("CN-ARENDAL")))
     graph.add(
         (arendal, URIRef(f"{CIM}IdentifiedObject.name"), Literal("ARENDAL CN 002"))
     )
     graph.add((oslo, rdf_type, URIRef(f"{CIM}ConnectivityNode")))
+    graph.add((oslo, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal("CN-OSLO")))
     graph.add((oslo, URIRef(f"{CIM}IdentifiedObject.name"), Literal("OSLO CN 001")))
     graph.add((kristiansand, rdf_type, URIRef(f"{CIM}ConnectivityNode")))
+    graph.add(
+        (
+            kristiansand,
+            URIRef(f"{CIM}IdentifiedObject.mRID"),
+            Literal("CN-KRISTIANSAND"),
+        )
+    )
     graph.add(
         (
             kristiansand,
@@ -78,17 +87,20 @@ def topology_repository() -> tuple[CIMRepository, CountingRDFStore]:
         )
     )
     graph.add((line, rdf_type, URIRef(f"{CIM}ACLineSegment")))
+    graph.add((line, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal("LINE-1")))
     graph.add((line, URIRef(f"{CIM}IdentifiedObject.name"), Literal("ARENDAL LINE")))
     graph.add((line, URIRef(f"{CIM}ConductingEquipment.BaseVoltage"), base_voltage))
     graph.add((base_voltage, rdf_type, URIRef(f"{CIM}BaseVoltage")))
+    graph.add((base_voltage, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal("BV-300")))
     graph.add((base_voltage, URIRef(f"{CIM}BaseVoltage.nominalVoltage"), Literal(300)))
 
-    for terminal, node, sequence_number in (
-        (terminal_a1, arendal, 1),
-        (terminal_a2, arendal, 2),
-        (terminal_o1, oslo, 1),
+    for terminal, node, sequence_number, mrid in (
+        (terminal_a1, arendal, 1, "TERM-A1"),
+        (terminal_a2, arendal, 2, "TERM-A2"),
+        (terminal_o1, oslo, 1, "TERM-O1"),
     ):
         graph.add((terminal, rdf_type, URIRef(f"{CIM}Terminal")))
+        graph.add((terminal, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal(mrid)))
         graph.add((terminal, URIRef(f"{CIM}Terminal.ConnectivityNode"), node))
         graph.add((terminal, URIRef(f"{CIM}Terminal.ConductingEquipment"), line))
         graph.add(
@@ -311,3 +323,122 @@ def test_any_requires_an_expression() -> None:
     """Collection any() rejects a path that lacks a predicate."""
     with pytest.raises(TypeError, match="expression"):
         F.Terminals.any(F.sequenceNumber)
+
+
+def test_dataframe_explicit_projection_from_current_and_root(
+    topology_repository,
+) -> None:
+    """DataFrame projections can combine current and root query-path objects."""
+    repository, _ = topology_repository
+
+    df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.name.contains("ARENDAL"))
+        .Terminals.to_dataframe(
+            terminal_mrid=F.mRID,
+            terminal_sequence=F.sequenceNumber,
+            node_mrid=F._root.mRID,
+            line_mrid=F.ConductingEquipment,
+        )
+    )
+
+    records = sorted(df.to_dict("records"), key=lambda row: row["terminal_mrid"])
+
+    assert records == [
+        {
+            "terminal_mrid": "TERM-A1",
+            "terminal_sequence": 1,
+            "node_mrid": "CN-ARENDAL",
+            "line_mrid": "LINE-1",
+        },
+        {
+            "terminal_mrid": "TERM-A2",
+            "terminal_sequence": 2,
+            "node_mrid": "CN-ARENDAL",
+            "line_mrid": "LINE-1",
+        },
+    ]
+
+
+def test_dataframe_explicit_projection_uses_path_indices(topology_repository) -> None:
+    """Path-index projections can reference every object in the query history."""
+    repository, _ = topology_repository
+
+    df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.mRID == "CN-ARENDAL")
+        .Terminals.to_dataframe(
+            indexed_terminal_mrid=F.Path(1).mRID,
+            root_node_mrid=F.Path(0).mRID,
+            terminal_mrid=F.Path(-1).mRID,
+        )
+    )
+
+    records = sorted(df.to_dict("records"), key=lambda row: row["terminal_mrid"])
+
+    assert records == [
+        {
+            "indexed_terminal_mrid": "TERM-A1",
+            "root_node_mrid": "CN-ARENDAL",
+            "terminal_mrid": "TERM-A1",
+        },
+        {
+            "indexed_terminal_mrid": "TERM-A2",
+            "root_node_mrid": "CN-ARENDAL",
+            "terminal_mrid": "TERM-A2",
+        },
+    ]
+
+
+def test_dataframe_flattens_cim_objects_and_lists_to_mrids(
+    topology_repository,
+) -> None:
+    """CIM object references are represented by mRID values in DataFrames."""
+    repository, _ = topology_repository
+
+    df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.mRID == "CN-ARENDAL")
+        .to_dataframe(node_mrid=F.mRID, terminals=F.Terminals)
+    )
+
+    record = df.to_dict("records")[0]
+
+    assert record["node_mrid"] == "CN-ARENDAL"
+    assert sorted(record["terminals"]) == ["TERM-A1", "TERM-A2"]
+
+
+def test_dataframe_automatic_projection_includes_current_and_depth(
+    topology_repository,
+) -> None:
+    """Automatic projection includes current fields and requested ancestors."""
+    repository, _ = topology_repository
+
+    df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.mRID == "CN-ARENDAL")
+        .Terminals.to_dataframe(depth=1)
+    )
+    records = sorted(df.to_dict("records"), key=lambda row: row["mRID"])
+
+    assert records[0]["mRID"] == "TERM-A1"
+    assert records[0]["sequenceNumber"] == 1
+    assert records[0]["ConnectivityNode"] == "CN-ARENDAL"
+    assert records[0]["ConductingEquipment"] == "LINE-1"
+    assert records[0]["root.mRID"] == "CN-ARENDAL"
+    assert records[0]["root.name"] == "ARENDAL CN 002"
+
+
+def test_dataframe_projection_validation(topology_repository) -> None:
+    """Projection arguments fail early when they are not valid paths."""
+    repository, _ = topology_repository
+    query = repository.query(L.Terminals, namespace=CIM)
+
+    with pytest.raises(TypeError, match="Path"):
+        query.to_dataframe(name="mRID")
+
+    with pytest.raises(ValueError, match="depth"):
+        query.to_dataframe(depth=-1)
+
+    with pytest.raises(ValueError, match="Path"):
+        query.to_dataframe(root=F.Path(3).mRID)

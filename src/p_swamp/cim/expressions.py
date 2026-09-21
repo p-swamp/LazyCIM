@@ -27,11 +27,12 @@ class Path:
     """An unresolved CIM property path rooted at the query resource."""
 
     segments: tuple[str, ...] = ()
+    root: int | None = None
 
     def __getattr__(self, name: str) -> Path:
         if name.startswith("_"):
             raise AttributeError(name)
-        return Path((*self.segments, name))
+        return Path((*self.segments, name), self.root)
 
     def __eq__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
         return ComparisonExpression(self, "=", value)
@@ -137,9 +138,16 @@ class FieldBuilder:
     """Entry point for an expression path, exported as :data:`F`."""
 
     def __getattr__(self, name: str) -> Path:
+        if name == "_root":
+            return Path(root=0)
         if name.startswith("_"):
             raise AttributeError(name)
         return Path((name,))
+
+    def Path(self, index: int) -> Path:
+        if not isinstance(index, int):
+            raise TypeError("F.Path() expects an integer query path index.")
+        return Path(root=index)
 
 
 F = FieldBuilder()
