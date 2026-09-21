@@ -257,6 +257,38 @@ def test_graph_class_entrypoint_materializers(topology_repository) -> None:
     assert {result.uri for result in query.all()} == {TERMINAL_A1_URI, TERMINAL_O1_URI}
 
 
+def test_namespaced_query_uses_concrete_predicates(topology_repository) -> None:
+    """Known namespaces avoid string-filtered predicate scans."""
+    repository, _ = topology_repository
+    query = repository.query(L.ConnectivityNodes, namespace=CIM).where(
+        F.Terminals.connected == True
+    )
+
+    patterns, _ = query._compile_plan()
+
+    assert f"<{CIM}ConnectivityNode>" in patterns
+    assert f"<{CIM}Terminal.ConnectivityNode>" in patterns
+    assert f"<{CIM}ACDCTerminal.connected>" in patterns
+    assert "Terminal.ConductingEquipment" not in patterns
+    assert "STRENDS" not in patterns
+    assert "CONTAINS" not in patterns
+
+
+def test_namespaced_predicate_catalog_is_cached(topology_repository) -> None:
+    """Repeated namespaced queries reuse discovered predicates."""
+    repository, store = topology_repository
+    query = repository.query(L.ConnectivityNodes, namespace=CIM).where(
+        F.Terminals.connected == True
+    )
+
+    query._compile_plan()
+    queries_after_first_compile = store.query_count
+    query._compile_plan()
+
+    assert queries_after_first_compile == 1
+    assert store.query_count == queries_after_first_compile
+
+
 def test_boolean_filter_matches_lexically_serialized_cim_values(
     topology_repository,
 ) -> None:

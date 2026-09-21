@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -41,6 +42,10 @@ class CIMRepository:
         self.models = DynamicModelFactory()
         self.schema_cache: dict[str, dict[str, type]] = {}
         self.object_cache: dict[str, DynamicCIMObject] = {}
+        self._namespace_predicates: dict[str, dict[str, tuple[str, ...]]] = {}
+        self._namespace_collection_predicates: dict[
+            str, dict[str, tuple[str, ...]]
+        ] = {}
 
     # ======================================================
     # Public API
@@ -194,6 +199,7 @@ class CIMRepository:
 
     def _query(self, sparql: str) -> list[dict[str, str]]:
         """Execute a SPARQL query and normalize result bindings into a list of string dicts."""
+        logger.trace("Executing CIM SPARQL query:\n{}", sparql)
         result = self.db.execute(sparql)
 
         if isinstance(result, list):
@@ -212,6 +218,82 @@ class CIMRepository:
             rows.append(normalized)
 
         return rows
+
+    def _predicates_for(self, namespace: str, property_name: str) -> tuple[str, ...]:
+        """Return cached predicate URIs with a CIM local property name."""
+        predicates = self._namespace_predicates.get(namespace)
+        if predicates is None:
+            logger.trace("Discovering CIM predicates for namespace {}", namespace)
+            namespace_literal = json.dumps(namespace)
+            rows = self._query(
+                f"""
+                SELECT DISTINCT ?predicate
+                WHERE {{
+                    ?subject ?predicate ?object .
+                    FILTER(STRSTARTS(STR(?predicate), {namespace_literal}))
+                }}
+                """
+            )
+            grouped: dict[str, list[str]] = {}
+            for row in rows:
+                predicate = row.get("predicate")
+                if predicate is None:
+                    continue
+                grouped.setdefault(self._cim_property_name(predicate), []).append(
+                    predicate
+                )
+            predicates = {
+                name: tuple(sorted(set(uris))) for name, uris in grouped.items()
+            }
+            self._namespace_predicates[namespace] = predicates
+            logger.trace(
+                "Cached {} CIM predicate names for namespace {}",
+                len(predicates),
+                namespace,
+            )
+        else:
+            logger.trace("Reusing CIM predicate catalog for namespace {}", namespace)
+        return predicates.get(property_name, ())
+
+    def _collection_predicates_for(
+        self, namespace: str, source_class: str, target_class: str | None = None
+    ) -> tuple[str, ...]:
+        """Return cached collection predicates, optionally targeting a CIM class."""
+        collections = self._namespace_collection_predicates.get(namespace)
+        if collections is None:
+            logger.trace(
+                "Building CIM collection predicate catalog for namespace {}", namespace
+            )
+            self._predicates_for(namespace, "")
+            collections = {}
+            for predicates in self._namespace_predicates[namespace].values():
+                for predicate in predicates:
+                    local_name = predicate.removeprefix(namespace)
+                    if "." not in local_name:
+                        continue
+                    owner, _ = local_name.split(".", maxsplit=1)
+                    collections.setdefault(owner, []).append(predicate)
+            collections = {
+                owner: tuple(sorted(set(uris))) for owner, uris in collections.items()
+            }
+            self._namespace_collection_predicates[namespace] = collections
+            logger.trace(
+                "Cached {} CIM collection predicate owners for namespace {}",
+                len(collections),
+                namespace,
+            )
+        else:
+            logger.trace(
+                "Reusing CIM collection predicate catalog for namespace {}", namespace
+            )
+        predicates = collections.get(source_class, ())
+        if target_class is None:
+            return predicates
+        return tuple(
+            predicate
+            for predicate in predicates
+            if predicate.removeprefix(namespace).endswith(f".{target_class}")
+        )
 
     # ======================================================
     # Helpers

@@ -6,6 +6,8 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from loguru import logger
+
 from p_swamp.cim.constants import RDF_TYPE
 from p_swamp.cim.expressions import (
     AnyExpression,
@@ -46,10 +48,12 @@ class CIMQuery:
     def __getattr__(self, name: str) -> CIMQuery:
         if name.startswith("_"):
             raise AttributeError(name)
+        traversal = (*self.traversal, name)
+        logger.trace("Extended CIM query traversal: {}", traversal)
         return CIMQuery(
             self.repository,
             self.uris,
-            (*self.traversal, name),
+            traversal,
             self.expressions,
             self.root_class,
             self.root_namespace,
@@ -59,6 +63,9 @@ class CIMQuery:
         """Return a query with an additional filter without executing it."""
         if not isinstance(expression, Expression):
             raise TypeError("where() expects a CIM filter expression built from F.")
+        logger.trace(
+            "Added CIM query filter at traversal {}: {}", self.traversal, expression
+        )
         return CIMQuery(
             self.repository,
             self.uris,
@@ -130,7 +137,17 @@ class CIMQuery:
         return [row["resource"] for row in rows if "resource" in row]
 
     def _compile_plan(self) -> tuple[str, str]:
-        compiler = _SparqlCompiler()
+        logger.trace(
+            "Compiling CIM query: root_class={}, namespace={}, uris={}, traversal={}, filters={}",
+            self.root_class,
+            self.root_namespace,
+            len(self.uris),
+            self.traversal,
+            len(self.expressions),
+        )
+        compiler = _SparqlCompiler(
+            self.repository, self.root_namespace, self.root_class
+        )
         root_variable = "?root"
         patterns = [self._root_pattern(root_variable, compiler)]
         scope_variables = [root_variable]
@@ -149,7 +166,13 @@ class CIMQuery:
                 compiler.expression(scoped_expression.expression, scope_variable)
             )
 
-        return "\n".join(patterns), current_variable
+        plan = "\n".join(patterns)
+        logger.trace(
+            "Compiled CIM query plan with result variable {}:\n{}",
+            current_variable,
+            plan,
+        )
+        return plan, current_variable
 
     def _root_pattern(self, root_variable: str, compiler: _SparqlCompiler) -> str:
         if self.root_class is None:
@@ -172,7 +195,15 @@ class CIMQuery:
 class _SparqlCompiler:
     """Compile the backend-neutral expression AST into portable SPARQL 1.1."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        repository: CIMRepository,
+        namespace: str | None = None,
+        root_class: str | None = None,
+    ) -> None:
+        self._repository = repository
+        self._namespace = namespace
+        self._root_class = root_class
         self._index = 0
 
     def expression(self, expression: Expression, base_variable: str) -> str:
@@ -229,6 +260,18 @@ class _SparqlCompiler:
             if self._is_collection(segment):
                 source_class = self._singular(segment)
                 type_variable = self._variable("type")
+                predicates = self._collection_predicates_for(
+                    source_class, self._root_class
+                )
+                if self._namespace is not None and predicates:
+                    patterns.append(
+                        f"""
+                        {next_variable} a <{self._namespace}{source_class}> .
+                        {self._predicate_pattern(next_variable, predicate_variable, current_variable, predicates)}
+                        """
+                    )
+                    current_variable = next_variable
+                    continue
                 patterns.append(
                     f"""
                     {next_variable} a {type_variable} .
@@ -238,6 +281,18 @@ class _SparqlCompiler:
                     """
                 )
             else:
+                predicates = self._predicates_for(segment)
+                if self._namespace is not None and predicates:
+                    patterns.append(
+                        self._predicate_pattern(
+                            current_variable,
+                            predicate_variable,
+                            next_variable,
+                            predicates,
+                        )
+                    )
+                    current_variable = next_variable
+                    continue
                 patterns.append(
                     f"""
                     {current_variable} {predicate_variable} {next_variable} .
@@ -270,6 +325,12 @@ class _SparqlCompiler:
         predicate_variable = self._variable("property")
         value_variable = self._variable("value")
         property_name = path.segments[-1]
+        predicates = self._predicates_for(property_name)
+        if self._namespace is not None and predicates:
+            pattern = self._predicate_pattern(
+                owner_variable, predicate_variable, value_variable, predicates
+            )
+            return f"{traversal_patterns}\n{pattern}", value_variable
         pattern = f"""
             {owner_variable} {predicate_variable} {value_variable} .
             FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{property_name}")}))
@@ -295,6 +356,32 @@ class _SparqlCompiler:
     def _variable(self, prefix: str) -> str:
         self._index += 1
         return f"?{prefix}_{self._index}"
+
+    def _predicates_for(self, property_name: str) -> tuple[str, ...]:
+        if self._namespace is None:
+            return ()
+        return self._repository._predicates_for(self._namespace, property_name)
+
+    def _collection_predicates_for(
+        self, source_class: str, target_class: str | None
+    ) -> tuple[str, ...]:
+        if self._namespace is None:
+            return ()
+        return self._repository._collection_predicates_for(
+            self._namespace, source_class, target_class
+        )
+
+    @staticmethod
+    def _predicate_pattern(
+        subject: str,
+        predicate_variable: str,
+        obj: str,
+        predicates: tuple[str, ...],
+    ) -> str:
+        if len(predicates) == 1:
+            return f"{subject} <{predicates[0]}> {obj} ."
+        values = " ".join(f"<{predicate}>" for predicate in predicates)
+        return f"VALUES {predicate_variable} {{ {values} }}\n{subject} {predicate_variable} {obj} ."
 
     def _comparison(self, variable: str, operator: str, value: object) -> str:
         if isinstance(value, bool) and operator in {"=", "!="}:
