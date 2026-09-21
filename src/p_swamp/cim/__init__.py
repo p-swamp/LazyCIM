@@ -7,14 +7,16 @@ from p_swamp.cim.constants import (
     RDFS_SUBCLASS_OF,
     XSD_TYPE_MAP,
 )
-from p_swamp.cim.lazy import LazyList, LazyObject
-from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
-from p_swamp.cim.repository import CIMRepository, debug_object
 from p_swamp.cim.expressions import F
+from p_swamp.cim.lazy import CIMClass, LazyGraphClasses, LazyList, LazyObject
+from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
 from p_swamp.cim.query import CIMQuery
+from p_swamp.cim.repository import CIMRepository, debug_object
 
 from .backend import GraphBackendModel, SparqlJsonResult
 from .backends.rdflib import RdflibGraphBackend
+
+L = LazyGraphClasses()
 
 __all__ = [
     "RDFS_DOMAIN",
@@ -22,12 +24,15 @@ __all__ = [
     "RDFS_SUBCLASS_OF",
     "RDF_TYPE",
     "XSD_TYPE_MAP",
-    "CIMRepository",
+    "CIMClass",
     "CIMQuery",
+    "CIMRepository",
     "DynamicCIMObject",
     "DynamicModelFactory",
     "F",
     "GraphBackendModel",
+    "L",
+    "LazyGraphClasses",
     "LazyList",
     "LazyObject",
     "RdflibGraphBackend",

@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from rdflib import Graph, Literal, URIRef
 
-from p_swamp.cim import CIMRepository, F
+from p_swamp.cim import CIMRepository, F, L
 from p_swamp.cim.constants import RDF_TYPE
 
 CIM = "http://iec.ch/TC57/CIM100#"
@@ -188,6 +188,73 @@ def test_query_chaining_and_materializers(topology_repository) -> None:
     assert terminals.count() == 1
     assert terminals.first().uri == TERMINAL_A1_URI
     assert [result.uri for result in terminals.all()] == [TERMINAL_A1_URI]
+
+
+def test_graph_class_entrypoint_is_lazy(topology_repository) -> None:
+    """Building a class-rooted query does not execute backend work."""
+    repository, store = topology_repository
+    queries_before_query = store.query_count
+
+    query = repository.query(L.ACLineSegments).where(F.name.contains("ARENDAL"))
+
+    assert store.query_count == queries_before_query
+    assert [result.uri for result in query.all()] == ["http://grid/line-1"]
+    assert store.query_count > queries_before_query
+
+
+def test_graph_class_entrypoint_accepts_singular_and_plural_aliases(
+    topology_repository,
+) -> None:
+    """Singular and plural CIM class tokens refer to the same graph type."""
+    repository, _ = topology_repository
+
+    singular = repository.query(L.ACLineSegment).all()
+    plural = repository.query(L.ACLineSegments).all()
+
+    assert [result.uri for result in singular] == ["http://grid/line-1"]
+    assert [result.uri for result in plural] == ["http://grid/line-1"]
+
+
+def test_graph_class_entrypoint_can_constrain_namespace(topology_repository) -> None:
+    """A namespace argument constrains the root rdf:type URI exactly."""
+    repository, _ = topology_repository
+
+    matching = repository.query(L.ACLineSegments, namespace=CIM).where(
+        F.name.contains("ARENDAL")
+    )
+    mismatched = repository.query(
+        L.ACLineSegments,
+        namespace="http://example.invalid/CIM#",
+    )
+
+    assert [result.uri for result in matching.all()] == ["http://grid/line-1"]
+    assert mismatched.all() == []
+
+
+def test_graph_class_entrypoint_supports_relationship_filters(
+    topology_repository,
+) -> None:
+    """Class-rooted queries reuse existing graph traversal filters."""
+    repository, _ = topology_repository
+
+    results = (
+        repository.query(L.ConnectivityNodes)
+        .where(F.Terminals.ConductingEquipment.BaseVoltage.nominalVoltage >= 300)
+        .all()
+    )
+
+    assert {result.uri for result in results} == {ARENDAL_URI, OSLO_URI}
+
+
+def test_graph_class_entrypoint_materializers(topology_repository) -> None:
+    """Class-rooted queries expose the normal query materializers."""
+    repository, _ = topology_repository
+    query = repository.query(L.Terminals, namespace=CIM).where(F.sequenceNumber == 1)
+
+    assert query.exists()
+    assert query.count() == 2
+    assert query.first().uri == TERMINAL_A1_URI
+    assert {result.uri for result in query.all()} == {TERMINAL_A1_URI, TERMINAL_O1_URI}
 
 
 def test_boolean_filter_matches_lexically_serialized_cim_values(

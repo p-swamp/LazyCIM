@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from p_swamp.cim.constants import RDF_TYPE
 from p_swamp.cim.expressions import (
     AnyExpression,
     CollectionCount,
@@ -33,12 +34,14 @@ class _ScopedExpression:
 
 @dataclass(frozen=True)
 class CIMQuery:
-    """An immutable query rooted in a collection of CIM resource URIs."""
+    """An immutable query rooted in CIM resource URIs or an RDF class type."""
 
     repository: CIMRepository
     uris: tuple[str, ...]
     traversal: tuple[str, ...] = ()
     expressions: tuple[_ScopedExpression, ...] = ()
+    root_class: str | None = None
+    root_namespace: str | None = None
 
     def __getattr__(self, name: str) -> CIMQuery:
         if name.startswith("_"):
@@ -48,6 +51,8 @@ class CIMQuery:
             self.uris,
             (*self.traversal, name),
             self.expressions,
+            self.root_class,
+            self.root_namespace,
         )
 
     def where(self, expression: Expression) -> CIMQuery:
@@ -59,6 +64,8 @@ class CIMQuery:
             self.uris,
             self.traversal,
             (*self.expressions, _ScopedExpression(self.traversal, expression)),
+            self.root_class,
+            self.root_namespace,
         )
 
     def all(self) -> list[DynamicCIMObject]:
@@ -107,7 +114,7 @@ class CIMQuery:
         return pd.DataFrame(processed_elements)
 
     def _matching_uris(self, limit: int | None = None) -> list[str]:
-        if not self.uris:
+        if not self.uris and self.root_class is None:
             return []
         patterns, result_variable = self._compile_plan()
         limit_clause = f"LIMIT {limit}" if limit is not None else ""
@@ -125,8 +132,7 @@ class CIMQuery:
     def _compile_plan(self) -> tuple[str, str]:
         compiler = _SparqlCompiler()
         root_variable = "?root"
-        values = " ".join(f"<{uri}>" for uri in self.uris)
-        patterns = [f"VALUES {root_variable} {{ {values} }}"]
+        patterns = [self._root_pattern(root_variable, compiler)]
         scope_variables = [root_variable]
         current_variable = root_variable
 
@@ -144,6 +150,23 @@ class CIMQuery:
             )
 
         return "\n".join(patterns), current_variable
+
+    def _root_pattern(self, root_variable: str, compiler: _SparqlCompiler) -> str:
+        if self.root_class is None:
+            values = " ".join(f"<{uri}>" for uri in self.uris)
+            return f"VALUES {root_variable} {{ {values} }}"
+
+        if self.root_namespace is not None:
+            return f"{root_variable} <{RDF_TYPE}> <{self.root_namespace}{self.root_class}> ."
+
+        type_variable = compiler._variable("root_type")
+        return f"""
+            {root_variable} <{RDF_TYPE}> {type_variable} .
+            FILTER(
+                STRENDS(STR({type_variable}), {compiler._literal(f"#{self.root_class}")})
+                || STRENDS(STR({type_variable}), {compiler._literal(f"/{self.root_class}")})
+            )
+        """
 
 
 class _SparqlCompiler:

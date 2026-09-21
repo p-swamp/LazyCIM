@@ -14,8 +14,9 @@ from p_swamp.cim.constants import (
     RDFS_SUBCLASS_OF,
     XSD_TYPE_MAP,
 )
-from p_swamp.cim.lazy import LazyList, LazyObject
+from p_swamp.cim.lazy import CIMClass, LazyList, LazyObject
 from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
+from p_swamp.cim.query import CIMQuery
 
 # Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
 # such as RDFStore that emit file:// resource URIs are still treated as references.
@@ -176,6 +177,17 @@ class CIMRepository:
 
         return obj
 
+    def query(self, cim_class: CIMClass, namespace: str | None = None) -> CIMQuery:
+        """Create a lazy query rooted in all instances of a CIM class."""
+        if not isinstance(cim_class, CIMClass):
+            raise TypeError("query() expects a CIM class token from L.")
+        return CIMQuery(
+            self,
+            (),
+            root_class=cim_class.class_name,
+            root_namespace=self._normalize_namespace(namespace),
+        )
+
     # ======================================================
     # Query wrapper
     # ======================================================
@@ -204,6 +216,14 @@ class CIMRepository:
     # ======================================================
     # Helpers
     # ======================================================
+
+    @staticmethod
+    def _normalize_namespace(namespace: str | None) -> str | None:
+        if namespace is None:
+            return None
+        if namespace.endswith(("#", "/")):
+            return namespace
+        return f"{namespace}#"
 
     @staticmethod
     def _cim_property_name(uri: str) -> str:

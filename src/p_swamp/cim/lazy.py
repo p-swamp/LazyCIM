@@ -2,11 +2,39 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from p_swamp.cim.models import DynamicCIMObject
     from p_swamp.cim.repository import CIMRepository
+
+
+@dataclass(frozen=True)
+class CIMClass:
+    """A queryable CIM class token used as a repository query entrypoint."""
+
+    requested_name: str
+    class_name: str
+
+
+class LazyGraphClasses:
+    """Dynamic namespace for CIM graph classes, for example ``L.ACLineSegments``."""
+
+    def __getattr__(self, name: str) -> CIMClass:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return CIMClass(requested_name=name, class_name=self._singular(name))
+
+    @staticmethod
+    def _singular(name: str) -> str:
+        if name.endswith("ies"):
+            return f"{name[:-3]}y"
+        if name.endswith("ses"):
+            return name[:-2]
+        if name.endswith("s") and not name.endswith("ss"):
+            return name[:-1]
+        return name
 
 
 class LazyObject:
@@ -150,3 +178,6 @@ class LazyList:
             if self._cached[i] is None:
                 self._cached[i] = self._repo.from_uri(self._uris[i])
         return self._cached
+
+
+__all__ = ["CIMClass", "LazyGraphClasses", "LazyList", "LazyObject"]
