@@ -23,10 +23,10 @@ class ChangeStatus:
         return bool(self.created or self.modified or self.deleted)
 
     def __repr__(self) -> str:
-        lines: list[str] = ["Created:"]
+        lines: list[str] = [f"Created [{len(self.created)}]:"]
         lines.extend(f"  + {obj!r}" for obj in self.created)
         lines.append("")
-        lines.append("Modified:")
+        lines.append(f"Modified [{len(self.modified)}]:")
         for uri, changed_fields in self.modified.items():
             lines.append(f"  ~ {uri}")
             lines.extend(
@@ -34,7 +34,7 @@ class ChangeStatus:
                 for name, (old, new) in changed_fields.items()
             )
         lines.append("")
-        lines.append("Deleted:")
+        lines.append(f"Deleted [{len(self.deleted)}]:")
         lines.extend(f"  - {obj!r}" for obj in self.deleted)
         return "\n".join(lines)
 
