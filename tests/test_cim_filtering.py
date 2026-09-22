@@ -408,6 +408,152 @@ def test_dataframe_flattens_cim_objects_and_lists_to_mrids(
     assert sorted(record["terminals"]) == ["TERM-A1", "TERM-A2"]
 
 
+def test_dataframe_maps_paths_through_relationship_collections(
+    topology_repository,
+) -> None:
+    """Explicit projections map fields across related CIM collections."""
+    repository, _ = topology_repository
+
+    df = repository.query(L.ACLineSegments, namespace=CIM).to_dataframe(
+        line_mrid=F.mRID,
+        connectivity_nodes=F.Terminal.ConnectivityNode,
+    )
+
+    assert df.to_dict("records") == [
+        {
+            "line_mrid": "LINE-1",
+            "connectivity_nodes": ["CN-ARENDAL", "CN-ARENDAL", "CN-OSLO"],
+        }
+    ]
+
+
+def test_dataframe_flat_maps_deep_relationship_collections(
+    topology_repository,
+) -> None:
+    """Collection traversal remains flat across deeper relationship paths."""
+    repository, _ = topology_repository
+    arendal = repository.from_mRID("CN-ARENDAL")
+    expected_nodes = [
+        line_terminal.ConnectivityNode.mRID
+        for node_terminal in arendal.Terminals
+        for line_terminal in node_terminal.ConductingEquipment.Terminals
+    ]
+
+    df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.mRID == "CN-ARENDAL")
+        .to_dataframe(
+            connected_nodes=(F.Terminals.ConductingEquipment.Terminals.ConnectivityNode)
+        )
+    )
+
+    assert df.to_dict("records") == [{"connected_nodes": expected_nodes}]
+
+
+def test_dataframe_collection_paths_preserve_empty_and_missing_values(
+    topology_repository,
+) -> None:
+    """Collection projections distinguish empty collections from missing links."""
+    repository, store = topology_repository
+    terminal_without_node = URIRef("http://grid/terminal-without-node")
+    line = URIRef("http://grid/line-1")
+    store.graph.add((terminal_without_node, URIRef(RDF_TYPE), URIRef(f"{CIM}Terminal")))
+    store.graph.add(
+        (
+            terminal_without_node,
+            URIRef(f"{CIM}IdentifiedObject.mRID"),
+            Literal("TERM-WITHOUT-NODE"),
+        )
+    )
+    store.graph.add(
+        (
+            terminal_without_node,
+            URIRef(f"{CIM}Terminal.ConductingEquipment"),
+            line,
+        )
+    )
+
+    empty_df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.mRID == "CN-KRISTIANSAND")
+        .to_dataframe(
+            terminal_nodes=F.Terminals.ConnectivityNode,
+            first_terminal_node=F.Terminals[0].ConnectivityNode,
+        )
+    )
+    line_df = repository.query(L.ACLineSegments, namespace=CIM).to_dataframe(
+        terminal_nodes=F.Terminals.ConnectivityNode
+    )
+
+    assert empty_df.to_dict("records") == [
+        {"terminal_nodes": [], "first_terminal_node": None}
+    ]
+    assert line_df.to_dict("records")[0]["terminal_nodes"].count(None) == 1
+
+
+def test_dataframe_projects_indexed_relationship_items(topology_repository) -> None:
+    """Indexed paths select items using the existing LazyList order."""
+    repository, _ = topology_repository
+    line = repository.from_mRID("LINE-1")
+    expected_nodes = [terminal.ConnectivityNode.mRID for terminal in line.Terminals]
+
+    df = repository.query(L.ACLineSegments, namespace=CIM).to_dataframe(
+        line_terminal1_cn=F.Terminal[0].ConnectivityNode,
+        line_terminal2_cn=F.Terminal[1].ConnectivityNode,
+        last_terminal_cn=F.Terminals[-1].ConnectivityNode,
+        missing_terminal_cn=F.Terminal[99].ConnectivityNode,
+    )
+
+    assert df.to_dict("records") == [
+        {
+            "line_terminal1_cn": expected_nodes[0],
+            "line_terminal2_cn": expected_nodes[1],
+            "last_terminal_cn": expected_nodes[-1],
+            "missing_terminal_cn": None,
+        }
+    ]
+
+
+def test_dataframe_indexed_paths_compose_with_query_scope(topology_repository) -> None:
+    """Relationship indexes remain distinct from F.Path query-scope indexes."""
+    repository, _ = topology_repository
+    arendal = repository.from_mRID("CN-ARENDAL")
+    first_terminal_mrid = arendal.Terminals[0].mRID
+
+    df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.mRID == "CN-ARENDAL")
+        .Terminals.to_dataframe(
+            terminal_mrid=F.mRID,
+            root_first_terminal_mrid=F.Path(0).Terminals[0].mRID,
+        )
+    )
+
+    assert set(df["terminal_mrid"]) == {"TERM-A1", "TERM-A2"}
+    assert df["root_first_terminal_mrid"].tolist() == [
+        first_terminal_mrid,
+        first_terminal_mrid,
+    ]
+
+
+def test_indexed_path_validation(topology_repository) -> None:
+    """Invalid and unsupported relationship indexes fail clearly."""
+    repository, _ = topology_repository
+
+    with pytest.raises(TypeError, match="integer"):
+        F.Terminal["first"]
+
+    with pytest.raises(TypeError, match="collection"):
+        repository.query(L.ACLineSegments, namespace=CIM).to_dataframe(
+            invalid=F.name[0]
+        )
+
+    with pytest.raises(ValueError, match="dataframe projections"):
+        repository.query(L.ConnectivityNodes, namespace=CIM).where(
+            F.Terminals[0].connected == True
+        )
+
+
 def test_dataframe_automatic_projection_includes_current_and_depth(
     topology_repository,
 ) -> None:

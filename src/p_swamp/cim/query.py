@@ -75,6 +75,10 @@ class CIMQuery:
         """Return a query with an additional filter without executing it."""
         if not isinstance(expression, Expression):
             raise TypeError("where() expects a CIM filter expression built from F.")
+        if self._has_indexed_path(expression):
+            raise ValueError(
+                "Indexed CIM paths are supported only in dataframe projections."
+            )
         logger.trace(
             "Added CIM query filter at traversal {}: {}", self.traversal, expression
         )
@@ -86,6 +90,29 @@ class CIMQuery:
             self.root_class,
             self.root_namespace,
         )
+
+    @classmethod
+    def _has_indexed_path(cls, expression: Expression) -> bool:
+        if isinstance(expression, ComparisonExpression):
+            path = (
+                expression.path.path
+                if isinstance(expression.path, CollectionCount)
+                else expression.path
+            )
+            return any(index is not None for index in path.indices)
+        if isinstance(expression, (StringExpression, ExistsExpression)):
+            return any(index is not None for index in expression.path.indices)
+        if isinstance(expression, AnyExpression):
+            return any(
+                index is not None for index in expression.path.indices
+            ) or cls._has_indexed_path(expression.expression)
+        if isinstance(expression, NotExpression):
+            return cls._has_indexed_path(expression.expression)
+        if isinstance(expression, LogicalExpression):
+            return cls._has_indexed_path(expression.left) or cls._has_indexed_path(
+                expression.right
+            )
+        return False
 
     def all(self) -> list[DynamicCIMObject]:
         """Materialize all matching resources through the repository cache."""
@@ -196,15 +223,43 @@ class CIMQuery:
         return index
 
     def _evaluate_path(self, obj: DynamicCIMObject | None, path: Path) -> Any:
-        value: Any = obj
-        for segment in path.segments:
+        def evaluate(value: Any, segment_index: int) -> Any:
             if value is None:
                 return None
+
+            if isinstance(value, (LazyList, list)):
+                result: list[Any] = []
+                for item in value:
+                    item_result = evaluate(item, segment_index)
+                    if isinstance(item_result, list):
+                        result.extend(item_result)
+                    else:
+                        result.append(item_result)
+                return result
+
+            if segment_index == len(path.segments):
+                return value
+
+            segment = path.segments[segment_index]
+            indices = path.indices or (None,) * len(path.segments)
+            index = indices[segment_index]
             try:
-                value = getattr(value, segment)
+                next_value = getattr(value, segment)
             except AttributeError:
+                if _SparqlCompiler._is_collection(segment) and index is None:
+                    return []
                 return None
-        return value
+
+            if index is not None:
+                if not isinstance(next_value, (LazyList, list)):
+                    raise TypeError(f"Cannot apply a collection index to {segment!r}.")
+                try:
+                    next_value = next_value[index]
+                except IndexError:
+                    return None
+            return evaluate(next_value, segment_index + 1)
+
+        return evaluate(obj, 0)
 
     def _automatic_projection(
         self, objects: dict[int, DynamicCIMObject], depth: int

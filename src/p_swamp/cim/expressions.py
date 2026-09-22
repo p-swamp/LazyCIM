@@ -28,11 +28,23 @@ class Path:
 
     segments: tuple[str, ...] = ()
     root: int | None = None
+    indices: tuple[int | None, ...] = ()
 
     def __getattr__(self, name: str) -> Path:
         if name.startswith("_"):
             raise AttributeError(name)
-        return Path((*self.segments, name), self.root)
+        indices = self.indices or (None,) * len(self.segments)
+        return Path((*self.segments, name), self.root, (*indices, None))
+
+    def __getitem__(self, index: int) -> Path:
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise TypeError("CIM relationship indexes must be integers.")
+        if not self.segments:
+            raise ValueError("A CIM relationship index requires a preceding field.")
+
+        indices = list(self.indices or (None,) * len(self.segments))
+        indices[-1] = index
+        return Path(self.segments, self.root, tuple(indices))
 
     def __eq__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
         return ComparisonExpression(self, "=", value)
@@ -142,7 +154,7 @@ class FieldBuilder:
             return Path(root=0)
         if name.startswith("_"):
             raise AttributeError(name)
-        return Path((name,))
+        return Path((name,), indices=(None,))
 
     def Path(self, index: int) -> Path:
         if not isinstance(index, int):
