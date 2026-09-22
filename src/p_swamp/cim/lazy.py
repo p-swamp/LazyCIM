@@ -120,10 +120,18 @@ class LazyList:
         Ordered list of target RDF URIs.
     """
 
-    def __init__(self, repo: CIMRepository, uris: list[str]) -> None:
+    def __init__(
+        self,
+        repo: CIMRepository,
+        uris: list[str],
+        owner_uri: str | None = None,
+        field_name: str | None = None,
+    ) -> None:
         self._repo = repo
         self._uris = list(uris)
         self._cached: list[DynamicCIMObject | None] = [None] * len(self._uris)
+        self._owner_uri = owner_uri
+        self._field_name = field_name
 
     def __getitem__(self, item: int | slice) -> Any:
         if isinstance(item, slice):
@@ -179,5 +187,60 @@ class LazyList:
                 self._cached[i] = self._repo.from_uri(self._uris[i])
         return self._cached
 
+    def add(self, obj: DynamicCIMObject) -> DynamicCIMObject:
+        """Attach an existing object to this reverse-relationship collection."""
+        if self._owner_uri is None or self._field_name is None:
+            raise ValueError("This collection cannot accept new relationships.")
+        owner = self._repo.object_cache.get(self._owner_uri) or self._repo.from_uri(
+            self._owner_uri
+        )
+        predicate_field = self._repo._resolve_child_predicate(
+            type(obj).__name__, self._field_name, owner
+        )
+        setattr(obj, predicate_field, owner)
+        uri = obj.uri
+        if uri not in self._uris:
+            self._uris.append(uri)
+            self._cached.append(obj)
+        return obj
 
-__all__ = ["CIMClass", "LazyGraphClasses", "LazyList", "LazyObject"]
+    def create(
+        self, bound_cim_class: _BoundCIMClass, **fields: Any
+    ) -> DynamicCIMObject:
+        """Create a new related object via `bound_cim_class(**fields)` and attach it."""
+        obj = bound_cim_class(**fields)
+        return self.add(obj)
+
+
+class _BoundCIMClass:
+    """A repository-bound CIM class factory, e.g. ``repo.L.Analog(name=...)``."""
+
+    def __init__(self, repo: CIMRepository, class_name: str) -> None:
+        self._repo = repo
+        self.class_name = class_name
+
+    def __call__(self, namespace: str | None = None, **fields: Any) -> DynamicCIMObject:
+        return self._repo._create_object(self.class_name, namespace, fields)
+
+    def __repr__(self) -> str:
+        return f"<BoundCIMClass {self.class_name}>"
+
+
+class _RepoBoundClasses:
+    """Repository-scoped CIM class catalog, e.g. ``repo.L.Analog``."""
+
+    def __init__(self, repo: CIMRepository) -> None:
+        self._repo = repo
+
+    def __getattr__(self, name: str) -> _BoundCIMClass:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return _BoundCIMClass(self._repo, LazyGraphClasses._singular(name))
+
+
+__all__ = [
+    "CIMClass",
+    "LazyGraphClasses",
+    "LazyList",
+    "LazyObject",
+]

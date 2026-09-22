@@ -112,6 +112,31 @@ class RdflibGraphBackend(GraphBackendModel):
         db.connection_obj = self.graph  # self.connection_obj = Graph()
         return db
 
+    def add_triple(self, subject: str, predicate: str, obj: object) -> None:
+        """Add a single triple to the in-memory graph."""
+        self.graph.add((URIRef(subject), URIRef(predicate), self._to_rdflib_term(obj)))
+
+    def remove_triple(
+        self,
+        subject: str | None,
+        predicate: str | None = None,
+        obj: object | None = None,
+    ) -> None:
+        """Remove triples matching the given pattern (``None`` acts as a wildcard)."""
+        s = URIRef(subject) if subject is not None else None
+        p = URIRef(predicate) if predicate is not None else None
+        o = None if obj is None else self._to_rdflib_term(obj)
+        self.graph.remove((s, p, o))
+
+    @staticmethod
+    def _to_rdflib_term(value: object):
+        """Convert a Python value into an rdflib term for writing."""
+        if isinstance(value, (URIRef, Literal, BNode)):
+            return value
+        if isinstance(value, str) and value.startswith(("http://", "https://", "urn:")):
+            return URIRef(value)
+        return Literal(value)
+
     @classmethod
     def from_env(cls, name: str, **overrides) -> Self:
         """

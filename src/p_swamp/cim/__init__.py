@@ -1,5 +1,6 @@
 """CIM dynamic loader and lazy object graph mapper."""
 
+from p_swamp.cim.changes import ChangeStatus
 from p_swamp.cim.constants import (
     RDF_TYPE,
     RDFS_DOMAIN,
@@ -24,6 +25,7 @@ __all__ = [
     "RDFS_SUBCLASS_OF",
     "RDF_TYPE",
     "XSD_TYPE_MAP",
+    "ChangeStatus",
     "CIMClass",
     "CIMQuery",
     "CIMRepository",

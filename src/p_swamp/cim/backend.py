@@ -48,6 +48,19 @@ class GraphBackendModel(Protocol):
     def to_CIMGraph_backend(self) -> SPARQLEndpointConnection:
         not_implemented()
 
+    def add_triple(self, subject: str, predicate: str, obj: object) -> None:
+        """Add a single triple. Optional: backends without write support raise."""
+        not_implemented()
+
+    def remove_triple(
+        self,
+        subject: str | None,
+        predicate: str | None = None,
+        obj: object | None = None,
+    ) -> None:
+        """Remove triples matching the given pattern (``None`` acts as a wildcard)."""
+        not_implemented()
+
     env_settings: ClassVar[tuple[EnvSetting, ...]] = ()
 
     @classmethod

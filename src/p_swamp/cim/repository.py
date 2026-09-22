@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from uuid import uuid4
 
 from loguru import logger
 
+from p_swamp.cim.changes import ChangeStatus
 from p_swamp.cim.constants import (
     RDF_TYPE,
     RDFS_DOMAIN,
@@ -15,7 +17,13 @@ from p_swamp.cim.constants import (
     RDFS_SUBCLASS_OF,
     XSD_TYPE_MAP,
 )
-from p_swamp.cim.lazy import CIMClass, LazyList, LazyObject
+from p_swamp.cim.lazy import (
+    CIMClass,
+    LazyGraphClasses,
+    LazyList,
+    LazyObject,
+    _RepoBoundClasses,
+)
 from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
 from p_swamp.cim.query import CIMQuery
 
@@ -35,9 +43,11 @@ class CIMRepository:
     ----------
     cim_db : Any
         A database connection interface providing an `execute(sparql: str)` method.
+    default_namespace : str | None
+        Namespace used when creating new objects via `L` if none is given explicitly.
     """
 
-    def __init__(self, cim_db: Any) -> None:
+    def __init__(self, cim_db: Any, default_namespace: str | None = None) -> None:
         self.db = cim_db
         self.models = DynamicModelFactory()
         self.schema_cache: dict[str, dict[str, type]] = {}
@@ -46,6 +56,12 @@ class CIMRepository:
         self._namespace_collection_predicates: dict[
             str, dict[str, tuple[str, ...]]
         ] = {}
+        self.default_namespace = self._normalize_namespace(default_namespace)
+        self._ontology_schema_cache: dict[str, dict[str, tuple[type, str]]] = {}
+        self._created: dict[str, DynamicCIMObject] = {}
+        self._modified: dict[str, dict[str, tuple[Any, Any]]] = {}
+        self._deleted: dict[str, DynamicCIMObject] = {}
+        self.L = _RepoBoundClasses(self)
 
     # ======================================================
     # Public API
@@ -164,6 +180,16 @@ class CIMRepository:
         # 4. Create or fetch dynamic Pydantic model
         model_cls = self.models.get_or_create(class_name, schema)
 
+        # Stamp strict ontology-only fields (never discovered ones) when a default
+        # namespace is configured, so later modifications can be validated against it.
+        if self.default_namespace and rdf_type:
+            ontology_schema = self._get_ontology_schema(
+                class_name, self.default_namespace
+            )
+            ontology_fields = frozenset(ontology_schema) | {"mRID"}
+            self.models.ontology_fields[class_name] = ontology_fields
+            model_cls._ontology_fields = ontology_fields
+
         # 5. Instantiate and validate
         obj = model_cls.model_validate(values)
         obj._repo = self
@@ -184,6 +210,9 @@ class CIMRepository:
 
     def query(self, cim_class: CIMClass, namespace: str | None = None) -> CIMQuery:
         """Create a lazy query rooted in all instances of a CIM class."""
+        if namespace is None:
+            namespace = self.default_namespace
+
         if not isinstance(cim_class, CIMClass):
             raise TypeError("query() expects a CIM class token from L.")
         return CIMQuery(
@@ -192,6 +221,240 @@ class CIMRepository:
             root_class=cim_class.class_name,
             root_namespace=self._normalize_namespace(namespace),
         )
+
+    # ======================================================
+    # Object creation and change tracking
+    # ======================================================
+
+    def status(self) -> ChangeStatus:
+        """Return a snapshot of pending created, modified, and deleted objects."""
+        return ChangeStatus(
+            created=list(self._created.values()),
+            modified={uri: dict(fields) for uri, fields in self._modified.items()},
+            deleted=list(self._deleted.values()),
+        )
+
+    def add(self, obj: DynamicCIMObject) -> DynamicCIMObject:
+        """Register an object (e.g. built off-repository) as created and track it."""
+        uri = obj.uri
+        if uri is None:
+            raise ValueError("Cannot track an object without a URI.")
+        obj._repo = self
+        self._created[uri] = obj
+        self.object_cache[uri] = obj
+        if obj.mRID:
+            self.object_cache[obj.mRID] = obj
+        return obj
+
+    def delete(self, obj: DynamicCIMObject) -> None:
+        """Mark an object for deletion; takes effect on the next `commit()`."""
+        uri = obj.uri
+        if uri is None:
+            raise ValueError("Cannot delete an object without a URI.")
+        self._deleted[uri] = obj
+
+    def commit(self) -> None:
+        """Persist all pending created, modified, and deleted changes to the backend."""
+        for uri, obj in list(self._created.items()):
+            self._write_created(uri, obj)
+
+        for uri, field_changes in list(self._modified.items()):
+            for name, (old_value, new_value) in field_changes.items():
+                self._write_modification(uri, name, old_value, new_value)
+
+        for uri in list(self._deleted):
+            self._write_deletion(uri)
+
+        self._created.clear()
+        self._modified.clear()
+        self._deleted.clear()
+
+    def rollback(self) -> None:
+        """Discard all pending created, modified, and deleted changes."""
+        for uri, field_changes in self._modified.items():
+            obj = self.object_cache.get(uri)
+            if obj is None:
+                continue
+            for name, (old_value, _new_value) in field_changes.items():
+                self._set_field_untracked(obj, name, old_value)
+
+        for uri, obj in self._created.items():
+            self.object_cache.pop(uri, None)
+            if obj.mRID:
+                self.object_cache.pop(obj.mRID, None)
+
+        self._created.clear()
+        self._modified.clear()
+        self._deleted.clear()
+
+    def _create_object(
+        self, class_name: str, namespace: str | None, fields: dict[str, Any]
+    ) -> DynamicCIMObject:
+        """Build, validate, and track a new ontology-driven object (used by `repo.L`)."""
+        resolved_namespace = (
+            self._normalize_namespace(namespace) or self.default_namespace
+        )
+        if resolved_namespace is None:
+            raise ValueError(
+                "No namespace provided and repository has no default_namespace."
+            )
+
+        ontology = self._get_ontology_schema(class_name, resolved_namespace)
+        unknown_fields = set(fields) - set(ontology) - {"mRID"}
+        if unknown_fields:
+            raise TypeError(
+                f"{class_name} has no ontology field(s): {', '.join(sorted(unknown_fields))}"
+            )
+
+        model_cls = self.models.get_or_create_ontology_only(
+            class_name,
+            {name: field_type for name, (field_type, _predicate) in ontology.items()},
+        )
+
+        mrid = fields.pop("mRID", None) or str(uuid4())
+        uri = f"urn:uuid:{mrid}"
+
+        obj = model_cls.model_validate({"mRID": mrid, **fields})
+        obj._repo = self
+        obj._uri = uri
+
+        self._created[uri] = obj
+        self.object_cache[uri] = obj
+        self.object_cache[mrid] = obj
+        return obj
+
+    def _resolve_child_predicate(
+        self, child_class: str, field_name: str, owner: DynamicCIMObject
+    ) -> str:
+        """Resolve which ontology field on `child_class` points back to `owner`."""
+        namespace = self.default_namespace
+        if namespace is None:
+            raise ValueError(
+                "Repository has no default_namespace to resolve relationships."
+            )
+
+        owner_class_name = LazyGraphClasses._singular(field_name)
+        ontology = self._get_ontology_schema(child_class, namespace)
+        candidates = [
+            name
+            for name, (_field_type, predicate) in ontology.items()
+            if predicate.removeprefix(namespace).split(".")[0] == owner_class_name
+        ]
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Cannot resolve a unique relationship field on {child_class} for "
+                f"'{field_name}' (found {len(candidates)} candidate(s))."
+            )
+        return candidates[0]
+
+    def _resolve_empty_collection(
+        self, class_name: str, uri: str, field_name: str
+    ) -> LazyList | None:
+        """Return an empty, attachable `LazyList` if the ontology defines this reverse collection."""
+        namespace = self.default_namespace
+        if namespace is None or field_name.startswith("_"):
+            return None
+
+        capitalized = field_name[:1].upper() + field_name[1:]
+        owner_class_name = LazyGraphClasses._singular(capitalized)
+        owner_schema = self._get_ontology_schema(owner_class_name, namespace)
+        target_rdf_type = f"{namespace}{class_name}"
+
+        for _field_type, predicate in owner_schema.values():
+            if predicate == f"{namespace}IdentifiedObject.mRID":
+                continue
+            if self._predicate_range(predicate) == target_rdf_type:
+                return LazyList(self, [], owner_uri=uri, field_name=capitalized)
+        return None
+
+    def _predicate_range(self, predicate_uri: str) -> str | None:
+        """Return the rdfs:range URI declared for `predicate_uri`, if any."""
+        query = f"""
+        SELECT ?range
+        WHERE {{
+            <{predicate_uri}> <{RDFS_RANGE}> ?range .
+        }}
+        """
+        rows = self._query(query)
+        return rows[0]["range"] if rows else None
+
+    def _record_modification(
+        self, obj: DynamicCIMObject, name: str, old_value: Any, new_value: Any
+    ) -> None:
+        """Track a field change on an already-tracked object, unless it is still pending creation."""
+        uri = obj.uri
+        if uri is None or old_value == new_value or uri in self._created:
+            return
+        field_changes = self._modified.setdefault(uri, {})
+        if name in field_changes:
+            original_old, _ = field_changes[name]
+            if original_old == new_value:
+                del field_changes[name]
+                if not field_changes:
+                    del self._modified[uri]
+                return
+            field_changes[name] = (original_old, new_value)
+        else:
+            field_changes[name] = (old_value, new_value)
+
+    @staticmethod
+    def _set_field_untracked(obj: DynamicCIMObject, name: str, value: Any) -> None:
+        """Restore a field value on `obj` without recording it as a further change."""
+        repo = obj._repo
+        obj._repo = None
+        try:
+            setattr(obj, name, value)
+        finally:
+            obj._repo = repo
+
+    @staticmethod
+    def _triple_value(value: Any) -> Any:
+        """Reduce a field value to something writable as an RDF triple object."""
+        if isinstance(value, (DynamicCIMObject, LazyObject)):
+            return value.uri
+        return value
+
+    def _write_created(self, uri: str, obj: DynamicCIMObject) -> None:
+        class_name = type(obj).__name__
+        namespace = self.default_namespace
+        ontology = self._get_ontology_schema(class_name, namespace)
+
+        self.db.add_triple(uri, RDF_TYPE, f"{namespace}{class_name}")
+        for field_name, (_field_type, predicate) in ontology.items():
+            value = getattr(obj, field_name, None)
+            if value is None:
+                continue
+            self.db.add_triple(uri, predicate, self._triple_value(value))
+
+        self.object_cache[uri] = obj
+        if obj.mRID:
+            self.object_cache[obj.mRID] = obj
+
+    def _write_modification(
+        self, uri: str, field_name: str, old_value: Any, new_value: Any
+    ) -> None:
+        obj = self.object_cache.get(uri)
+        class_name = type(obj).__name__ if obj is not None else None
+        namespace = self.default_namespace
+        predicate = None
+        if class_name and namespace:
+            ontology = self._get_ontology_schema(class_name, namespace)
+            predicate = ontology.get(field_name, (None, None))[1]
+        if predicate is None:
+            return
+        if old_value is not None:
+            self.db.remove_triple(uri, predicate, self._triple_value(old_value))
+        if new_value is not None:
+            self.db.add_triple(uri, predicate, self._triple_value(new_value))
+
+    def _write_deletion(self, uri: str) -> None:
+        self.db.remove_triple(uri, None, None)
+        self.db.remove_triple(None, None, uri)
+
+        obj = self._deleted.get(uri)
+        self.object_cache.pop(uri, None)
+        if obj is not None and obj.mRID:
+            self.object_cache.pop(obj.mRID, None)
 
     # ======================================================
     # Query wrapper
@@ -492,6 +755,41 @@ class CIMRepository:
         self.schema_cache[rdf_type] = schema
         return schema
 
+    def _get_ontology_schema(
+        self, class_name: str, namespace: str
+    ) -> dict[str, tuple[type, str]]:
+        """Discover field -> (type, predicate) strictly from the ontology (no discovered fields)."""
+        cache_key = f"{namespace}{class_name}"
+        if cache_key in self._ontology_schema_cache:
+            return self._ontology_schema_cache[cache_key]
+
+        rdf_type = f"{namespace}{class_name}"
+        schema: dict[str, tuple[type, str]] = {
+            "mRID": (str, f"{namespace}IdentifiedObject.mRID"),
+        }
+
+        for cls in self._inheritance_chain(rdf_type):
+            query = f"""
+            SELECT ?property ?range
+            WHERE {{
+                ?property <{RDFS_DOMAIN}> <{cls}> .
+                OPTIONAL {{
+                    ?property <{RDFS_RANGE}> ?range .
+                }}
+            }}
+            """
+            rows = self._query(query)
+            for row in rows:
+                property_uri = row.get("property")
+                if not property_uri:
+                    continue
+                field_name = self._cim_property_name(property_uri)
+                field_type = self._python_type(row.get("range"))
+                schema[field_name] = (field_type, property_uri)
+
+        self._ontology_schema_cache[cache_key] = schema
+        return schema
+
     # ======================================================
     # Inheritance Discovery
     # ======================================================
@@ -599,7 +897,9 @@ class CIMRepository:
 
         for field_name, uris in reverse_references.items():
             if field_name not in result:
-                result[field_name] = LazyList(self, uris)
+                result[field_name] = LazyList(
+                    self, uris, owner_uri=uri, field_name=field_name
+                )
 
         if reverse_references:
             logger.trace(

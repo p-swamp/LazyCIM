@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, create_model
@@ -27,6 +27,10 @@ class DynamicCIMObject(BaseModel):
         arbitrary_types_allowed=True,
     )
 
+    # Fields strictly derived from the ontology (RDFS domain/range); empty when unknown,
+    # in which case creation/modification is not restricted (backwards compatible).
+    _ontology_fields: ClassVar[frozenset[str]] = frozenset()
+
     mRID: str | None = None
 
     def __init__(self, **data: Any) -> None:
@@ -37,8 +41,27 @@ class DynamicCIMObject(BaseModel):
     def __setattr__(self, name: str, value: Any) -> None:
         if name in ("_repo", "_uri"):
             object.__setattr__(self, name, value)
-        else:
-            super().__setattr__(name, value)
+            return
+
+        repo: CIMRepository | None = getattr(self, "_repo", None)
+        ontology_fields = type(self)._ontology_fields
+        if repo is not None and ontology_fields and name not in ontology_fields:
+            raise AttributeError(
+                f"'{type(self).__name__}' has no ontology field '{name}'; only "
+                "ontology-defined fields may be created or modified."
+            )
+
+        old_value = getattr(self, name, None) if repo is not None else None
+        super().__setattr__(name, value)
+        if repo is not None:
+            repo._record_modification(self, name, old_value, value)
+
+    def delete(self) -> None:
+        """Mark this object for deletion; takes effect on the next `repo.commit()`."""
+        repo: CIMRepository | None = getattr(self, "_repo", None)
+        if repo is None:
+            raise ValueError("Object is not attached to a repository.")
+        repo.delete(self)
 
     @property
     def uri(self) -> str | None:
@@ -145,6 +168,15 @@ class DynamicCIMObject(BaseModel):
                 if k.lower() == alias_target.lower():
                     return v
 
+        # 4. Fall back to an empty, attachable reverse-relationship collection if the
+        # ontology defines one (e.g. `cn.measurements` before any measurement exists).
+        repo: CIMRepository | None = getattr(self, "_repo", None)
+        uri: str | None = getattr(self, "_uri", None)
+        if repo is not None and uri is not None:
+            collection = repo._resolve_empty_collection(type(self).__name__, uri, item)
+            if collection is not None:
+                return collection
+
         raise AttributeError(
             f"'{self.__class__.__name__}' object has no attribute '{item}'"
         )
@@ -168,6 +200,24 @@ class DynamicModelFactory:
     def __init__(self) -> None:
         self.cache: dict[str, type[DynamicCIMObject]] = {}
         self.known_fields: dict[str, dict[str, type]] = {}
+        self.ontology_fields: dict[str, frozenset[str]] = {}
+
+    def get_or_create_ontology_only(
+        self,
+        class_name: str,
+        ontology_fields: dict[str, type],
+    ) -> type[DynamicCIMObject]:
+        """Get/create the model for `class_name`, stamping its strict ontology fields.
+
+        Unlike `get_or_create`, the resulting model's `_ontology_fields` marker is
+        derived only from `ontology_fields`, never from graph-discovered fields, so
+        creation/modification can be validated strictly against the ontology.
+        """
+        model = self.get_or_create(class_name, ontology_fields)
+        fields = frozenset(ontology_fields) | {"mRID"}
+        self.ontology_fields[class_name] = fields
+        model._ontology_fields = fields
+        return model
 
     def get_or_create(
         self,
