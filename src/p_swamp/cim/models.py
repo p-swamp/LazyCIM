@@ -63,6 +63,24 @@ class DynamicCIMObject(BaseModel):
             raise ValueError("Object is not attached to a repository.")
         repo.delete(self)
 
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        if value is not None or name.startswith("_") or not name[:1].isupper():
+            return value
+
+        try:
+            repo: CIMRepository | None = object.__getattribute__(self, "_repo")
+            uri: str | None = object.__getattribute__(self, "_uri")
+        except AttributeError:
+            return value
+        if repo is None or uri is None:
+            return value
+
+        collection = repo._resolve_empty_collection(
+            type(self).__name__, uri, name, owner_class=type(self).__name__
+        )
+        return value if collection is None else collection
+
     @property
     def uri(self) -> str | None:
         """Return the RDF URI of this CIM entity."""

@@ -126,12 +126,14 @@ class LazyList:
         uris: list[str],
         owner_uri: str | None = None,
         field_name: str | None = None,
+        owner_class: str | None = None,
     ) -> None:
         self._repo = repo
         self._uris = list(uris)
         self._cached: list[DynamicCIMObject | None] = [None] * len(self._uris)
         self._owner_uri = owner_uri
         self._field_name = field_name
+        self._owner_class = owner_class
 
     def __getitem__(self, item: int | slice) -> Any:
         if isinstance(item, slice):
@@ -195,7 +197,7 @@ class LazyList:
             self._owner_uri
         )
         predicate_field = self._repo._resolve_child_predicate(
-            type(obj).__name__, self._field_name, owner
+            type(obj).__name__, self._field_name, owner, self._owner_class
         )
         setattr(obj, predicate_field, owner)
         uri = obj.uri

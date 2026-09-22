@@ -324,7 +324,11 @@ class CIMRepository:
         return obj
 
     def _resolve_child_predicate(
-        self, child_class: str, field_name: str, owner: DynamicCIMObject
+        self,
+        child_class: str,
+        field_name: str,
+        owner: DynamicCIMObject,
+        owner_class: str | None = None,
     ) -> str:
         """Resolve which ontology field on `child_class` points back to `owner`."""
         namespace = self.default_namespace
@@ -333,12 +337,12 @@ class CIMRepository:
                 "Repository has no default_namespace to resolve relationships."
             )
 
-        owner_class_name = LazyGraphClasses._singular(field_name)
         ontology = self._get_ontology_schema(child_class, namespace)
+        owner_type = f"{namespace}{owner_class or type(owner).__name__}"
         candidates = [
             name
             for name, (_field_type, predicate) in ontology.items()
-            if predicate.removeprefix(namespace).split(".")[0] == owner_class_name
+            if self._range_matches(self._predicate_range(predicate), owner_type)
         ]
         if len(candidates) != 1:
             raise ValueError(
@@ -348,7 +352,11 @@ class CIMRepository:
         return candidates[0]
 
     def _resolve_empty_collection(
-        self, class_name: str, uri: str, field_name: str
+        self,
+        class_name: str,
+        uri: str,
+        field_name: str,
+        owner_class: str | None = None,
     ) -> LazyList | None:
         """Return an empty, attachable `LazyList` if the ontology defines this reverse collection."""
         namespace = self.default_namespace
@@ -363,8 +371,14 @@ class CIMRepository:
         for _field_type, predicate in owner_schema.values():
             if predicate == f"{namespace}IdentifiedObject.mRID":
                 continue
-            if self._predicate_range(predicate) == target_rdf_type:
-                return LazyList(self, [], owner_uri=uri, field_name=capitalized)
+            if self._range_matches(self._predicate_range(predicate), target_rdf_type):
+                return LazyList(
+                    self,
+                    [],
+                    owner_uri=uri,
+                    field_name=capitalized,
+                    owner_class=owner_class or class_name,
+                )
         return None
 
     def _predicate_range(self, predicate_uri: str) -> str | None:
@@ -377,6 +391,16 @@ class CIMRepository:
         """
         rows = self._query(query)
         return rows[0]["range"] if rows else None
+
+    def _range_matches(self, range_uri: str | None, concrete_rdf_type: str) -> bool:
+        """Return True if `concrete_rdf_type` is (or is a subclass of) `range_uri`.
+
+        Real ontologies often declare a relationship's range as an ancestor class
+        (e.g. `Measurement.Terminal` ranges over `ACDCTerminal`, not `Terminal`).
+        """
+        if range_uri is None:
+            return False
+        return range_uri in self._inheritance_chain(concrete_rdf_type)
 
     def _record_modification(
         self, obj: DynamicCIMObject, name: str, old_value: Any, new_value: Any

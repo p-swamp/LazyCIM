@@ -65,11 +65,15 @@ def _add_ontology(graph: Graph) -> None:
     analog = URIRef(f"{CIM}Analog")
     connectivity_node = URIRef(f"{CIM}ConnectivityNode")
     breaker = URIRef(f"{CIM}Breaker")
+    acdc_terminal = URIRef(f"{CIM}ACDCTerminal")
+    terminal = URIRef(f"{CIM}Terminal")
 
     graph.add((analog, URIRef(RDFS_SUBCLASS_OF), measurement))
     graph.add((measurement, URIRef(RDFS_SUBCLASS_OF), identified_object))
     graph.add((connectivity_node, URIRef(RDFS_SUBCLASS_OF), identified_object))
     graph.add((breaker, URIRef(RDFS_SUBCLASS_OF), identified_object))
+    graph.add((acdc_terminal, URIRef(RDFS_SUBCLASS_OF), identified_object))
+    graph.add((terminal, URIRef(RDFS_SUBCLASS_OF), acdc_terminal))
 
     graph.add(
         (
@@ -103,6 +107,17 @@ def _add_ontology(graph: Graph) -> None:
             URIRef(f"{CIM}Measurement.PowerSystemResource"),
             URIRef(RDFS_RANGE_URI),
             connectivity_node,
+        )
+    )
+    graph.add(
+        (URIRef(f"{CIM}Measurement.Terminal"), URIRef(RDFS_DOMAIN_URI), measurement)
+    )
+    # Real CGMES declares this range over the ancestor ACDCTerminal, not Terminal itself.
+    graph.add(
+        (
+            URIRef(f"{CIM}Measurement.Terminal"),
+            URIRef(RDFS_RANGE_URI),
+            acdc_terminal,
         )
     )
 
@@ -232,6 +247,20 @@ def test_collection_add_is_equivalent(write_repository) -> None:
     cn.measurements.add(analog)
 
     assert analog.PowerSystemResource == cn
+
+
+def test_declared_empty_relationship_is_attachable(write_repository) -> None:
+    """A declared relationship with a None value resolves to an empty collection."""
+    repo, _ = write_repository
+    terminal_cls = repo.models.get_or_create("Terminal", {"Measurements": Any})
+    terminal = terminal_cls.model_validate({"mRID": "TERM-1", "Measurements": None})
+    terminal._repo = repo
+    terminal._uri = "urn:uuid:term-1"
+
+    measurements = terminal.Measurements
+
+    assert measurements is not None
+    assert measurements.create(repo.L.Analog, name="MW Flow 3").Terminal == terminal
 
 
 def test_status_repr_lists_changes(write_repository) -> None:
