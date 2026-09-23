@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from rdflib import URIRef
 
 from lazycim import CIMRepository
 
@@ -210,3 +211,52 @@ def test_rollback_clears_deletion_marker(write_repository) -> None:
 
     assert not repo.status().has_changes
     assert breaker not in repo.status().deleted
+
+
+def test_creating_an_object_never_writes_a_collection_placeholder(
+    write_repository,
+) -> None:
+    """A to-many association must not be serialized as a literal.
+
+    Reading an unset capitalized field materializes an empty ``LazyList``
+    rather than ``None``, so a naive "write every non-None ontology field"
+    loop puts the literal "<LazyList count=0>" into the graph. Each member of
+    a collection carries the link on its own side instead.
+    """
+    repo, store = write_repository
+
+    # ConnectivityNode.Terminals is a declared to-many end, so reading it on a
+    # brand-new node yields an empty LazyList rather than None.
+    node = repo.L.ConnectivityNode(name="NEW NODE")
+    repo.commit()
+
+    written = list(store.graph.triples((URIRef(node.uri), None, None)))
+    assert written
+
+    for _subject, predicate, obj in written:
+        assert "LazyList" not in str(obj), (
+            f"{predicate} was written as a collection placeholder: {obj!r}"
+        )
+        assert "LazyObject" not in str(obj)
+
+    # The collection end itself must simply be absent.
+    assert not list(
+        store.graph.objects(
+            URIRef(node.uri), URIRef(f"{CIM}ConnectivityNode.Terminals")
+        )
+    )
+
+
+def test_created_associations_are_written_as_references(write_repository) -> None:
+    """An association value must reach the graph as an IRI, not a literal."""
+    repo, store = write_repository
+    node = repo.from_mRID("CN-1")
+
+    analog = repo.L.Analog(name="PMU", PowerSystemResource=node)
+    repo.commit()
+
+    association = URIRef(f"{CIM}Measurement.PowerSystemResource")
+    values = list(store.graph.objects(URIRef(analog.uri), association))
+
+    assert values == [URIRef(node.uri)]
+    assert isinstance(values[0], URIRef)

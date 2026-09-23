@@ -455,7 +455,13 @@ class CIMRepository:
         obj._rdf_type = f"{namespace}{class_name}"
         for field_name, (_field_type, predicate) in ontology.items():
             value = getattr(obj, field_name, None)
-            if value is None:
+            if value is None or isinstance(value, LazyList):
+                # A to-many association has no single triple object: each member
+                # carries the link on its own side (see `LazyList.add`). Reading
+                # such a field also materializes an empty `LazyList` rather than
+                # None (`DynamicCIMObject.__getattribute__`), so without this
+                # guard every unset collection would be written to the graph as
+                # the literal "<LazyList count=0>".
                 continue
             self.db.add_triple(uri, predicate, self._triple_value(value))
 

@@ -325,6 +325,22 @@ def write_ontology_graph() -> Graph:
     )
     add_property(graph, f"{CIM}Breaker.open", f"{CIM}Breaker", XSD_BOOLEAN)
 
+    # A to-many association with both ends declared, as real CGMES does. The
+    # owning side resolves to an empty collection when unset, which is what
+    # makes it a trap for any code that writes "every non-None ontology field".
+    add_property(
+        graph,
+        f"{CIM}ConnectivityNode.Terminals",
+        f"{CIM}ConnectivityNode",
+        f"{CIM}Terminal",
+    )
+    add_property(
+        graph,
+        f"{CIM}Terminal.ConnectivityNode",
+        f"{CIM}Terminal",
+        f"{CIM}ConnectivityNode",
+    )
+
     return graph
 
 
