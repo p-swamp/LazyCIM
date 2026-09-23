@@ -20,15 +20,18 @@ from .backend import GraphBackendModel, SparqlJsonResult
 
 if TYPE_CHECKING:
     from .backends.graphdb import GraphDBBackend
+    from .backends.memory import InMemoryGraphBackend
     from .backends.rdflib import RdflibGraphBackend
 
 L = LazyGraphClasses()
 
 # Backends are resolved on first attribute access rather than at import time, so
 # that `import lazycim` needs neither `requests` nor `kgraphpy`. Each entry maps
-# the public name to its module and the extra that provides its dependencies.
-_LAZY_BACKENDS: dict[str, tuple[str, str]] = {
+# the public name to its module and the extra that provides its dependencies;
+# `None` marks a backend that needs no extra and so is always available.
+_LAZY_BACKENDS: dict[str, tuple[str, str | None]] = {
     "GraphDBBackend": ("lazycim.backends.graphdb", "graphdb"),
+    "InMemoryGraphBackend": ("lazycim.backends.memory", None),
     "RdflibGraphBackend": ("lazycim.backends.rdflib", "kgraphpy"),
 }
 
@@ -45,6 +48,10 @@ def __getattr__(name: str) -> Any:
     try:
         module = import_module(module_name)
     except ImportError as error:
+        if extra is None:
+            # Nothing optional to install: this backend runs on the core
+            # dependencies, so the real error is the useful one.
+            raise
         raise ImportError(
             f"{name} requires the optional '{extra}' dependencies. "
             f"Install them with: pip install 'LazyCIM[{extra}]'"
@@ -74,6 +81,7 @@ __all__ = [
     "F",
     "GraphBackendModel",
     "GraphDBBackend",
+    "InMemoryGraphBackend",
     "L",
     "LazyGraphClasses",
     "LazyList",

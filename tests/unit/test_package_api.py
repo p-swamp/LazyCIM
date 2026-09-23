@@ -53,6 +53,29 @@ def test_a_missing_extra_is_reported_with_its_install_hint(
     lazycim.__dict__.pop(attribute, None)
 
 
+def test_the_in_memory_backend_is_public():
+    """It needs no extra, so it must be reachable straight from the package."""
+    assert "InMemoryGraphBackend" in lazycim.__all__
+    assert lazycim.InMemoryGraphBackend.__name__ == "InMemoryGraphBackend"
+
+
+def test_a_core_backend_failing_to_import_is_not_blamed_on_an_extra(monkeypatch):
+    """There is no extra to suggest, so the real ImportError must surface intact."""
+    lazycim.__dict__.pop("InMemoryGraphBackend", None)
+
+    def unavailable(name: str):
+        raise ImportError(f"No module named '{name}'")
+
+    monkeypatch.setattr(importlib, "import_module", unavailable)
+
+    with pytest.raises(ImportError, match="No module named") as caught:
+        lazycim.InMemoryGraphBackend
+
+    assert "pip install" not in str(caught.value)
+
+    lazycim.__dict__.pop("InMemoryGraphBackend", None)
+
+
 def test_cim_loader_reexports_stay_in_sync():
     """The backwards-compatibility shim must actually export what it advertises."""
     for name in cim_loader.__all__:
