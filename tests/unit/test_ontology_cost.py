@@ -1,0 +1,239 @@
+"""Unit tests for what ontology resolution costs, and that it costs it once.
+
+Schema discovery is pure lookup against triples that do not change while a
+repository is open, so every one of these paths should be paid for once and
+then be free. These tests pin that, because the failure mode is invisible:
+the answers stay correct, only the query count grows.
+"""
+
+import pytest
+
+from lazycim import CIMRepository
+from lazycim.constants import RDF_TYPE
+
+from ..conftest import RecordingRDFStore
+from ..fixtures.graphs import (
+    ACLINESEGMENT_CHAIN,
+    CIM,
+    XSD_FLOAT,
+    XSD_STRING,
+    add_property,
+    add_subclass_chain,
+    graph_from_triples,
+)
+
+
+@pytest.fixture
+def cim_model() -> tuple[CIMRepository, RecordingRDFStore]:
+    """A six-deep hierarchy with declared properties and a reverse collection."""
+    graph = graph_from_triples(
+        [
+            ("http://grid/line-1", RDF_TYPE, f"{CIM}ACLineSegment"),
+            ("http://grid/line-1", f"{CIM}IdentifiedObject.mRID", "LINE-1"),
+            ("http://grid/line-1", f"{CIM}IdentifiedObject.name", "LINE ONE"),
+        ]
+    )
+    add_subclass_chain(graph, ACLINESEGMENT_CHAIN)
+    add_subclass_chain(graph, [f"{CIM}Terminal", f"{CIM}IdentifiedObject"])
+    add_property(
+        graph, f"{CIM}IdentifiedObject.mRID", f"{CIM}IdentifiedObject", XSD_STRING
+    )
+    add_property(
+        graph, f"{CIM}IdentifiedObject.name", f"{CIM}IdentifiedObject", XSD_STRING
+    )
+    add_property(graph, f"{CIM}Conductor.r", f"{CIM}Conductor", XSD_FLOAT)
+    add_property(graph, f"{CIM}Conductor.x", f"{CIM}Conductor", XSD_FLOAT)
+    add_property(
+        graph,
+        f"{CIM}Terminal.ConductingEquipment",
+        f"{CIM}Terminal",
+        f"{CIM}ConductingEquipment",
+    )
+    store = RecordingRDFStore(graph)
+    return CIMRepository(store, default_namespace=CIM), store
+
+
+# ======================================================
+# rdfs:range lookups
+# ======================================================
+
+
+def test_a_predicate_range_is_cached(cim_model):
+    repo, store = cim_model
+    predicate = f"{CIM}Terminal.ConductingEquipment"
+    first = repo._predicate_range(predicate)
+
+    store.reset_counts()
+    second = repo._predicate_range(predicate)
+
+    assert second == first == f"{CIM}ConductingEquipment"
+    assert store.query_count == 0
+
+
+def test_an_undeclared_range_is_cached_as_absent(cim_model):
+    """A negative result must be remembered too, or it is re-queried forever."""
+    repo, store = cim_model
+
+    assert repo._predicate_range(f"{CIM}Nothing.declared") is None
+
+    store.reset_counts()
+    assert repo._predicate_range(f"{CIM}Nothing.declared") is None
+    assert store.query_count == 0
+
+
+# ======================================================
+# Schema discovery
+# ======================================================
+
+
+def test_discovering_a_schema_costs_one_domain_query(cim_model):
+    """The whole inheritance chain is asked for in one query, not one per class."""
+    repo, store = cim_model
+    repo._inheritance_chain(f"{CIM}ACLineSegment")  # Isolate the domain cost.
+
+    store.reset_counts()
+    schema = repo._get_schema(f"{CIM}ACLineSegment")
+
+    assert {"mRID", "name", "r", "x"} <= set(schema)
+    assert store.query_count == 1
+
+
+def test_the_ontology_schema_costs_one_domain_query(cim_model):
+    repo, store = cim_model
+    repo._inheritance_chain(f"{CIM}ACLineSegment")
+
+    store.reset_counts()
+    schema = repo._get_ontology_schema("ACLineSegment", CIM)
+
+    assert schema["r"][1] == f"{CIM}Conductor.r"
+    assert store.query_count == 1
+
+
+def test_an_ancestor_property_wins_over_a_leaf_of_the_same_name():
+    """Preserves the existing override order: the most distant ancestor wins.
+
+    `_write_modification` depends on it, because that is what makes `name`
+    resolve to the IdentifiedObject.name predicate rather than a subclass's.
+    """
+    graph = graph_from_triples([])
+    add_subclass_chain(graph, [f"{CIM}Breaker", f"{CIM}IdentifiedObject"])
+    add_property(graph, f"{CIM}Breaker.name", f"{CIM}Breaker", XSD_STRING)
+    add_property(
+        graph, f"{CIM}IdentifiedObject.name", f"{CIM}IdentifiedObject", XSD_STRING
+    )
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    schema = repo._get_ontology_schema("Breaker", CIM)
+
+    assert schema["name"][1] == f"{CIM}IdentifiedObject.name"
+
+
+def test_schema_discovery_is_unaffected_by_a_missing_ontology():
+    """An ontology-less store still yields a discovery-built model."""
+    graph = graph_from_triples(
+        [
+            ("http://grid/line-1", RDF_TYPE, f"{CIM}ACLineSegment"),
+            ("http://grid/line-1", f"{CIM}IdentifiedObject.mRID", "LINE-1"),
+            ("http://grid/line-1", f"{CIM}Conductor.r", "0.052"),
+        ]
+    )
+    repo = CIMRepository(RecordingRDFStore(graph))
+
+    line = repo.from_uri("http://grid/line-1")
+
+    assert line.mRID == "LINE-1"
+    assert line.r == 0.052
+
+
+# ======================================================
+# Attribute access on absent collections
+# ======================================================
+
+
+def test_touching_an_absent_collection_repeatedly_is_free(cim_model):
+    """`__getattribute__` resolves an empty collection on every None-valued
+    capitalized attribute, and that resolution used to run a range query per
+    ontology predicate -- every single time.
+    """
+    repo, store = cim_model
+    line = repo.from_uri("http://grid/line-1")
+    line.Terminals  # Warm whatever this costs the first time.
+
+    store.reset_counts()
+    for _ in range(25):
+        line.Terminals
+
+    assert store.query_count == 0
+
+
+def test_an_unresolvable_collection_is_also_remembered(cim_model):
+    repo, store = cim_model
+    line = repo.from_uri("http://grid/line-1")
+
+    with pytest.raises(AttributeError):
+        line.Nonexistents
+    store.reset_counts()
+    for _ in range(10):
+        with pytest.raises(AttributeError):
+            line.Nonexistents
+
+    assert store.query_count == 0
+
+
+def test_resolving_an_absent_collection_still_returns_an_attachable_list(cim_model):
+    """Caching the outcome must not turn the collection into a shared object."""
+    repo, _store = cim_model
+    line = repo.from_uri("http://grid/line-1")
+
+    first = line.Terminals
+    second = line.Terminals
+
+    assert first is not second
+    assert len(first) == 0
+    assert first._owner_uri == line.uri
+
+
+# ======================================================
+# Invalidation
+# ======================================================
+
+
+def test_invalidate_caches_forces_rediscovery(cim_model):
+    repo, store = cim_model
+    repo._get_schema(f"{CIM}ACLineSegment")
+    repo._predicate_range(f"{CIM}Terminal.ConductingEquipment")
+
+    repo.invalidate_caches()
+    store.reset_counts()
+    repo._get_schema(f"{CIM}ACLineSegment")
+
+    assert store.query_count > 0
+
+
+def test_invalidate_caches_can_keep_loaded_objects(cim_model):
+    repo, _store = cim_model
+    line = repo.from_uri("http://grid/line-1")
+
+    repo.invalidate_caches(instances=False)
+
+    assert repo.from_uri("http://grid/line-1") is line
+
+
+def test_invalidate_caches_can_drop_loaded_objects(cim_model):
+    repo, _store = cim_model
+    line = repo.from_uri("http://grid/line-1")
+
+    repo.invalidate_caches()
+
+    assert repo.from_uri("http://grid/line-1") is not line
+
+
+def test_invalidate_caches_keeps_pending_changes(cim_model):
+    """Dropping caches must not discard uncommitted work."""
+    repo, _store = cim_model
+    line = repo.from_uri("http://grid/line-1")
+    line.name = "RENAMED"
+
+    repo.invalidate_caches()
+
+    assert repo.status().has_changes is True

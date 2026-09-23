@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from time import perf_counter
 from typing import Any
@@ -28,8 +28,8 @@ from lazycim.lazy import (
 )
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
 from lazycim.query import CIMQuery
+from lazycim.sparql import iri, values_block
 from lazycim.sparql import literal as sparql_literal
-from lazycim.sparql import values_block
 from lazycim.stats import QueryStats
 
 # Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
@@ -64,6 +64,9 @@ class CIMRepository:
         self.default_namespace = self._normalize_namespace(default_namespace)
         self._ontology_schema_cache: dict[str, dict[str, tuple[type, str]]] = {}
         self._chain_cache: dict[str, tuple[str, ...]] = {}
+        self._range_cache: dict[str, str | None] = {}
+        self._domain_cache: dict[str, list[tuple[str, str | None]]] = {}
+        self._empty_collection_cache: dict[tuple[str, str], str | None] = {}
         self._created: dict[str, DynamicCIMObject] = {}
         self._modified: dict[str, dict[str, tuple[Any, Any]]] = {}
         self._deleted: dict[str, DynamicCIMObject] = {}
@@ -77,6 +80,43 @@ class CIMRepository:
     def reset_stats(self) -> None:
         """Zero the backend work counters."""
         self.stats.reset()
+
+    def invalidate_caches(
+        self, *, ontology: bool = True, instances: bool = True
+    ) -> None:
+        """Discard cached discovery, forcing it to be re-read from the backend.
+
+        The ontology caches are a snapshot taken when the repository first
+        needed them, so a schema edited by another writer is not picked up
+        until they are dropped.
+
+        Pending created, modified and deleted objects are never discarded --
+        use `rollback()` for that -- so uncommitted work survives.
+
+        Parameters
+        ----------
+        ontology : bool
+            Drop the class hierarchy, schema, range and predicate catalogs.
+        instances : bool
+            Drop loaded objects, except those with pending changes.
+        """
+        if ontology:
+            self.schema_cache.clear()
+            self._ontology_schema_cache.clear()
+            self._chain_cache.clear()
+            self._range_cache.clear()
+            self._domain_cache.clear()
+            self._empty_collection_cache.clear()
+            self._namespace_predicates.clear()
+            self._namespace_collection_predicates.clear()
+
+        if instances:
+            # Anything with uncommitted work stays, or committing it later
+            # would write against an object the repository no longer tracks.
+            pending = set(self._created) | set(self._modified) | set(self._deleted)
+            for key, obj in list(self.object_cache.items()):
+                if obj.uri not in pending:
+                    del self.object_cache[key]
 
     @contextmanager
     def measure(self) -> Iterator[QueryStats]:
@@ -400,12 +440,43 @@ class CIMRepository:
         field_name: str,
         owner_class: str | None = None,
     ) -> LazyList | None:
-        """Return an empty, attachable `LazyList` if the ontology defines this reverse collection."""
+        """Return an empty, attachable `LazyList` if the ontology defines this reverse collection.
+
+        `DynamicCIMObject.__getattribute__` calls this for every capitalized
+        attribute that reads as None, so it runs constantly. Only the
+        *resolution* is cached, never the returned list: each caller gets its
+        own, bound to its own owner.
+        """
         namespace = self.default_namespace
         if namespace is None or field_name.startswith("_"):
             return None
 
         capitalized = field_name[:1].upper() + field_name[1:]
+        cache_key = (class_name, capitalized)
+
+        if cache_key in self._empty_collection_cache:
+            resolved = self._empty_collection_cache[cache_key]
+        else:
+            resolved = self._resolve_collection_predicate(
+                class_name, capitalized, namespace
+            )
+            self._empty_collection_cache[cache_key] = resolved
+
+        if resolved is None:
+            return None
+
+        return LazyList(
+            self,
+            [],
+            owner_uri=uri,
+            field_name=capitalized,
+            owner_class=owner_class or class_name,
+        )
+
+    def _resolve_collection_predicate(
+        self, class_name: str, capitalized: str, namespace: str
+    ) -> str | None:
+        """Find the predicate on the owning class that ranges over `class_name`."""
         owner_class_name = LazyGraphClasses._singular(capitalized)
         owner_schema = self._get_ontology_schema(owner_class_name, namespace)
         target_rdf_type = f"{namespace}{class_name}"
@@ -414,25 +485,72 @@ class CIMRepository:
             if predicate == f"{namespace}IdentifiedObject.mRID":
                 continue
             if self._range_matches(self._predicate_range(predicate), target_rdf_type):
-                return LazyList(
-                    self,
-                    [],
-                    owner_uri=uri,
-                    field_name=capitalized,
-                    owner_class=owner_class or class_name,
-                )
+                return predicate
         return None
 
     def _predicate_range(self, predicate_uri: str) -> str | None:
-        """Return the rdfs:range URI declared for `predicate_uri`, if any."""
-        query = f"""
-        SELECT ?range
-        WHERE {{
-            <{predicate_uri}> <{RDFS_RANGE}> ?range .
-        }}
+        """Return the rdfs:range URI declared for `predicate_uri`, if any.
+
+        Memoized including the absent case: this is called once per ontology
+        predicate while resolving a relationship, so an uncached miss is
+        re-queried on every attribute access.
         """
-        rows = self._query(query, kind="ontology")
-        return rows[0]["range"] if rows else None
+        if predicate_uri in self._range_cache:
+            return self._range_cache[predicate_uri]
+
+        rows = self._query(
+            f"""
+            SELECT ?range
+            WHERE {{
+                {iri(predicate_uri)} <{RDFS_RANGE}> ?range .
+            }}
+            """,
+            kind="ontology",
+        )
+        declared = rows[0]["range"] if rows else None
+        self._range_cache[predicate_uri] = declared
+        return declared
+
+    def _domain_properties(
+        self, classes: Sequence[str]
+    ) -> dict[str, list[tuple[str, str | None]]]:
+        """Return `{class: [(property, range), ...]}` for every class given.
+
+        Asked for the whole inheritance chain in one query rather than one per
+        class: a CGMES leaf sits six levels deep, so the per-class form costs
+        six round trips to learn one schema.
+        """
+        unknown = [cls for cls in classes if cls not in self._domain_cache]
+
+        if unknown:
+            rows = self._query(
+                f"""
+                SELECT ?cls ?property ?range
+                WHERE {{
+                    {values_block("?cls", unknown)}
+                    ?property <{RDFS_DOMAIN}> ?cls .
+                    OPTIONAL {{ ?property <{RDFS_RANGE}> ?range . }}
+                }}
+                """,
+                kind="ontology",
+            )
+
+            discovered: dict[str, list[tuple[str, str | None]]] = {
+                cls: [] for cls in unknown
+            }
+            for row in rows:
+                cls = row.get("cls")
+                property_uri = row.get("property")
+                if not cls or not property_uri:
+                    continue
+                discovered.setdefault(cls, []).append((property_uri, row.get("range")))
+
+            for cls, properties in discovered.items():
+                # Sorted so a colliding local name resolves the same way on
+                # every run; SPARQL does not promise an order.
+                self._domain_cache[cls] = sorted(properties)
+
+        return {cls: self._domain_cache.get(cls, []) for cls in classes}
 
     def _range_matches(self, range_uri: str | None, concrete_rdf_type: str) -> bool:
         """Return True if `concrete_rdf_type` is (or is a subclass of) `range_uri`.
@@ -859,24 +977,15 @@ class CIMRepository:
         schema: dict[str, type] = {"mRID": str}
 
         try:
-            for cls in self._inheritance_chain(rdf_type):
-                query = f"""
-                SELECT ?property ?range
-                WHERE {{
-                    ?property <{RDFS_DOMAIN}> <{cls}> .
-                    OPTIONAL {{
-                        ?property <{RDFS_RANGE}> ?range .
-                    }}
-                }}
-                """
-                rows = self._query(query, kind="ontology")
-                for row in rows:
-                    property_uri = row.get("property")
-                    if not property_uri:
-                        continue
+            chain = self._inheritance_chain(rdf_type)
+            by_class = self._domain_properties(chain)
+            # Leaf first, ancestors after, each overwriting: the most distant
+            # ancestor wins a colliding local name. Preserved deliberately --
+            # it is what makes `name` resolve to IdentifiedObject.name.
+            for cls in chain:
+                for property_uri, range_uri in by_class.get(cls, []):
                     field_name = self._cim_property_name(property_uri)
-                    field_type = self._python_type(row.get("range"))
-                    schema[field_name] = field_type
+                    schema[field_name] = self._python_type(range_uri)
             logger.trace(
                 "Ontology schema discovered for {rdf_type}: {fields}",
                 rdf_type=rdf_type,
@@ -904,24 +1013,12 @@ class CIMRepository:
             "mRID": (str, f"{namespace}IdentifiedObject.mRID"),
         }
 
-        for cls in self._inheritance_chain(rdf_type):
-            query = f"""
-            SELECT ?property ?range
-            WHERE {{
-                ?property <{RDFS_DOMAIN}> <{cls}> .
-                OPTIONAL {{
-                    ?property <{RDFS_RANGE}> ?range .
-                }}
-            }}
-            """
-            rows = self._query(query, kind="ontology")
-            for row in rows:
-                property_uri = row.get("property")
-                if not property_uri:
-                    continue
+        chain = self._inheritance_chain(rdf_type)
+        by_class = self._domain_properties(chain)
+        for cls in chain:
+            for property_uri, range_uri in by_class.get(cls, []):
                 field_name = self._cim_property_name(property_uri)
-                field_type = self._python_type(row.get("range"))
-                schema[field_name] = (field_type, property_uri)
+                schema[field_name] = (self._python_type(range_uri), property_uri)
 
         self._ontology_schema_cache[cache_key] = schema
         return schema
