@@ -199,3 +199,34 @@ def test_touching_an_absent_collection_costs_queries(synthetic_repository):
             node.Analogs
 
     assert store.query_count > 0
+
+
+def test_a_second_object_of_a_known_class_costs_no_ontology_queries(
+    synthetic_repository,
+):
+    """Schema discovery happens once per class, not once per object.
+
+    Before the inheritance chain was memoized, every object re-walked the
+    whole rdfs:subClassOf hierarchy of its class.
+    """
+    repo, _store = synthetic_repository(SMALL, default_namespace=CIM)
+    repo.from_uri("http://grid/line-0")
+
+    with repo.measure() as work:
+        repo.from_uri("http://grid/line-1")
+
+    assert work.by_kind["ontology"] == 0
+    assert work.queries > 0  # It still costs instance queries -- tightened by B4.
+
+
+def test_resolving_a_deep_hierarchy_is_bounded(synthetic_repository):
+    """The ontology cost of a class is paid once, however often it is asked for."""
+    repo, _store = synthetic_repository(SMALL, default_namespace=CIM)
+    repo.from_uri("http://grid/line-0")
+
+    with repo.measure() as work:
+        for _ in range(20):
+            repo._inheritance_chain(f"{CIM}ACLineSegment")
+            repo._get_schema(f"{CIM}ACLineSegment")
+
+    assert work.queries == 0

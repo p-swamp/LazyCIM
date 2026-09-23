@@ -62,6 +62,7 @@ class CIMRepository:
         ] = {}
         self.default_namespace = self._normalize_namespace(default_namespace)
         self._ontology_schema_cache: dict[str, dict[str, tuple[type, str]]] = {}
+        self._chain_cache: dict[str, tuple[str, ...]] = {}
         self._created: dict[str, DynamicCIMObject] = {}
         self._modified: dict[str, dict[str, tuple[Any, Any]]] = {}
         self._deleted: dict[str, DynamicCIMObject] = {}
@@ -897,8 +898,42 @@ class CIMRepository:
     # ======================================================
 
     def _inheritance_chain(self, rdf_type: str) -> list[str]:
-        """Discover the full rdfs:subClassOf inheritance hierarchy for an RDF class."""
+        """Discover the full rdfs:subClassOf inheritance hierarchy for an RDF class.
+
+        The result is memoized per class, including every ancestor resolved
+        along the way. This is the hottest ontology lookup in the library --
+        schema discovery, leaf-type resolution and range matching all walk it --
+        and without the cache each walk costs one query per class, every time.
+
+        Returns a fresh list, so a caller mutating it cannot corrupt the cache.
+        """
+        chain, _complete = self._resolve_inheritance_chain(rdf_type, set())
+        return list(chain)
+
+    def _resolve_inheritance_chain(
+        self, rdf_type: str, in_progress: set[str]
+    ) -> tuple[tuple[str, ...], bool]:
+        """Resolve one class's chain, reporting whether it is safe to cache.
+
+        `in_progress` holds the classes whose resolution is still unwinding, so
+        a cyclic `rdfs:subClassOf` terminates. Tracking only the current chain
+        would not be enough: the recursive call for a parent starts from a
+        fresh chain and would not see the child it came from.
+
+        A chain that ran into a cycle is returned but never cached, because it
+        is truncated at the point the cycle was cut and is therefore not the
+        answer a standalone lookup should get.
+        """
+        cached = self._chain_cache.get(rdf_type)
+        if cached is not None:
+            return cached, True
+
+        if rdf_type in in_progress:
+            return (), False
+
+        in_progress.add(rdf_type)
         chain = [rdf_type]
+        complete = True
         try:
             query = f"""
             SELECT ?parent
@@ -909,11 +944,22 @@ class CIMRepository:
             rows = self._query(query, kind="ontology")
             for row in rows:
                 parent = row.get("parent")
-                if parent and parent not in chain:
-                    chain.extend(self._inheritance_chain(parent))
+                if not parent:
+                    continue
+                ancestors, ancestors_complete = self._resolve_inheritance_chain(
+                    parent, in_progress
+                )
+                chain.extend(ancestors)
+                complete = complete and ancestors_complete
         except (ValueError, KeyError):
             pass
-        return list(dict.fromkeys(chain))
+        finally:
+            in_progress.discard(rdf_type)
+
+        resolved = tuple(dict.fromkeys(chain))
+        if complete:
+            self._chain_cache[rdf_type] = resolved
+        return resolved, complete
 
     # ======================================================
     # Instance Loading
