@@ -1,0 +1,492 @@
+"""Ready-made CIM models for trying LazyCIM out.
+
+Two models, for two situations:
+
+:func:`load_toy`
+    A handful of triples built in Python. No network, no cache, instant. Enough
+    to query, filter, traverse, project and write.
+
+:func:`load_nordic44`
+    The real Nordic44 grid model with the ENTSO-E CGMES profiles merged in --
+    44 substations, 68 lines and a genuine ontology.
+
+Licensing
+---------
+Nothing is bundled in the wheel. Nordic44 is downloaded on first use into a
+per-user cache (see :func:`cache_dir`) and is licensed **CC BY-NC-SA 4.0** by
+Statnett SF: non-commercial use only, with attribution and share-alike. The
+ENTSO-E CGMES RDFS profiles are Apache-2.0. :func:`describe` prints the full
+provenance, and the first download logs a warning naming the licence.
+
+Run ``python -m lazycim.demo`` to populate the cache ahead of time, which is
+what CI and anyone behind a restrictive proxy should do.
+
+Examples
+--------
+>>> from lazycim import F, L
+>>> from lazycim.demo import load_toy
+>>> repo = load_toy()
+>>> repo.query(L.ACLineSegments).count()
+3
+>>> repo.query(L.ACLineSegments).where(F.name.contains("NORTH")).count()
+2
+"""
+
+# SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+from functools import cache
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any
+
+from rdflib import Graph, Literal, URIRef
+
+from lazycim import _corpora
+from lazycim._corpora import CorpusUnavailable
+from lazycim.backends.memory import InMemoryGraphBackend
+from lazycim.constants import RDF_TYPE, RDFS_DOMAIN, RDFS_RANGE, RDFS_SUBCLASS_OF
+from lazycim.repository import CIMRepository
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+__all__ = [
+    "CIM100",
+    "CorpusUnavailable",
+    "cache_dir",
+    "cgmes_profile_files",
+    "describe",
+    "load_nordic44",
+    "load_toy",
+    "nordic44_backend",
+    "nordic44_files",
+    "nordic44_graph",
+    "toy_graph",
+]
+
+#: The CIM namespace both demo models use.
+CIM100 = "http://iec.ch/TC57/CIM100#"
+
+XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+XSD_FLOAT = "http://www.w3.org/2001/XMLSchema#float"
+XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
+
+#: How to fill the cache without running any of this.
+_PREWARM_HINT = "Run 'python -m lazycim.demo' once while online to fill the cache."
+
+
+def cache_dir() -> Path:
+    """Where the downloaded corpora are cached.
+
+    Set ``LAZYCIM_DATA_DIR`` to move it; set ``LAZYCIM_DOWNLOAD=0`` to forbid
+    downloading and use only what is already there.
+    """
+    return _corpora.default_cache_dir()
+
+
+# ======================================================
+# Files
+# ======================================================
+
+
+def nordic44_files() -> list[Path]:
+    """The Nordic44 CIM/XML profile files, downloading them if needed.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the files are neither cached nor downloadable.
+    """
+    return _with_hint(_corpora.nordic44_files)
+
+
+def cgmes_profile_files() -> list[Path]:
+    """The ENTSO-E CGMES RDFS profiles the demo model uses.
+
+    This is a wider set than the test suite runs against: it adds the Operation
+    profile, so the Measurement classes have a schema and can be created even
+    though Nordic44 carries no measurement data.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the files are neither cached nor downloadable.
+    """
+    return _with_hint(_corpora.cgmes_rdfs_files, files=_corpora.CGMES_DEMO_FILES)
+
+
+def _with_hint(function, **kwargs):
+    """Call a corpus accessor, adding the pre-warm hint to any failure."""
+    try:
+        return function(**kwargs)
+    except CorpusUnavailable as error:
+        raise CorpusUnavailable(f"{error}. {_PREWARM_HINT}") from error
+
+
+# ======================================================
+# Nordic44
+# ======================================================
+
+
+@cache
+def _parse_nordic44(ontology: bool) -> Graph:
+    backend = InMemoryGraphBackend("nordic44")
+    backend.load(*nordic44_files(), format="xml")
+
+    if ontology:
+        backend.load(*cgmes_profile_files(), format="xml")
+
+    return backend.graph
+
+
+def nordic44_graph(ontology: bool = True) -> Graph:
+    """The parsed Nordic44 graph, with the CGMES profiles merged in.
+
+    Memoised, because parsing the corpus costs a couple of seconds and every
+    caller wants the same triples. Treat the result as read-only: callers who
+    intend to write should go through :func:`nordic44_backend`, which copies it.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES RDFS profiles in. Without them LazyCIM falls
+        back to inferring a schema from the instance data, which loses typed
+        fields and the ability to create objects.
+
+    Notes
+    -----
+    The cache sits on a private function taking one positional argument, rather
+    than on this one. ``lru_cache`` keys on the shape of the call, so
+    ``nordic44_graph()``, ``(True)`` and ``(ontology=True)`` would otherwise be
+    three keys, and the corpus would be parsed once for each.
+    """
+    return _parse_nordic44(bool(ontology))
+
+
+nordic44_graph.cache_clear = _parse_nordic44.cache_clear
+nordic44_graph.cache_info = _parse_nordic44.cache_info
+
+
+def nordic44_backend(
+    *,
+    ontology: bool = True,
+    fresh: bool = True,
+) -> InMemoryGraphBackend:
+    """A backend over the Nordic44 demo model.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES RDFS profiles in.
+    fresh : bool
+        Copy the memoised graph, so writes cannot leak into another caller's
+        model. ``False`` shares it, which is faster but only safe for reading.
+    """
+    source = nordic44_graph(ontology)
+
+    if not fresh:
+        return InMemoryGraphBackend("nordic44", graph=source)
+
+    copy = Graph()
+    for prefix, uri in source.namespace_manager.namespaces():
+        copy.namespace_manager.bind(prefix, uri, override=True)
+    copy += source
+
+    return InMemoryGraphBackend("nordic44", graph=copy)
+
+
+def load_nordic44(
+    *,
+    ontology: bool = True,
+    fresh: bool = True,
+    **repository_kwargs: Any,
+) -> CIMRepository:
+    """A repository over the Nordic44 demo model, ready to query.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES RDFS profiles in.
+    fresh : bool
+        Give this repository its own copy of the graph, so edits stay local to
+        it. Leave it on unless you are only reading and want the speed.
+    **repository_kwargs : Any
+        Passed to :class:`~lazycim.repository.CIMRepository`, for example
+        ``batch_size``.
+
+    Returns
+    -------
+    CIMRepository
+        A repository whose default namespace is :data:`CIM100`.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the corpus is neither cached nor downloadable. The message names
+        the command that fills the cache.
+
+    Examples
+    --------
+    >>> repo = load_nordic44()                          # doctest: +SKIP
+    >>> repo.query(L.ACLineSegments).count()            # doctest: +SKIP
+    68
+    """
+    repository_kwargs.setdefault("default_namespace", CIM100)
+    backend = nordic44_backend(ontology=ontology, fresh=fresh)
+
+    return CIMRepository(backend, **repository_kwargs)
+
+
+# ======================================================
+# The toy model
+# ======================================================
+
+
+def toy_graph() -> Graph:
+    """A tiny hand-built CIM model: 3 lines, 6 terminals, 4 nodes, 2 substations.
+
+    Built in Python rather than downloaded, so it works offline and ships no
+    data. It carries just enough ontology -- an inheritance chain plus domains
+    and ranges -- for typed fields, relationship resolution and object creation
+    to behave as they do on a real model.
+    """
+    graph = Graph()
+    graph.namespace_manager.bind("cim", CIM100)
+
+    for triple in _toy_ontology_triples() + _toy_instance_triples():
+        subject, predicate, obj = triple
+        graph.add((URIRef(subject), URIRef(predicate), _term(obj)))
+
+    return graph
+
+
+def load_toy(**repository_kwargs: Any) -> CIMRepository:
+    """A repository over the toy model. No network, no cache, instant.
+
+    Each call builds a fresh graph, so an example that writes cannot affect the
+    next one.
+
+    Parameters
+    ----------
+    **repository_kwargs : Any
+        Passed to :class:`~lazycim.repository.CIMRepository`.
+
+    Examples
+    --------
+    >>> from lazycim import L
+    >>> load_toy().query(L.Substations).count()
+    2
+    """
+    repository_kwargs.setdefault("default_namespace", CIM100)
+
+    return CIMRepository(
+        InMemoryGraphBackend("toy", graph=toy_graph()), **repository_kwargs
+    )
+
+
+def _term(value: object):
+    if isinstance(value, str) and value.startswith(("http://", "https://", "urn:")):
+        return URIRef(value)
+    return Literal(value)
+
+
+def _subclass_chain(chain: list[str]) -> list[tuple[str, str, str]]:
+    return [(child, RDFS_SUBCLASS_OF, parent) for child, parent in pairwise(chain)]
+
+
+def _property(uri: str, domain: str, range_uri: str) -> list[tuple[str, str, str]]:
+    return [(uri, RDFS_DOMAIN, domain), (uri, RDFS_RANGE, range_uri)]
+
+
+def _toy_ontology_triples() -> list[tuple[str, str, str]]:
+    """A miniature CGMES: the inheritance CIM really has, with fewer classes."""
+    c = CIM100
+    triples: list[tuple[str, str, str]] = []
+
+    triples += _subclass_chain(
+        [
+            f"{c}ACLineSegment",
+            f"{c}Conductor",
+            f"{c}ConductingEquipment",
+            f"{c}Equipment",
+            f"{c}PowerSystemResource",
+            f"{c}IdentifiedObject",
+        ]
+    )
+    triples += _subclass_chain([f"{c}Terminal", f"{c}ACDCTerminal"])
+    triples += _subclass_chain([f"{c}ACDCTerminal", f"{c}IdentifiedObject"])
+    for name in ("ConnectivityNode", "Substation", "VoltageLevel", "BaseVoltage"):
+        triples += _subclass_chain([f"{c}{name}", f"{c}IdentifiedObject"])
+
+    # Attributes. `name` and `mRID` are declared on IdentifiedObject, as CGMES
+    # does, so they resolve through the inheritance chain rather than per class.
+    triples += _property(
+        f"{c}IdentifiedObject.name", f"{c}IdentifiedObject", XSD_STRING
+    )
+    triples += _property(
+        f"{c}IdentifiedObject.mRID", f"{c}IdentifiedObject", XSD_STRING
+    )
+    triples += _property(f"{c}Conductor.length", f"{c}Conductor", XSD_FLOAT)
+    triples += _property(f"{c}ACLineSegment.r", f"{c}ACLineSegment", XSD_FLOAT)
+    triples += _property(f"{c}ACLineSegment.x", f"{c}ACLineSegment", XSD_FLOAT)
+    triples += _property(
+        f"{c}ACDCTerminal.sequenceNumber", f"{c}ACDCTerminal", XSD_INTEGER
+    )
+    triples += _property(f"{c}BaseVoltage.nominalVoltage", f"{c}BaseVoltage", XSD_FLOAT)
+
+    # Associations, with both ends declared as real CGMES does, so reverse
+    # collections resolve and objects can be attached to them.
+    triples += _property(
+        f"{c}Terminal.ConductingEquipment", f"{c}Terminal", f"{c}ConductingEquipment"
+    )
+    triples += _property(
+        f"{c}ConductingEquipment.Terminals",
+        f"{c}ConductingEquipment",
+        f"{c}Terminal",
+    )
+    triples += _property(
+        f"{c}Terminal.ConnectivityNode", f"{c}Terminal", f"{c}ConnectivityNode"
+    )
+    triples += _property(
+        f"{c}ConnectivityNode.Terminals", f"{c}ConnectivityNode", f"{c}Terminal"
+    )
+    triples += _property(
+        f"{c}VoltageLevel.Substation", f"{c}VoltageLevel", f"{c}Substation"
+    )
+    triples += _property(
+        f"{c}Substation.VoltageLevels", f"{c}Substation", f"{c}VoltageLevel"
+    )
+    triples += _property(
+        f"{c}VoltageLevel.BaseVoltage", f"{c}VoltageLevel", f"{c}BaseVoltage"
+    )
+    triples += _property(
+        f"{c}ConductingEquipment.BaseVoltage",
+        f"{c}ConductingEquipment",
+        f"{c}BaseVoltage",
+    )
+
+    return triples
+
+
+def _toy_instance_triples() -> list[tuple[str, str, object]]:
+    """Two substations joined by three lines, through four connectivity nodes."""
+    c = CIM100
+    g = "urn:lazycim:demo#"
+    triples: list[tuple[str, str, object]] = []
+
+    def identified(uri: str, cls: str, mrid: str, name: str) -> None:
+        triples.extend(
+            [
+                (uri, RDF_TYPE, f"{c}{cls}"),
+                (uri, f"{c}IdentifiedObject.mRID", mrid),
+                (uri, f"{c}IdentifiedObject.name", name),
+            ]
+        )
+
+    identified(f"{g}bv400", "BaseVoltage", "BV-400", "400 kV")
+    triples.append((f"{g}bv400", f"{c}BaseVoltage.nominalVoltage", "400.0"))
+
+    substations = [("north", "NORTH"), ("south", "SOUTH")]
+    for key, label in substations:
+        identified(f"{g}sub_{key}", "Substation", f"SUB-{label}", label)
+        identified(f"{g}vl_{key}", "VoltageLevel", f"VL-{label}", f"{label} 400")
+        triples.extend(
+            [
+                (f"{g}vl_{key}", f"{c}VoltageLevel.Substation", f"{g}sub_{key}"),
+                (f"{g}vl_{key}", f"{c}VoltageLevel.BaseVoltage", f"{g}bv400"),
+            ]
+        )
+
+    for index in range(1, 5):
+        identified(f"{g}cn{index}", "ConnectivityNode", f"CN-{index}", f"Node {index}")
+
+    lines = [
+        ("1", "NORTH-SOUTH-1", 120.0, 1, 2),
+        ("2", "NORTH-SOUTH-2", 95.5, 1, 3),
+        ("3", "SOUTH-TIE-LINE", 43.25, 3, 4),
+    ]
+    for number, name, length, from_node, to_node in lines:
+        line = f"{g}line{number}"
+        identified(line, "ACLineSegment", f"LINE-{number}", name)
+        triples.extend(
+            [
+                (line, f"{c}Conductor.length", str(length)),
+                (line, f"{c}ACLineSegment.r", "0.05"),
+                (line, f"{c}ACLineSegment.x", "0.15"),
+                (line, f"{c}ConductingEquipment.BaseVoltage", f"{g}bv400"),
+            ]
+        )
+
+        for sequence, node in ((1, from_node), (2, to_node)):
+            terminal = f"{g}term{number}_{sequence}"
+            identified(
+                terminal,
+                "Terminal",
+                f"TERM-{number}-{sequence}",
+                f"{name} T{sequence}",
+            )
+            triples.extend(
+                [
+                    (terminal, f"{c}ACDCTerminal.sequenceNumber", str(sequence)),
+                    (terminal, f"{c}Terminal.ConductingEquipment", line),
+                    (terminal, f"{c}Terminal.ConnectivityNode", f"{g}cn{node}"),
+                ]
+            )
+
+    return triples
+
+
+# ======================================================
+# Provenance
+# ======================================================
+
+
+def describe() -> str:
+    """Where the demo data comes from, what it is licensed under, and where it lives.
+
+    Returns
+    -------
+    str
+        A printable summary, including the pinned revisions and the cache path.
+    """
+    directory = cache_dir()
+    lines = [
+        "LazyCIM demo data",
+        "=================",
+        "",
+        "Toy model (lazycim.demo.load_toy)",
+        "  Built in Python. No download, no licence restrictions.",
+        "",
+        "Nordic44 instance model (lazycim.demo.load_nordic44)",
+        f"  Source:      github.com/{_corpora.NORDIC44_REPO}",
+        f"  Revision:    {_corpora.NORDIC44_REF[:12]}",
+        f"  Licence:     {_corpora.NORDIC44_LICENSE}",
+        f"               {_corpora.NORDIC44_LICENSE_URL}",
+        f"  Attribution: {_corpora.NORDIC44_ATTRIBUTION}",
+        "  Note:        non-commercial use only, share-alike. Not redistributed",
+        "               with LazyCIM; downloaded on first use.",
+        "",
+        "ENTSO-E CGMES RDFS profiles",
+        f"  Source:      github.com/{_corpora.CGMES_REPO}",
+        f"  Revision:    {_corpora.CGMES_REF[:12]}",
+        f"  Licence:     {_corpora.CGMES_LICENSE}",
+        f"  Profiles:    {len(_corpora.CGMES_DEMO_FILES)}, including Operation",
+        "",
+        f"Cache:         {directory}",
+        "  Move it with LAZYCIM_DATA_DIR; set LAZYCIM_DOWNLOAD=0 to use only",
+        "  what is already cached.",
+    ]
+    return "\n".join(lines)
+
+
+def _main() -> None:
+    """Fill the cache and report what landed, for CI and offline preparation."""
+    nordic44_files()
+    cgmes_profile_files()
+    print(describe())
+
+
+if __name__ == "__main__":
+    _main()

@@ -81,13 +81,16 @@ jobs:
         run: uv sync --extra tests --extra kgraphpy --extra validation
 
       # Nordic44 is CC BY-NC-SA 4.0 and the ENTSO-E profiles are large, so
-      # neither is committed. Both are pinned by commit SHA, so this cache key
-      # only changes when tests/fixtures/corpora.py changes.
+      # neither is committed. Both are pinned by commit SHA in
+      # src/lazycim/_corpora.py, which is what this key has to follow; the test
+      # fixture only chooses the cache location and the profile set.
       - name: Cache CGMES corpora
         uses: actions/cache@v4
         with:
           path: tests/data
-          key: corpora-${{ hashFiles('tests/fixtures/corpora.py') }}
+          key: >-
+            corpora-${{ hashFiles('src/lazycim/_corpora.py',
+            'tests/fixtures/corpora.py') }}
 
       # Includes the SHACL tier, which validates Nordic44 through KGVerifyPy
       # before and after LazyCIM edits. pySHACL over the Equipment profile
