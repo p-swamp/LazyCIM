@@ -1,0 +1,154 @@
+site_name: LazyCIM
+site_description: >-
+  Query, navigate and edit CIM/CGMES power system models as native Python
+  objects. An ontology-driven API over RDF knowledge graphs.
+site_author: LazyCIM contributors
+
+# The documentation has no published address yet. Setting this affects the
+# canonical links and the sitemap only, so the site builds correctly without it.
+# docs/project/deploying-docs.md lists everything that changes once it is known.
+site_url: ""
+
+repo_url: https://github.com/LouisPauchet/LazyCIM
+repo_name: LouisPauchet/LazyCIM
+edit_uri: edit/main/docs/
+
+copyright: >-
+  Apache-2.0. Built for the
+  <a href="https://lfenergy.org/">p-SWAMP</a> project, hosted by LF Energy.
+
+theme:
+  name: material
+  custom_dir: docs/overrides
+  logo: assets/swamp-icon-color.svg
+  favicon: assets/swamp-icon-color.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - navigation.tracking
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - search.suggest
+    - search.highlight
+    - toc.follow
+  icon:
+    repo: fontawesome/brands/github
+
+extra_css:
+  - stylesheets/lfenergy.css
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            show_source: true
+            show_root_heading: true
+            show_root_full_path: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            members_order: source
+            separate_signature: true
+            signature_crossrefs: true
+            merge_init_into_class: true
+            filters: ["!^_"]
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/LouisPauchet/LazyCIM
+      name: LazyCIM on GitHub
+    - icon: fontawesome/solid/bolt
+      link: https://lfenergy.org/
+      name: LF Energy
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Install: start/install.md
+      - Quickstart: start/quickstart.md
+      - The demo models: start/demo-data.md
+      - Tour of the API: start/tour.md
+      - Bring your own model: start/your-data.md
+  - Guide:
+      - Backends: guide/backends.md
+      - Querying: guide/querying.md
+      - Filtering with F: guide/filtering.md
+      - Lazy navigation: guide/navigation.md
+      - DataFrames: guide/dataframes.md
+      - Creating and editing: guide/writing.md
+      - CGMES profiles: guide/profiles.md
+      - Transactions: guide/transactions.md
+      - Exporting: guide/exporting.md
+      - Performance: guide/performance.md
+      - Troubleshooting: guide/troubleshooting.md
+  - Internals:
+      - Architecture: internals/architecture.md
+      - Schema discovery: internals/schema.md
+      - The read path: internals/read-path.md
+      - SPARQL compilation: internals/sparql.md
+      - Laziness and caching: internals/laziness.md
+      - Batching: internals/batching.md
+      - The write path: internals/write-path.md
+      - Writing a backend: internals/backend-protocol.md
+  - API reference:
+      - Overview: api/index.md
+      - Repository: api/repository.md
+      - Query: api/query.md
+      - Filters: api/expressions.md
+      - Objects and collections: api/lazy.md
+      - Models: api/models.md
+      - Backends: api/backends.md
+      - Demo data: api/demo.md
+      - Changes and stats: api/changes.md
+  - Project:
+      - Contributing: project/contributing.md
+      - Testing: project/testing.md
+      - Deploying the docs: project/deploying-docs.md
+      - Data licensing: project/data-licensing.md
+      - About: project/about.md
