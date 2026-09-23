@@ -45,8 +45,13 @@ def measure(synthetic_repository, n_lines, operation, *, warm: bool = True) -> i
 # ======================================================
 
 
-def test_all_costs_three_queries_per_object(synthetic_repository):
-    """B4 (batch instance loading) must drive this slope to ~0."""
+def test_all_costs_the_same_at_any_size(synthetic_repository):
+    """The load-bearing assertion: materializing a query is flat in row count.
+
+    It used to cost three queries per object. Comparing two very different
+    graph sizes states the property itself rather than a magic number, so the
+    test cannot quietly pass again if batching regresses.
+    """
     small = measure(
         synthetic_repository, SMALL, lambda r: r.query(L.ACLineSegments).all()
     )
@@ -54,11 +59,16 @@ def test_all_costs_three_queries_per_object(synthetic_repository):
         synthetic_repository, LARGE, lambda r: r.query(L.ACLineSegments).all()
     )
 
-    assert slope(small, large) == pytest.approx(3.0, abs=0.5)
+    assert slope(small, large) == 0.0
+    assert small == large
 
 
-def test_from_uri_costs_three_queries_per_object(synthetic_repository):
-    """rdf:type, forward and reverse. B4 folds rdf:type into the forward query."""
+def test_loading_one_at_a_time_costs_two_queries_per_object(synthetic_repository):
+    """Forward and reverse. rdf:type now rides along on the forward query.
+
+    Loading objects individually is inherently per-object; `from_uris` is the
+    batched path.
+    """
 
     def load_each(repo):
         for index in range(SMALL):
@@ -71,11 +81,11 @@ def test_from_uri_costs_three_queries_per_object(synthetic_repository):
     small = measure(synthetic_repository, SMALL, load_each)
     large = measure(synthetic_repository, LARGE, load_each_large)
 
-    assert slope(small, large) == pytest.approx(3.0, abs=0.5)
+    assert slope(small, large) == pytest.approx(2.0, abs=0.5)
 
 
-def test_lazy_list_load_costs_three_queries_per_element(synthetic_repository):
-    """B4 must make this one batch regardless of collection size."""
+def test_lazy_list_load_is_one_batch(synthetic_repository):
+    """A collection loads in one batch regardless of its size."""
     repo, store = synthetic_repository(SMALL, default_namespace=CIM)
     # Warm the Terminal class on a different line, so the measurement below is
     # per-element cost rather than one-off ontology discovery.
@@ -85,8 +95,8 @@ def test_lazy_list_load_costs_three_queries_per_element(synthetic_repository):
     store.reset_counts()
     line.Terminals.load()
 
-    # Two terminals, three queries each.
-    assert store.query_count == pytest.approx(6, abs=1)
+    # One forward and one reverse query, however many terminals there are.
+    assert store.query_count == 2
 
 
 # ======================================================

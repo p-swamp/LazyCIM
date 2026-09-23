@@ -301,18 +301,20 @@ def test_committing_a_modification_reaches_the_graph(nordic44_repository):
 # ======================================================
 
 
-def test_materializing_every_line_costs_a_query_per_object(nordic44_repository):
-    """Records the real-model cost the batching work has to improve on.
+def test_materializing_every_line_is_bounded(nordic44_repository):
+    """Materializing the whole model costs a handful of queries, not one each.
 
-    B4 must make this bounded rather than proportional to the model size.
+    This is the headline property on real data: 68 ACLineSegments load in a
+    bounded number of round trips rather than upwards of 200.
     """
     repo, store = nordic44_repository
     repo.query(L.ACLineSegments).count()  # Warm the ontology caches.
     store.reset_counts()
 
-    repo.query(L.ACLineSegments).all()
+    lines = repo.query(L.ACLineSegments).all()
 
-    assert store.query_count > ACLINESEGMENT_COUNT
+    assert len(lines) == ACLINESEGMENT_COUNT
+    assert store.query_count < 20
 
 
 def test_a_relationship_dataframe_costs_a_query_per_row(nordic44_repository):

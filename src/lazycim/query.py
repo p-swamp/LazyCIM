@@ -115,8 +115,12 @@ class CIMQuery:
         return False
 
     def all(self) -> list[DynamicCIMObject]:
-        """Materialize all matching resources through the repository cache."""
-        return [self.repository.from_uri(uri) for uri in self._matching_uris()]
+        """Materialize all matching resources through the repository cache.
+
+        The matches are loaded as one batch, so the cost is the plan query plus
+        a bounded number of instance queries rather than one per result.
+        """
+        return self.repository.from_uris(self._matching_uris())
 
     def first(self) -> DynamicCIMObject | None:
         """Materialize the first matching resource, if present."""

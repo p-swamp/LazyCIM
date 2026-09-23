@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Final
 
+#: Resources fetched per round trip when loading or prefetching in bulk.
+DEFAULT_BATCH_SIZE: Final[int] = 200
+
 RDF_TYPE: Final[str] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 RDFS_SUBCLASS_OF: Final[str] = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
 RDFS_DOMAIN: Final[str] = "http://www.w3.org/2000/01/rdf-schema#domain"

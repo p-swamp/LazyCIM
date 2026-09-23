@@ -137,14 +137,28 @@ class LazyList:
 
     def __getitem__(self, item: int | slice) -> Any:
         if isinstance(item, slice):
-            return [self[i] for i in range(*item.indices(len(self._uris)))]
+            indices = range(*item.indices(len(self._uris)))
+            self._prefetch(indices)
+            return [self[i] for i in indices]
         if self._cached[item] is None:
             self._cached[item] = self._repo.from_uri(self._uris[item])
         return self._cached[item]
 
     def __iter__(self):
+        # Prefetched a chunk at a time rather than all at once, so a caller who
+        # breaks out early pays for at most one chunk instead of the whole
+        # collection, while a full pass is still fully batched.
+        batch = max(1, getattr(self._repo, "batch_size", 1))
         for i in range(len(self._uris)):
+            if i % batch == 0:
+                self._prefetch(range(i, min(i + batch, len(self._uris))))
             yield self[i]
+
+    def _prefetch(self, indices) -> None:
+        """Load every not-yet-resolved element at `indices` in one batch."""
+        pending = [self._uris[i] for i in indices if self._cached[i] is None]
+        if pending:
+            self._repo.prefetch(pending)
 
     def __len__(self) -> int:
         return len(self._uris)
@@ -183,7 +197,8 @@ class LazyList:
         return sum(1 for item in self._cached if item is not None)
 
     def load(self) -> list[DynamicCIMObject]:
-        """Force loading of all elements in the lazy list."""
+        """Force loading of all elements in the lazy list, in one batch."""
+        self._prefetch(range(len(self._uris)))
         for i in range(len(self._uris)):
             if self._cached[i] is None:
                 self._cached[i] = self._repo.from_uri(self._uris[i])

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from time import perf_counter
 from typing import Any
@@ -13,6 +13,7 @@ from loguru import logger
 
 from lazycim.changes import ChangeStatus
 from lazycim.constants import (
+    DEFAULT_BATCH_SIZE,
     RDF_TYPE,
     RDFS_DOMAIN,
     RDFS_RANGE,
@@ -50,10 +51,22 @@ class CIMRepository:
         A database connection interface providing an `execute(sparql: str)` method.
     default_namespace : str | None
         Namespace used when creating new objects via `L` if none is given explicitly.
+    batch_size : int
+        How many resources are loaded per round trip. Larger batches mean
+        fewer round trips but bigger VALUES blocks; the default keeps a block
+        well inside the request-size limits of typical SPARQL endpoints.
     """
 
-    def __init__(self, cim_db: Any, default_namespace: str | None = None) -> None:
+    def __init__(
+        self,
+        cim_db: Any,
+        default_namespace: str | None = None,
+        batch_size: int = DEFAULT_BATCH_SIZE,
+    ) -> None:
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be at least 1, got {batch_size}")
         self.db = cim_db
+        self.batch_size = batch_size
         self.models = DynamicModelFactory()
         self.schema_cache: dict[str, dict[str, type]] = {}
         self.object_cache: dict[str, DynamicCIMObject] = {}
@@ -185,8 +198,58 @@ class CIMRepository:
             logger.trace("Returning cached object for URI {uri}", uri=uri)
             return self.object_cache[uri]
 
-        try:
-            rdf_type = self._get_rdf_type(uri)
+        forward, reverse = self._fetch_instance_rows([uri])
+        values, rdf_types = self._group_instance_rows(
+            uri, forward.get(uri, []), reverse.get(uri, [])
+        )
+        return self._materialize(uri, values, rdf_types)
+
+    def from_uris(self, uris: Iterable[str]) -> list[DynamicCIMObject]:
+        """Fetch many CIM objects at once, in the order requested.
+
+        Costs a bounded number of queries rather than a multiple of the number
+        of objects; see :meth:`prefetch`.
+        """
+        requested = list(uris)
+        self.prefetch(requested)
+        return [self.from_uri(uri) for uri in requested]
+
+    def prefetch(self, uris: Iterable[str]) -> None:
+        """Load every not-yet-cached resource in `uris` in bounded queries.
+
+        Idempotent, and never reloads something already in the cache: doing so
+        would replace an object a caller still holds, discarding any pending
+        edits on it.
+        """
+        pending: list[str] = []
+        seen: set[str] = set()
+
+        for uri in uris:
+            if uri in seen or uri in self.object_cache or not self._looks_like_uri(uri):
+                continue
+            seen.add(uri)
+            pending.append(uri)
+
+        if not pending:
+            return
+
+        logger.trace("Prefetching {count} CIM resources", count=len(pending))
+        forward, reverse = self._fetch_instance_rows(pending)
+
+        for uri in pending:
+            if uri in self.object_cache:
+                continue
+            values, rdf_types = self._group_instance_rows(
+                uri, forward.get(uri, []), reverse.get(uri, [])
+            )
+            self._materialize(uri, values, rdf_types)
+
+    def _materialize(
+        self, uri: str, values: dict[str, Any], rdf_types: list[str]
+    ) -> DynamicCIMObject:
+        """Build, validate and cache the object for one resource's field values."""
+        rdf_type = self._resolve_rdf_type(rdf_types)
+        if rdf_type:
             class_name = (
                 rdf_type.split("#")[-1] if "#" in rdf_type else rdf_type.split("/")[-1]
             )
@@ -196,8 +259,7 @@ class CIMRepository:
                 rdf_type=rdf_type,
                 class_name=class_name,
             )
-        except (ValueError, KeyError):
-            rdf_type = None
+        else:
             class_name = "DynamicCIMObject"
             logger.trace(
                 "No RDF type available for {uri}; falling back to generic DynamicCIMObject",
@@ -206,43 +268,13 @@ class CIMRepository:
 
         # 1. Discover schema from ontology if present
         schema = self._get_schema(rdf_type) if rdf_type else {}
-        schema_source = (
-            "ontology"
-            if schema and (rdf_type and rdf_type in self.schema_cache)
-            else "discovered"
-        )
-        if rdf_type:
-            logger.trace(
-                "Schema source for {class_name} ({uri}) is {source}: {fields}",
-                class_name=class_name,
-                uri=uri,
-                source=schema_source,
-                fields=sorted(schema),
-            )
-        else:
-            logger.trace(
-                "Schema source for {class_name} ({uri}) is {source}: {fields}",
-                class_name=class_name,
-                uri=uri,
-                source="empty",
-                fields=sorted(schema),
-            )
-
-        # 2. Load instance attributes (both forward and reverse links)
-        values = self._load_instance(uri)
-        logger.trace(
-            "Discovered {count} instance fields for {class_name} ({uri})",
-            count=len(values),
-            class_name=class_name,
-            uri=uri,
-        )
 
         # Fields present before discovery augmentation are ontology-sourced and
         # must never be retyped once known (unlike discovered fields, which may
         # be safely widened from int to float).
         ontology_field_names = frozenset(schema)
 
-        # 3. Augment schema based on discovered attributes if ontology is missing or incomplete
+        # 2. Augment schema based on discovered attributes if ontology is missing or incomplete
         new_fields = []
         for field_name, value in values.items():
             if field_name not in schema:
@@ -256,7 +288,7 @@ class CIMRepository:
                 fields=new_fields,
             )
 
-        # 4. Create or fetch dynamic Pydantic model
+        # 3. Create or fetch dynamic Pydantic model
         model_cls = self.models.get_or_create(
             class_name, schema, ontology_field_names=ontology_field_names
         )
@@ -271,7 +303,7 @@ class CIMRepository:
             self.models.ontology_fields[class_name] = ontology_fields
             model_cls._ontology_fields = ontology_fields
 
-        # 5. Instantiate and validate
+        # 4. Instantiate and validate
         obj = model_cls.model_validate(values)
         obj._repo = self
         obj._uri = uri
@@ -289,6 +321,19 @@ class CIMRepository:
             self.object_cache[mrid] = obj
 
         return obj
+
+    def _resolve_rdf_type(self, candidates: list[str]) -> str | None:
+        """Pick the most specific rdf:type among those declared on a resource."""
+        if not candidates:
+            return None
+
+        # Filter out root OWL/RDFS generic types if a more specific CIM type exists
+        meaningful = [
+            candidate
+            for candidate in candidates
+            if not candidate.endswith(("#Thing", "#Resource", "/Thing", "/Resource"))
+        ]
+        return self._most_specific_type(meaningful or candidates)
 
     def query(self, cim_class: CIMClass, namespace: str | None = None) -> CIMQuery:
         """Create a lazy query rooted in all instances of a CIM class."""
@@ -1096,23 +1141,94 @@ class CIMRepository:
     # ======================================================
 
     def _load_instance(self, uri: str) -> dict[str, Any]:
-        """Load direct outgoing and incoming CIM links for a resource."""
-        result: dict[str, Any] = {}
+        """Load direct outgoing and incoming CIM links for a resource.
 
-        # 1. Forward properties: <uri> ?p ?o
-        forward_query = f"""
-        SELECT ?p ?o
-        WHERE {{
-            <{uri}> ?p ?o .
-        }}
+        Retained as the single-resource form of the batch path.
         """
-        forward_rows = self._query(forward_query, kind="instance")
+        forward, reverse = self._fetch_instance_rows([uri])
+        values, _types = self._group_instance_rows(
+            uri, forward.get(uri, []), reverse.get(uri, [])
+        )
+        return values
+
+    def _fetch_instance_rows(
+        self, uris: Sequence[str]
+    ) -> tuple[dict[str, list[dict[str, str]]], dict[str, list[dict[str, str]]]]:
+        """Fetch the forward and reverse triples of every URI, in chunks.
+
+        Two queries per chunk regardless of how many resources it holds, which
+        is what makes loading N objects cost a bounded number of round trips
+        instead of 3N.
+        """
+        forward: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
+        reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
+
+        for start in range(0, len(uris), self.batch_size):
+            chunk = uris[start : start + self.batch_size]
+
+            # rdf:type is selected rather than filtered out, so the type no
+            # longer needs a query of its own.
+            for row in self._query(
+                f"""
+                SELECT ?s ?p ?o
+                WHERE {{
+                    {values_block("?s", chunk)}
+                    ?s ?p ?o .
+                }}
+                """,
+                kind="instance",
+            ):
+                subject = row.get("s")
+                if subject in forward:
+                    forward[subject].append(row)
+
+            try:
+                reverse_rows = self._query(
+                    f"""
+                    SELECT ?target ?s ?p ?type
+                    WHERE {{
+                        {values_block("?target", chunk)}
+                        ?s ?p ?target .
+                        OPTIONAL {{ ?s <{RDF_TYPE}> ?type . }}
+                    }}
+                    """,
+                    kind="instance",
+                )
+            except (ValueError, KeyError):
+                # Some backends reject the reverse pattern; forward fields must
+                # still load, as they did before batching.
+                reverse_rows = []
+
+            for row in reverse_rows:
+                target = row.get("target")
+                if target in reverse:
+                    reverse[target].append(row)
+
+        return forward, reverse
+
+    def _group_instance_rows(
+        self,
+        uri: str,
+        forward_rows: list[dict[str, str]],
+        reverse_rows: list[dict[str, str]],
+    ) -> tuple[dict[str, Any], list[str]]:
+        """Turn one resource's rows into field values plus its rdf:type candidates.
+
+        Pure: no I/O, so the single and batch paths share every decision about
+        literal coercion, reference detection and reverse-collection naming.
+        """
+        result: dict[str, Any] = {}
         references: dict[str, list[str]] = {}
+        rdf_types: list[str] = []
 
         for row in forward_rows:
             p = row.get("p")
             o = row.get("o")
-            if not p or o is None or p == RDF_TYPE:
+            if not p or o is None:
+                continue
+
+            if p == RDF_TYPE:
+                rdf_types.append(o)
                 continue
 
             field_name = self._cim_property_name(p)
@@ -1134,21 +1250,6 @@ class CIMRepository:
             uri=uri,
             ref_count=len(references),
         )
-
-        # 2. Reverse properties: ?s ?p <uri> (e.g. Terminal.ConductingEquipment)
-        reverse_query = f"""
-        SELECT ?s ?p ?type
-        WHERE {{
-            ?s ?p <{uri}> .
-            OPTIONAL {{
-                ?s <{RDF_TYPE}> ?type .
-            }}
-        }}
-        """
-        try:
-            reverse_rows = self._query(reverse_query, kind="instance")
-        except (ValueError, KeyError):
-            reverse_rows = []
 
         reverse_references: dict[str, list[str]] = {}
 
@@ -1186,7 +1287,7 @@ class CIMRepository:
                 fields=sorted(reverse_references),
             )
 
-        return result
+        return result, rdf_types
 
 
 def debug_object(obj: Any) -> None:

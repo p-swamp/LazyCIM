@@ -146,7 +146,7 @@ def test_a_forward_field_is_not_overwritten_by_a_reverse_collection():
 
 def test_a_failing_reverse_query_leaves_forward_fields_intact():
     """Backends that reject the reverse pattern must not break loading."""
-    store = _FailingStore(sample_cim_graph(), "SELECT ?s ?p ?type", ValueError("no"))
+    store = _FailingStore(sample_cim_graph(), "?s ?p ?target", ValueError("no"))
     repo = CIMRepository(store)
 
     line = repo.from_uri(LINE_URI)
@@ -174,7 +174,7 @@ def test_objects_are_cached_by_uri_and_mrid():
 def test_schema_discovery_survives_a_failing_ontology_query():
     """An ontology-less store still yields a usable, discovery-built model."""
     store = _FailingStore(
-        sample_cim_graph(), "SELECT ?property ?range", ValueError("no ontology")
+        sample_cim_graph(), "SELECT ?cls ?property ?range", ValueError("no ontology")
     )
     repo = CIMRepository(store)
 
