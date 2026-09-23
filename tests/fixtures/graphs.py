@@ -376,6 +376,7 @@ def synthetic_cim_graph(n_lines: int, *, with_ontology: bool = True) -> Graph:
             f"{CIM}Terminal",
             f"{CIM}ConnectivityNode",
         )
+        add_property(graph, f"{CIM}Conductor.length", f"{CIM}Conductor", XSD_FLOAT)
         add_property(
             graph,
             f"{CIM}PowerSystemResource.Location",
