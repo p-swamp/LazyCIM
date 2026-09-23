@@ -5,9 +5,21 @@ description = "LazyCIM is a Python library for querying, navigating, and editing
 readme = "README.md"
 requires-python = ">=3.12"
 
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+
 authors = [
     { name = "Louis Pauchet", email = "louis.pauchet@sintef.no" },
     { name = "Hallvar Haugdal", email = "hallvar.haugdal@sintef.no" },
+]
+
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
 ]
 
 dependencies = ["loguru>=0.7.3", "pandas>=2.0", "pydantic>=2.0", "rdflib>=7.0"]
@@ -49,8 +61,12 @@ kgverifypy = { git = "https://github.com/statnett/KGVerifyPy.git" }
 
 
 [project.urls]
-Homepage = "https://github.com/<org>/LazyCIM"
-Repository = "https://github.com/<org>/LazyCIM"
+Homepage = "https://github.com/LouisPauchet/LazyCIM"
+Repository = "https://github.com/LouisPauchet/LazyCIM"
+Issues = "https://github.com/LouisPauchet/LazyCIM/issues"
+# Documentation = "..."
+# Set once the documentation site has an address. The checklist of everything
+# that has to change at the same time is in docs/project/deploying-docs.md.
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]

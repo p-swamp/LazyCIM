@@ -1,5 +1,7 @@
 """Unit tests for the backend Protocol and the not_implemented helper."""
 
+import doctest
+
 import pytest
 
 from lazycim.backend import GraphBackendModel
@@ -112,3 +114,19 @@ def test_backends_declare_no_settings_by_default(capsys):
     _NoSettings.show_config()
 
     assert "takes no environment configuration" in capsys.readouterr().out
+
+
+def test_the_show_config_docstring_example_is_accurate():
+    """The docstring example is rendered in the API reference, so it must be real.
+
+    It previously demonstrated a CsvClient that exists nowhere in the project.
+    """
+    tests = doctest.DocTestFinder().find(
+        GraphBackendModel.show_config, name="show_config"
+    )
+    runner = doctest.DocTestRunner(verbose=False)
+    for test in tests:
+        runner.run(test)
+
+    assert runner.tries > 0, "the example must actually be a runnable doctest"
+    assert runner.failures == 0

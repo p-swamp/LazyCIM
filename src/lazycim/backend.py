@@ -101,10 +101,12 @@ class GraphBackendModel(Protocol):
                 printed keys match what you would actually set.
 
         Examples:
-            >>> CsvClient.show_config("archive")
-            CsvClient configuration for client 'archive':
+            >>> from lazycim import InMemoryGraphBackend
+            >>> InMemoryGraphBackend.show_config("nordic44")
+            InMemoryGraphBackend configuration for client 'nordic44':
             <BLANKLINE>
-              ARCHIVE_DIRECTORY  required  Folder holding one CSV file per model
-              ...
+              NORDIC44_FILES      required          Comma separated list of RDF files to load, such as eq.xml,tp.xml
+              NORDIC44_FORMAT     default: None     rdflib parser name; inferred from the file suffix when unset
+              NORDIC44_PUBLIC_ID  default: urn:cim  Base URI that rdf:ID fragments resolve against
         """
         print(format_settings(cls.__name__, name, cls.env_settings))
