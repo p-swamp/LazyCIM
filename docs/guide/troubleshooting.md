@@ -1,0 +1,194 @@
+# Troubleshooting
+
+The failures that actually happen, and what they mean.
+
+```python
+from lazycim import F, L, debug_object
+from lazycim.demo import load_toy
+
+repo = load_toy()
+```
+
+## Inspecting an object
+
+`debug_object()` prints every field, whether it is loaded or still a proxy, and
+where its definition came from:
+
+```python
+line = repo.query(L.ACLineSegments).first()
+
+debug_object(line)
+```
+
+Each field is marked `LOADED`, `LAZY` or `LAZY_LIST`, and `ONTOLOGY`,
+`DISCOVERED` or `TRAVERSAL`. **`DISCOVERED` is the interesting one**: it means
+the field appears in your data but is not declared in the ontology you loaded —
+usually a missing RDFS profile, sometimes a genuinely non-standard extension.
+
+## Relationships are all `None` or empty
+
+Almost always a **base URI** problem: the profile files were parsed separately,
+so a `Terminal` declared in EQ and referenced from TP became two unrelated
+resources.
+
+```python
+line = repo.query(L.ACLineSegments).first()
+
+assert line.Terminals[0].ConductingEquipment == line
+```
+
+If that fails on your own model, load every profile through one backend:
+
+```py
+backend = InMemoryGraphBackend("mygrid").load("EQ.xml", "TP.xml", "SSH.xml")
+```
+
+rather than parsing each into its own graph and merging. See
+[Bring your own model](../start/your-data.md#load-every-profile-into-one-graph).
+
+## A field I expect is `None`
+
+CGMES models are partial by design. Check, in order:
+
+1. **Is the profile loaded?** `normallyInService` lives in SSH,
+   `Terminal.ConnectivityNode` in TP. No profile, no field. See
+   [CGMES profiles](profiles.md).
+2. **Does the data state it?** A filter matches only what is written down —
+   one Nordic44 line has no `normallyInService` value at all.
+3. **Is the ontology loaded?** Without RDFS the field may exist but be
+   untyped.
+
+## `has no ontology field`
+
+```python
+try:
+    repo.L.VoltageLevel(nmae="typo")
+except TypeError as error:
+    assert "ontology field" in str(error)
+else:
+    raise AssertionError("expected a TypeError")
+```
+
+Either a typo, or the class's profile is not loaded. `Analog` needs the
+Operation profile; without it the class has no fields at all.
+
+The same message from an assignment means the same thing:
+
+```python
+line = repo.query(L.ACLineSegments).first()
+
+try:
+    line.nmae = "typo"
+except AttributeError as error:
+    assert "ontology field" in str(error)
+else:
+    raise AssertionError("expected an AttributeError")
+```
+
+## `repo.L` is unavailable
+
+Creating objects needs both a `default_namespace` and the ontology in the
+graph. Without a namespace there is nothing to mint URIs into; without RDFS
+there is nothing to validate against.
+
+## A filter returns everything, or nothing
+
+If a **numeric** comparison looks wrong, check you are on a current version —
+comparisons against untyped CIM/XML literals were fixed by casting explicitly.
+
+```python
+line = repo.query(L.ACLineSegments).first()
+
+assert repo.query(L.ACLineSegments).where(F.length > 1000).count() == 0
+assert repo.query(L.ACLineSegments).where(F.length > 100).count() == 1
+```
+
+If a **string** comparison returns nothing, remember they are case-sensitive,
+and that CIM names are often padded — Nordic44's connectivity node names carry
+trailing spaces. Prefer `.contains()` to `==` for names.
+
+## `and`/`or` raises a `TypeError`
+
+```python
+try:
+    bool(F.name.contains("NORTH"))
+except TypeError as error:
+    assert "truth value" in str(error)
+else:
+    raise AssertionError("expected a TypeError")
+```
+
+Use `&`, `|` and `~`, with parentheses around comparisons:
+`F.a.contains("x") & (F.b > 1)`. The error is deliberate — Python cannot
+overload `and`, so allowing it would silently drop half your filter.
+
+## Indices rejected in `.where()`
+
+```python
+try:
+    repo.query(L.ACLineSegments).where(F.Terminals[0].sequenceNumber == 1)
+except ValueError:
+    pass
+else:
+    raise AssertionError("expected a ValueError")
+```
+
+RDF collections are unordered, so the database cannot filter on "the first".
+Use `F.Terminals.any(...)`. Indices *are* allowed in DataFrame projections.
+
+## A commit did not show up
+
+Two different things:
+
+**In the store but not on your object.** A collection you already hold does not
+re-query itself. Call `repo.invalidate_caches(instances=True)` and fetch again.
+See [Creating and editing](writing.md#a-committed-change-is-not-reloaded).
+
+**Not in the store.** `commit()` is not atomic. If the backend failed partway,
+some triples were written and the pending state was cleared regardless. Check
+the backend's own errors.
+
+## `CorpusUnavailable`
+
+The demo data is not cached and could not be downloaded:
+
+```python
+from lazycim.demo import CorpusUnavailable
+
+assert issubclass(CorpusUnavailable, RuntimeError)
+```
+
+Run `python -m lazycim.demo` once while online, or set `LAZYCIM_DATA_DIR` to a
+cache you already have. `load_toy()` never needs the network.
+
+## Slower than expected
+
+Check the query count rather than the clock:
+
+```python
+with repo.measure() as work:
+    repo.query(L.ACLineSegments).all()
+
+print(work)
+```
+
+A count that grows with the number of objects means something is loading one at
+a time — usually a Python-side loop that should be a `.where()`. See
+[Performance](performance.md).
+
+## Turning on logging
+
+LazyCIM logs through [loguru](https://loguru.readthedocs.io/). Raise the level
+to see the queries it builds:
+
+```python
+import sys
+
+from loguru import logger
+
+logger.remove()
+logger.add(sys.stderr, level="INFO")
+```
+
+`TRACE` shows every query plan and traversal, which is verbose but definitive
+when a filter is not doing what you meant.
