@@ -203,8 +203,15 @@ class GraphDBBackend(GraphBackendModel):
         if term_type == "typed-literal":
             datatype = term.get("datatype")
 
-            if datatype in _toPythonMapping:
-                return _toPythonMapping[datatype](value)
+            # The datatype arrives from SPARQL JSON as a plain string, but
+            # `_toPythonMapping` is keyed by URIRef, whose __eq__ rejects str --
+            # so it has to be wrapped or the lookup never matches. The mapping
+            # also holds a None key whose value is None, hence both guards.
+            if datatype is not None:
+                converter = _toPythonMapping.get(URIRef(datatype))
+
+                if converter is not None:
+                    return converter(value)
 
             return value
 
