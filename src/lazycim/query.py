@@ -23,6 +23,10 @@ from lazycim.lazy import LazyList, LazyObject
 from lazycim.models import DynamicCIMObject
 from lazycim.sparql import literal as sparql_literal
 
+#: Cast used to force a numeric comparison over CIM/XML's untyped literals.
+#: A full IRI, because SPARQL 1.1 predefines no prefixes.
+XSD_DOUBLE = "<http://www.w3.org/2001/XMLSchema#double>"
+
 if TYPE_CHECKING:
     from pandas import DataFrame
 
@@ -798,6 +802,18 @@ class _SparqlCompiler:
             lexical_values = '"true", "1"' if value else '"false", "0"'
             membership = "IN" if operator == "=" else "NOT IN"
             return f"LCASE(STR({variable})) {membership} ({lexical_values})"
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            # CIM/XML declares no datatypes, so every value arrives as a plain
+            # string literal. SPARQL will not order or equate one of those
+            # against a number -- rdflib admits every row for an ordering
+            # comparison and matches none for an equality -- so the comparison
+            # has to be made numeric explicitly. A value that is not a number
+            # fails the cast and drops out, which is the right answer for it.
+            #
+            # Spelled as a full IRI rather than `xsd:double`, because SPARQL 1.1
+            # predefines no prefixes. rdflib happens to accept the short form;
+            # an endpoint is under no obligation to.
+            return f"{XSD_DOUBLE}({variable}) {operator} {self._literal(value)}"
         return f"{variable} {operator} {self._literal(value)}"
 
     @staticmethod

@@ -279,8 +279,16 @@ def test_boolean_comparison_matches_both_lexical_forms(compiler):
     )
 
 
-def test_non_boolean_comparison_renders_the_literal(compiler):
-    assert compiler._comparison("?v", ">", 3) == "?v > 3"
+def test_a_numeric_comparison_casts_the_variable(compiler):
+    """See tests/unit/test_numeric_filters.py for why the cast is needed."""
+    assert (
+        compiler._comparison("?v", ">", 3)
+        == "<http://www.w3.org/2001/XMLSchema#double>(?v) > 3"
+    )
+
+
+def test_a_string_comparison_renders_the_literal(compiler):
+    assert compiler._comparison("?v", ">", "abc") == '?v > "abc"'
 
 
 def test_boolean_comparison_with_an_ordering_operator_is_literal(compiler):
