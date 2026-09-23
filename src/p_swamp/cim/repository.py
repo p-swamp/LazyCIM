@@ -991,19 +991,24 @@ def debug_object(obj: Any) -> None:
 
     ontology_fields = type(obj)._ontology_fields
 
-    def _provenance(field_name: str) -> str:
+    def _provenance(field_name: str, *, is_relationship: bool) -> str:
         if not ontology_fields:
             return "UNKNOWN"
-        return "ONTOLOGY" if field_name in ontology_fields else "DISCOVERED"
+        if field_name in ontology_fields:
+            return "ONTOLOGY"
+        # Relationship fields not declared on this class are Python-side
+        # graph-walking conveniences (e.g. reverse links), not ontology gaps.
+        return "TRAVERSAL" if is_relationship else "DISCOVERED"
 
     for k, v in fields.items():
         if k.startswith("_"):
             continue
-        provenance = _provenance(k)
         if isinstance(v, LazyObject):
+            provenance = _provenance(k, is_relationship=True)
             state = "LAZY" if v._cached is None else "LOADED"
             print(f"{k:30} {state:12} {provenance:10} {v}")
         elif isinstance(v, LazyList):
+            provenance = _provenance(k, is_relationship=True)
             if v.is_loaded:
                 state = f"LOADED ({v.loaded_count}/{len(v)})"
                 print(f"{k:30} {state:12} {provenance:10} {v}")
@@ -1013,5 +1018,6 @@ def debug_object(obj: Any) -> None:
                 state = f"LAZY_LIST ({v.loaded_count}/{len(v)})"
                 print(f"{k:30} {state:12} {provenance:10} {v}")
         else:
+            provenance = _provenance(k, is_relationship=False)
             state = "LOADED"
             print(f"{k:30} {state:12} {provenance:10} {v}")

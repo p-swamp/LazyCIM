@@ -301,7 +301,9 @@ class DynamicModelFactory:
             )
 
         discovered_new_fields = sorted(
-            set(new_fields) - set(widened_fields) - ontology_only
+            name
+            for name in set(new_fields) - set(widened_fields) - ontology_only
+            if fields[name] is not Any
         )
         if discovered_new_fields:
             logger.warning(

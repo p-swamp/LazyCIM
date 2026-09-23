@@ -579,3 +579,45 @@ def test_debug_object_shows_field_provenance(sample_cim_data, capsys):
     output = capsys.readouterr().out
     assert "ONTOLOGY" in output
     assert "DISCOVERED" in output
+
+
+def test_reverse_traversal_field_no_warning_and_labeled_traversal(capsys):
+    """Reverse-traversal relationship fields must not warn and must be labeled TRAVERSAL."""
+    RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    CIM = "http://iec.ch/TC57/CIM100#"
+    XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+    pt_uri = "http://grid/PT_1"
+    end_uri = "http://grid/PTEnd_1"
+
+    triples = [
+        (pt_uri, RDF_TYPE, f"{CIM}PowerTransformer"),
+        (pt_uri, f"{CIM}IdentifiedObject.mRID", "PT-1"),
+        # Genuinely undeclared literal field, no ontology domain/range for it.
+        (pt_uri, f"{CIM}UndeclaredLiteral.foo", "3"),
+        (end_uri, RDF_TYPE, f"{CIM}PowerTransformerEnd"),
+        (end_uri, f"{CIM}IdentifiedObject.mRID", "PTEND-1"),
+        # Reverse link: domain is PowerTransformerEnd, not PowerTransformer.
+        (end_uri, f"{CIM}PowerTransformerEnd.PowerTransformer", pt_uri),
+    ]
+    ontology = [
+        (f"{CIM}IdentifiedObject.mRID", f"{CIM}IdentifiedObject", XSD_STRING),
+    ]
+
+    messages: list[str] = []
+    sink_id = logger.add(lambda msg: messages.append(msg.record["message"]), level="WARNING")
+    try:
+        db = MockCIMDB(triples=triples, ontology=ontology)
+        repo = CIMRepository(db, default_namespace=CIM)
+        transformer = repo.from_mRID("PT-1")
+        debug_object(transformer)
+    finally:
+        logger.remove(sink_id)
+
+    output = capsys.readouterr().out
+    assert "PowerTransformerEnds" in output
+    assert "TRAVERSAL" in output
+    # The reverse-traversal field must not have triggered a discovery warning.
+    assert not any("PowerTransformerEnds" in m for m in messages)
+    # A genuinely undeclared literal field must still warn and still show DISCOVERED.
+    assert any("foo" in m for m in messages)
+    assert "DISCOVERED" in output
