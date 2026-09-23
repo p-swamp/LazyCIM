@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar, Literal, Protocol, TypedDict
 
 from lazycim.config import (
@@ -19,6 +20,12 @@ class SparqlValue(TypedDict):
 
 
 Binding = dict[str, SparqlValue]
+
+#: A concrete triple to write.
+Triple = tuple[str, str, object]
+
+#: A triple pattern to match for removal; ``None`` is a wildcard.
+TriplePattern = tuple[str | None, str | None, object | None]
 
 
 class Head(TypedDict):
@@ -60,6 +67,27 @@ class GraphBackendModel(Protocol):
     ) -> None:
         """Remove triples matching the given pattern (``None`` acts as a wildcard)."""
         not_implemented()
+
+    def add_triples(self, triples: Iterable[Triple]) -> None:
+        """Add many triples at once.
+
+        The default loops the single-triple method, so a backend that predates
+        this API keeps working unchanged. Backends whose writes cross a network
+        should override it: one request for a commit rather than one per triple
+        is the difference between a second and a minute.
+        """
+        for subject, predicate, obj in triples:
+            self.add_triple(subject, predicate, obj)
+
+    def remove_triples(self, patterns: Iterable[TriplePattern]) -> None:
+        """Remove every triple matching any of the given patterns.
+
+        Note ``any``: the patterns are alternatives, not a conjunction. A
+        backend that folds them into a single basic graph pattern would match
+        nothing.
+        """
+        for subject, predicate, obj in patterns:
+            self.remove_triple(subject, predicate, obj)
 
     env_settings: ClassVar[tuple[EnvSetting, ...]] = ()
 

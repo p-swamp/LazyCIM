@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar, Self
 
 import requests
@@ -12,10 +13,14 @@ from lazycim.config import (
     env_str,
 )
 
-from ..backend import GraphBackendModel, SparqlJsonResult
+from ..backend import GraphBackendModel, SparqlJsonResult, Triple, TriplePattern
 
 if TYPE_CHECKING:
     from cimgraph.databases import SPARQLEndpointConnection
+
+#: Triples per SPARQL update. Keeps a single request comfortably inside the
+#: body-size limits endpoints and proxies impose.
+_UPDATE_CHUNK = 1000
 
 
 class GraphDBBackend(GraphBackendModel):
@@ -114,6 +119,77 @@ class GraphDBBackend(GraphBackendModel):
         """
 
         self._update(update)
+
+    def add_triples(self, triples: Iterable[Triple]) -> None:
+        """
+        Insert many triples with one request per chunk.
+
+        A commit that inserts one triple per request spends all its time in
+        HTTP; this is the whole reason the batch API exists.
+        """
+        pending = list(triples)
+
+        for start in range(0, len(pending), _UPDATE_CHUNK):
+            statements = "\n".join(
+                f"{self._to_sparql_term(subject)} {self._to_sparql_term(predicate)} "
+                f"{self._to_sparql_term(obj)} ."
+                for subject, predicate, obj in pending[start : start + _UPDATE_CHUNK]
+            )
+            self._update(f"INSERT DATA {{\n{statements}\n}}")
+
+    def remove_triples(self, patterns: Iterable[TriplePattern]) -> None:
+        """
+        Remove every triple matching any of the given patterns.
+
+        The patterns are alternatives, so they are partitioned by shape rather
+        than concatenated: folding them into one basic graph pattern would make
+        them conjunctive and delete nothing.
+        """
+        concrete: list[TriplePattern] = []
+        by_subject: list[str] = []
+        by_object: list[object] = []
+        other: list[TriplePattern] = []
+
+        for subject, predicate, obj in patterns:
+            if subject is not None and predicate is not None and obj is not None:
+                concrete.append((subject, predicate, obj))
+            elif subject is not None and predicate is None and obj is None:
+                by_subject.append(subject)
+            elif subject is None and predicate is None and obj is not None:
+                by_object.append(obj)
+            else:
+                other.append((subject, predicate, obj))
+
+        for start in range(0, len(concrete), _UPDATE_CHUNK):
+            statements = "\n".join(
+                f"{self._to_sparql_term(subject)} {self._to_sparql_term(predicate)} "
+                f"{self._to_sparql_term(obj)} ."
+                for subject, predicate, obj in concrete[start : start + _UPDATE_CHUNK]
+            )
+            self._update(f"DELETE DATA {{\n{statements}\n}}")
+
+        self._delete_by_position("?s", by_subject, "?s ?p ?o")
+        self._delete_by_position("?o", by_object, "?s ?p ?o")
+
+        for subject, predicate, obj in other:
+            self.remove_triple(subject, predicate, obj)
+
+    def _delete_by_position(self, variable: str, terms: list, pattern: str) -> None:
+        """Delete every triple whose `variable` is bound to one of `terms`."""
+        for start in range(0, len(terms), _UPDATE_CHUNK):
+            values = " ".join(
+                self._to_sparql_term(term)
+                for term in terms[start : start + _UPDATE_CHUNK]
+            )
+            self._update(
+                f"""
+                DELETE {{ {pattern} }}
+                WHERE {{
+                    VALUES {variable} {{ {values} }}
+                    {pattern} .
+                }}
+                """
+            )
 
     # ------------------------------------------------------------------
     # Bulk updates

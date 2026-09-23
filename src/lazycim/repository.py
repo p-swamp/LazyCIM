@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from itertools import groupby
+from operator import itemgetter
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -381,20 +383,81 @@ class CIMRepository:
         self._deleted[uri] = obj
 
     def commit(self) -> None:
-        """Persist all pending created, modified, and deleted changes to the backend."""
-        for uri, obj in list(self._created.items()):
-            self._write_created(uri, obj)
+        """Persist all pending created, modified, and deleted changes to the backend.
 
+        Operations are collected in order and then coalesced into contiguous
+        runs of additions and removals, so a commit costs a handful of backend
+        calls instead of one per triple.
+
+        The order is preserved rather than grouped by kind: a removal can match
+        a triple added earlier in the same commit, so running every addition
+        first would change what a commit means.
+        """
+        operations: list[tuple[str, tuple]] = []
+
+        for uri, obj in list(self._created.items()):
+            operations.extend(self._created_operations(uri, obj))
+
+        # Within the modification phase the removals are grouped ahead of the
+        # additions, which keeps them to two runs instead of two per field. It
+        # is safe only here: a removal targets (uri, predicate, old value) and
+        # the same uri and predicate is modified at most once, so it cannot
+        # match an addition made for another field or another object.
+        modification_removals: list[tuple[str, tuple]] = []
+        modification_additions: list[tuple[str, tuple]] = []
         for uri, field_changes in list(self._modified.items()):
             for name, (old_value, new_value) in field_changes.items():
-                self._write_modification(uri, name, old_value, new_value)
+                for operation in self._modification_operations(
+                    uri, name, old_value, new_value
+                ):
+                    target = (
+                        modification_removals
+                        if operation[0] == "remove"
+                        else modification_additions
+                    )
+                    target.append(operation)
+        operations.extend(modification_removals)
+        operations.extend(modification_additions)
 
         for uri in list(self._deleted):
-            self._write_deletion(uri)
+            operations.extend(self._deletion_operations(uri))
+
+        for kind, run in groupby(operations, key=itemgetter(0)):
+            triples = [operation for _kind, operation in run]
+            if kind == "add":
+                self._write_triples(triples)
+            else:
+                self._remove_triples(triples)
 
         self._created.clear()
         self._modified.clear()
         self._deleted.clear()
+
+    def _write_triples(self, triples: list[tuple]) -> None:
+        """Send additions to the backend, in one call when it supports it."""
+        if not triples:
+            return
+        # Duck-typed backends predate the batch API and do not inherit the
+        # Protocol default, so capability is probed rather than assumed.
+        batch = getattr(self.db, "add_triples", None)
+        if batch is not None:
+            batch(triples)
+        else:
+            for subject, predicate, obj in triples:
+                self.db.add_triple(subject, predicate, obj)
+        self.stats.record_write(written=len(triples))
+
+    def _remove_triples(self, patterns: list[tuple]) -> None:
+        """Send removals to the backend, in one call when it supports it."""
+        if not patterns:
+            return
+        batch = getattr(self.db, "remove_triples", None)
+        if batch is not None:
+            batch(patterns)
+        else:
+            for subject, predicate, obj in patterns:
+                self.db.remove_triple(subject, predicate, obj)
+        self.stats.record_write(removed=len(patterns))
 
     def rollback(self) -> None:
         """Discard all pending created, modified, and deleted changes."""
@@ -643,12 +706,17 @@ class CIMRepository:
             return value.uri
         return value
 
-    def _write_created(self, uri: str, obj: DynamicCIMObject) -> None:
+    def _created_operations(
+        self, uri: str, obj: DynamicCIMObject
+    ) -> list[tuple[str, tuple]]:
+        """Return the additions that persist a newly created object."""
         class_name = type(obj).__name__
         namespace = self.default_namespace
         ontology = self._get_ontology_schema(class_name, namespace)
 
-        self.db.add_triple(uri, RDF_TYPE, f"{namespace}{class_name}")
+        operations: list[tuple[str, tuple]] = [
+            ("add", (uri, RDF_TYPE, f"{namespace}{class_name}"))
+        ]
         obj._rdf_type = f"{namespace}{class_name}"
         for field_name, (_field_type, predicate) in ontology.items():
             value = getattr(obj, field_name, None)
@@ -660,15 +728,18 @@ class CIMRepository:
                 # guard every unset collection would be written to the graph as
                 # the literal "<LazyList count=0>".
                 continue
-            self.db.add_triple(uri, predicate, self._triple_value(value))
+            operations.append(("add", (uri, predicate, self._triple_value(value))))
 
         self.object_cache[uri] = obj
         if obj.mRID:
             self.object_cache[obj.mRID] = obj
 
-    def _write_modification(
+        return operations
+
+    def _modification_operations(
         self, uri: str, field_name: str, old_value: Any, new_value: Any
-    ) -> None:
+    ) -> list[tuple[str, tuple]]:
+        """Return the removal and addition that replace one field value."""
         obj = self.object_cache.get(uri)
         class_name = type(obj).__name__ if obj is not None else None
         namespace = self.default_namespace
@@ -677,20 +748,25 @@ class CIMRepository:
             ontology = self._get_ontology_schema(class_name, namespace)
             predicate = ontology.get(field_name, (None, None))[1]
         if predicate is None:
-            return
+            return []
+
+        operations: list[tuple[str, tuple]] = []
         if old_value is not None:
-            self.db.remove_triple(uri, predicate, self._triple_value(old_value))
+            operations.append(
+                ("remove", (uri, predicate, self._triple_value(old_value)))
+            )
         if new_value is not None:
-            self.db.add_triple(uri, predicate, self._triple_value(new_value))
+            operations.append(("add", (uri, predicate, self._triple_value(new_value))))
+        return operations
 
-    def _write_deletion(self, uri: str) -> None:
-        self.db.remove_triple(uri, None, None)
-        self.db.remove_triple(None, None, uri)
-
+    def _deletion_operations(self, uri: str) -> list[tuple[str, tuple]]:
+        """Return the removals that erase an object and every reference to it."""
         obj = self._deleted.get(uri)
         self.object_cache.pop(uri, None)
         if obj is not None and obj.mRID:
             self.object_cache.pop(obj.mRID, None)
+
+        return [("remove", (uri, None, None)), ("remove", (None, None, uri))]
 
     # ======================================================
     # Query wrapper

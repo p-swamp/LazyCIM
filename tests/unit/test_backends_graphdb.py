@@ -303,3 +303,122 @@ def test_show_config_lists_the_url_variable(capsys):
 def test_to_cimgraph_backend_is_not_implemented(backend):
     with pytest.raises(NotImplementedError, match="not implemented yet"):
         backend.to_CIMGraph_backend()
+
+
+# ======================================================
+# Batched writes
+# ======================================================
+
+
+def test_add_triples_is_a_single_request(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.add_triples(
+        [
+            ("http://grid/a", "http://grid/p", "one"),
+            ("http://grid/b", "http://grid/p", "two"),
+        ]
+    )
+
+    assert matcher.call_count == 1
+    body = matcher.last_request.text
+    assert "INSERT+DATA" in body
+    assert "one" in body
+    assert "two" in body
+
+
+def test_add_triples_sends_nothing_when_there_is_nothing_to_add(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.add_triples([])
+
+    assert matcher.call_count == 0
+
+
+def test_add_triples_chunks_very_large_batches(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.add_triples(
+        [(f"http://grid/{index}", "http://grid/p", index) for index in range(2500)]
+    )
+
+    assert matcher.call_count > 1
+
+
+def test_remove_triples_groups_concrete_patterns(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples(
+        [
+            ("http://grid/a", "http://grid/p", "one"),
+            ("http://grid/b", "http://grid/p", "two"),
+        ]
+    )
+
+    assert matcher.call_count == 1
+    assert "DELETE+DATA" in matcher.last_request.text
+
+
+def test_remove_triples_groups_subject_wildcards(backend, requests_mock):
+    """Erasing several objects is one DELETE over a VALUES block."""
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples(
+        [("http://grid/a", None, None), ("http://grid/b", None, None)]
+    )
+
+    assert matcher.call_count == 1
+    body = matcher.last_request.text
+    assert "VALUES" in body
+    assert "%3Fs" in body  # ?s
+
+
+def test_remove_triples_groups_object_wildcards(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples(
+        [(None, None, "http://grid/a"), (None, None, "http://grid/b")]
+    )
+
+    assert matcher.call_count == 1
+    assert "VALUES" in matcher.last_request.text
+
+
+def test_remove_triples_partitions_by_pattern_shape(backend, requests_mock):
+    """Patterns are alternatives, so they must not be folded into one BGP.
+
+    Concatenating them into a single basic graph pattern would make them
+    conjunctive and delete nothing.
+    """
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples(
+        [
+            ("http://grid/a", None, None),
+            (None, None, "http://grid/b"),
+            ("http://grid/c", "http://grid/p", "value"),
+        ]
+    )
+
+    # One request per shape, not one giant conjunction and not one per pattern.
+    assert matcher.call_count == 3
+
+
+def test_remove_triples_falls_back_for_an_unusual_pattern(backend, requests_mock):
+    """A shape with no grouped form still gets its own update."""
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples([(None, "http://grid/p", None)])
+
+    assert matcher.call_count == 1
+    assert "%3Fs" in matcher.last_request.text
+
+
+def test_remove_triples_sends_nothing_when_there_is_nothing_to_remove(
+    backend, requests_mock
+):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples([])
+
+    assert matcher.call_count == 0
