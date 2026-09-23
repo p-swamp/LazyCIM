@@ -1,0 +1,21 @@
+[project]
+name = "LazyCIM"
+version = "0.1.0"
+description = "LazyCIM is a Python library for querying, navigating, and editing CIM/CGMES models using a dynamic, ontology-driven API. Think SQLAlchemy for power system knowledge graphs."
+readme = "README.md"
+requires-python = ">=3.11"
+
+authors = [
+    { name = "Louis Pauchet", email = "louis.pauchet@sintef.no" },
+    { name = "Hallvar Haugdal", email = "hallvar.haugdal@sintef.no" },
+]
+
+dependencies = ["loguru>=0.7.3", "pandas>=2.0", "pydantic>=2.0", "rdflib>=7.0"]
+
+[project.urls]
+Homepage = "https://github.com/<org>/LazyCIM"
+Repository = "https://github.com/<org>/LazyCIM"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
