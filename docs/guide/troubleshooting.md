@@ -181,7 +181,7 @@ a time — usually a Python-side loop that should be a `.where()`. See
 LazyCIM logs through [loguru](https://loguru.readthedocs.io/). Raise the level
 to see the queries it builds:
 
-```python
+```py
 import sys
 
 from loguru import logger
