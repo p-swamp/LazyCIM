@@ -1,6 +1,6 @@
 # LazyCIM
 
-**LazyCIM is a Python library for querying, navigating, and editing CIM/CGMES models as native Python objects.**
+**LazyCIM is a Python library for querying, navigating, and editing CIM/CGMES models as native Python objects. Think SQLAlchemy for CIM knowledge graphs.**
 
 Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven API that lets users work with power system models without writing SPARQL or generating Python classes from CIM schemas.
 
@@ -96,5 +96,3 @@ alt="PSWAMP"
 width="500"
 />
 </p>
-
-**Think SQLAlchemy for CIM knowledge graphs.**
