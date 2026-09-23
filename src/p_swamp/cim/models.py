@@ -37,9 +37,10 @@ class DynamicCIMObject(BaseModel):
         super().__init__(**data)
         object.__setattr__(self, "_repo", None)
         object.__setattr__(self, "_uri", None)
+        object.__setattr__(self, "_rdf_type", None)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in ("_repo", "_uri"):
+        if name in ("_repo", "_uri", "_rdf_type"):
             object.__setattr__(self, name, value)
             return
 
@@ -122,7 +123,7 @@ class DynamicCIMObject(BaseModel):
         return super().__eq__(other)
 
     def __getattr__(self, item: str) -> Any:
-        if item in ("_repo", "_uri"):
+        if item in ("_repo", "_uri", "_rdf_type"):
             try:
                 return object.__getattribute__(self, item)
             except AttributeError:

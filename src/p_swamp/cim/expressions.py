@@ -29,6 +29,7 @@ class Path:
     segments: tuple[str, ...] = ()
     root: int | None = None
     indices: tuple[int | None, ...] = ()
+    class_projection: str | None = None
 
     def __getattr__(self, name: str) -> Path:
         if name.startswith("_"):
@@ -67,6 +68,16 @@ class Path:
     @property
     def count(self) -> CollectionCount:
         return CollectionCount(self)
+
+    @property
+    def cim_class(self) -> Path:
+        """Resolve to the short CIM class name (e.g. "Analog") instead of the object."""
+        return Path(self.segments, self.root, self.indices, class_projection="name")
+
+    @property
+    def cim_class_uri(self) -> Path:
+        """Resolve to the fully-qualified RDF type URI instead of the object."""
+        return Path(self.segments, self.root, self.indices, class_projection="uri")
 
     def contains(self, value: str) -> StringExpression:
         return StringExpression(self, "contains", value)
@@ -152,6 +163,10 @@ class FieldBuilder:
     def __getattr__(self, name: str) -> Path:
         if name == "_root":
             return Path(root=0)
+        if name == "cim_class":
+            return Path(root=0, class_projection="name")
+        if name == "cim_class_uri":
+            return Path(root=0, class_projection="uri")
         if name.startswith("_"):
             raise AttributeError(name)
         return Path((name,), indices=(None,))

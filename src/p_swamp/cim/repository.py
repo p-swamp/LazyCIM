@@ -194,6 +194,7 @@ class CIMRepository:
         obj = model_cls.model_validate(values)
         obj._repo = self
         obj._uri = uri
+        obj._rdf_type = rdf_type
         logger.trace(
             "Validated object {class_name} for {uri} with {field_count} values",
             class_name=class_name,
@@ -444,6 +445,7 @@ class CIMRepository:
         ontology = self._get_ontology_schema(class_name, namespace)
 
         self.db.add_triple(uri, RDF_TYPE, f"{namespace}{class_name}")
+        obj._rdf_type = f"{namespace}{class_name}"
         for field_name, (_field_type, predicate) in ontology.items():
             value = getattr(obj, field_name, None)
             if value is None:

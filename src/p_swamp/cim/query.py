@@ -238,6 +238,8 @@ class CIMQuery:
                 return result
 
             if segment_index == len(path.segments):
+                if path.class_projection:
+                    return self._resolve_cim_class(value, path.class_projection)
                 return value
 
             segment = path.segments[segment_index]
@@ -260,6 +262,19 @@ class CIMQuery:
             return evaluate(next_value, segment_index + 1)
 
         return evaluate(obj, 0)
+
+    def _resolve_cim_class(self, value: Any, projection: str) -> str | None:
+        if isinstance(value, LazyObject):
+            value = value.load()
+        if value is None:
+            return None
+        if projection == "uri":
+            rdf_type = getattr(value, "_rdf_type", None)
+            if rdf_type:
+                return rdf_type
+            namespace = self.repository.default_namespace or ""
+            return f"{namespace}{type(value).__name__}"
+        return type(value).__name__
 
     def _automatic_projection(
         self, objects: dict[int, DynamicCIMObject], depth: int

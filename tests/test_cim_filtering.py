@@ -408,6 +408,34 @@ def test_dataframe_flattens_cim_objects_and_lists_to_mrids(
     assert sorted(record["terminals"]) == ["TERM-A1", "TERM-A2"]
 
 
+def test_dataframe_projects_cim_class_name_and_uri(topology_repository) -> None:
+    """`cim_class`/`cim_class_uri` project the resolved object's RDF type."""
+    repository, _ = topology_repository
+
+    df = (
+        repository.query(L.ConnectivityNodes, namespace=CIM)
+        .where(F.mRID == "CN-ARENDAL")
+        .to_dataframe(
+            node_class=F.cim_class,
+            node_class_uri=F.cim_class_uri,
+            terminal_class=F.Terminals.cim_class,
+            equipment_class=F.Terminals.ConductingEquipment.cim_class,
+            equipment_class_uri=F.Terminals.ConductingEquipment.cim_class_uri,
+        )
+    )
+
+    record = df.to_dict("records")[0]
+
+    assert record["node_class"] == "ConnectivityNode"
+    assert record["node_class_uri"] == f"{CIM}ConnectivityNode"
+    assert sorted(record["terminal_class"]) == ["Terminal", "Terminal"]
+    assert sorted(record["equipment_class"]) == ["ACLineSegment", "ACLineSegment"]
+    assert sorted(record["equipment_class_uri"]) == [
+        f"{CIM}ACLineSegment",
+        f"{CIM}ACLineSegment",
+    ]
+
+
 def test_dataframe_maps_paths_through_relationship_collections(
     topology_repository,
 ) -> None:
