@@ -12,6 +12,13 @@ authors = [
 
 dependencies = ["loguru>=0.7.3", "pandas>=2.0", "pydantic>=2.0", "rdflib>=7.0"]
 
+
+[project.optional-dependencies]
+
+tests = ["pytest>=8.3.0"]
+
+dev = ["ipykernel>=7.3.0", "jupyter>=1.1.1", "dotenv>=0.9.9", "LazyCIM[tests]"]
+
 [project.urls]
 Homepage = "https://github.com/<org>/LazyCIM"
 Repository = "https://github.com/<org>/LazyCIM"
