@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from time import perf_counter
 from typing import Any
 from uuid import uuid4
 
@@ -26,6 +29,7 @@ from lazycim.lazy import (
 )
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
 from lazycim.query import CIMQuery
+from lazycim.stats import QueryStats
 
 # Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
 # such as RDFStore that emit file:// resource URIs are still treated as references.
@@ -61,7 +65,35 @@ class CIMRepository:
         self._created: dict[str, DynamicCIMObject] = {}
         self._modified: dict[str, dict[str, tuple[Any, Any]]] = {}
         self._deleted: dict[str, DynamicCIMObject] = {}
+        self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
+
+    # ======================================================
+    # Instrumentation
+    # ======================================================
+
+    def reset_stats(self) -> None:
+        """Zero the backend work counters."""
+        self.stats.reset()
+
+    @contextmanager
+    def measure(self) -> Iterator[QueryStats]:
+        """Measure the backend work done inside the block.
+
+        The yielded object is filled in when the block exits, so an assertion
+        reads the work of exactly that block rather than of the whole session::
+
+            with repo.measure() as work:
+                repo.query(L.ACLineSegments).all()
+            assert work.queries == 3
+        """
+        before = self.stats.copy()
+        delta = QueryStats()
+        try:
+            yield delta
+        finally:
+            for name, value in vars(self.stats - before).items():
+                setattr(delta, name, value)
 
     # ======================================================
     # Public API
@@ -397,7 +429,7 @@ class CIMRepository:
             <{predicate_uri}> <{RDFS_RANGE}> ?range .
         }}
         """
-        rows = self._query(query)
+        rows = self._query(query, kind="ontology")
         return rows[0]["range"] if rows else None
 
     def _range_matches(self, range_uri: str | None, concrete_rdf_type: str) -> bool:
@@ -499,26 +531,38 @@ class CIMRepository:
     # Query wrapper
     # ======================================================
 
-    def _query(self, sparql: str) -> list[dict[str, str]]:
-        """Execute a SPARQL query and normalize result bindings into a list of string dicts."""
+    def _query(self, sparql: str, *, kind: str = "other") -> list[dict[str, str]]:
+        """Execute a SPARQL query and normalize result bindings into a list of string dicts.
+
+        Parameters
+        ----------
+        sparql : str
+            The query to execute.
+        kind : str
+            What the query is for, recorded in `repo.stats.by_kind`. Keyword-only
+            with a default so existing call sites keep working; see
+            :data:`lazycim.stats.QUERY_KINDS`.
+        """
         logger.trace("Executing CIM SPARQL query:\n{}", sparql)
+        started = perf_counter()
         result = self.db.execute(sparql)
 
         if isinstance(result, list):
-            return result
+            rows = result
+        else:
+            bindings = result.get("results", {}).get("bindings", [])
+            rows = []
 
-        bindings = result.get("results", {}).get("bindings", [])
-        rows: list[dict[str, str]] = []
+            for row in bindings:
+                normalized: dict[str, str] = {}
+                for key, value in row.items():
+                    if isinstance(value, dict) and "value" in value:
+                        normalized[key] = value["value"]
+                    else:
+                        normalized[key] = str(value)
+                rows.append(normalized)
 
-        for row in bindings:
-            normalized: dict[str, str] = {}
-            for key, value in row.items():
-                if isinstance(value, dict) and "value" in value:
-                    normalized[key] = value["value"]
-                else:
-                    normalized[key] = str(value)
-            rows.append(normalized)
-
+        self.stats.record_query(kind, len(rows), perf_counter() - started)
         return rows
 
     def _predicates_for(self, namespace: str, property_name: str) -> tuple[str, ...]:
@@ -534,7 +578,8 @@ class CIMRepository:
                     ?subject ?predicate ?object .
                     FILTER(STRSTARTS(STR(?predicate), {namespace_literal}))
                 }}
-                """
+                """,
+                kind="catalog",
             )
             grouped: dict[str, list[str]] = {}
             for row in rows:
@@ -692,7 +737,7 @@ class CIMRepository:
         }}
         LIMIT 1
         """
-        rows = self._query(query)
+        rows = self._query(query, kind="lookup")
         if rows:
             return rows[0]["s"]
 
@@ -705,7 +750,7 @@ class CIMRepository:
         }}
         LIMIT 1
         """
-        rows = self._query(query_fallback)
+        rows = self._query(query_fallback, kind="lookup")
         if rows:
             return rows[0]["s"]
 
@@ -723,7 +768,7 @@ class CIMRepository:
             <{uri}> <{RDF_TYPE}> ?type .
         }}
         """
-        rows = self._query(query)
+        rows = self._query(query, kind="instance")
         if not rows:
             query_alt = f"""
             SELECT ?type
@@ -731,7 +776,7 @@ class CIMRepository:
                 <{uri}> a ?type .
             }}
             """
-            rows = self._query(query_alt)
+            rows = self._query(query_alt, kind="instance")
 
         if not rows:
             raise ValueError(f"No rdf:type found for {uri}")
@@ -790,7 +835,7 @@ class CIMRepository:
                     }}
                 }}
                 """
-                rows = self._query(query)
+                rows = self._query(query, kind="ontology")
                 for row in rows:
                     property_uri = row.get("property")
                     if not property_uri:
@@ -835,7 +880,7 @@ class CIMRepository:
                 }}
             }}
             """
-            rows = self._query(query)
+            rows = self._query(query, kind="ontology")
             for row in rows:
                 property_uri = row.get("property")
                 if not property_uri:
@@ -861,7 +906,7 @@ class CIMRepository:
                  <{rdf_type}> <{RDFS_SUBCLASS_OF}> ?parent .
             }}
             """
-            rows = self._query(query)
+            rows = self._query(query, kind="ontology")
             for row in rows:
                 parent = row.get("parent")
                 if parent and parent not in chain:
@@ -885,7 +930,7 @@ class CIMRepository:
             <{uri}> ?p ?o .
         }}
         """
-        forward_rows = self._query(forward_query)
+        forward_rows = self._query(forward_query, kind="instance")
         references: dict[str, list[str]] = {}
 
         for row in forward_rows:
@@ -925,7 +970,7 @@ class CIMRepository:
         }}
         """
         try:
-            reverse_rows = self._query(reverse_query)
+            reverse_rows = self._query(reverse_query, kind="instance")
         except (ValueError, KeyError):
             reverse_rows = []
 

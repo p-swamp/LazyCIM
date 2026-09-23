@@ -132,7 +132,8 @@ class CIMQuery:
             WHERE {{
                 {plan.patterns}
             }}
-            """
+            """,
+            kind="plan",
         )
         return int(rows[0]["count"]) if rows else 0
 
@@ -193,7 +194,8 @@ class CIMQuery:
             WHERE {{
                 {plan.patterns}
             }}
-            """
+            """,
+            kind="plan",
         )
 
         scope_rows: list[dict[int, str]] = []
@@ -347,7 +349,8 @@ class CIMQuery:
                 {plan.patterns}
             }}
             {limit_clause}
-            """
+            """,
+            kind="plan",
         )
         return [row["resource"] for row in rows if "resource" in row]
 
