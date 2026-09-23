@@ -15,6 +15,7 @@ from p_swamp.cim.query import CIMQuery
 from p_swamp.cim.repository import CIMRepository, debug_object
 
 from .backend import GraphBackendModel, SparqlJsonResult
+from .backends.graphdb import GraphDBBackend
 from .backends.rdflib import RdflibGraphBackend
 
 L = LazyGraphClasses()
@@ -25,14 +26,15 @@ __all__ = [
     "RDFS_SUBCLASS_OF",
     "RDF_TYPE",
     "XSD_TYPE_MAP",
-    "ChangeStatus",
     "CIMClass",
     "CIMQuery",
     "CIMRepository",
+    "ChangeStatus",
     "DynamicCIMObject",
     "DynamicModelFactory",
     "F",
     "GraphBackendModel",
+    "GraphDBBackend",
     "L",
     "LazyGraphClasses",
     "LazyList",
