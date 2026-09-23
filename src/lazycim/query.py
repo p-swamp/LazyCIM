@@ -166,6 +166,7 @@ class CIMQuery:
             self._resolve_scope_index(column, scope_count)
 
         scope_rows = self._scope_rows(plan)
+        self._prefetch_for_projection(scope_rows, columns, depth)
         records: list[dict[str, Any]] = []
 
         for scope_row in scope_rows:
@@ -186,6 +187,193 @@ class CIMQuery:
             records.append(record)
 
         return pd.DataFrame(records)
+
+    def _prefetch_for_projection(
+        self,
+        scope_rows: list[dict[int, str]],
+        columns: dict[str, Path],
+        depth: int,
+    ) -> None:
+        """Warm the object cache for everything the projection is about to read.
+
+        Purely advisory: it loads nothing that path evaluation would not load
+        anyway, just in batches rather than one object at a time. Evaluation is
+        unchanged, so a URI this misses is still resolved correctly on demand
+        and an over-fetch changes nothing but the cache. That is deliberate --
+        a bug here can cost queries but cannot corrupt a result.
+
+        Cost is bounded by how deep the paths go, not by how many rows there
+        are, which is the property the tests assert.
+        """
+        repository = self.repository
+
+        # 1. Every resource the query itself matched, across all scopes.
+        repository.prefetch(
+            uri for scope_row in scope_rows for uri in scope_row.values()
+        )
+
+        if not columns:
+            self._prefetch_automatic_projection(scope_rows, depth)
+            return
+
+        # 2. Advance every column one segment at a time, in lockstep, so each
+        #    level costs one batch no matter how many columns share it.
+        frontiers: list[tuple[Path, list[Any]]] = []
+        for path in columns.values():
+            scope_index = self._resolve_scope_index(path, len(self.traversal) + 1)
+            roots = [
+                repository.object_cache.get(scope_row[scope_index])
+                for scope_row in scope_rows
+                if scope_index in scope_row
+            ]
+            frontiers.append((path, [root for root in roots if root is not None]))
+
+        longest = max((len(path.segments) for path in columns.values()), default=0)
+
+        # One level past the last segment: flattening a leaf loads it to read
+        # its mRID, and a class projection loads it to read its rdf:type.
+        #
+        # Each level runs in two phases. Everything the level needs is collected
+        # and fetched first, and only then expanded -- expanding a collection
+        # iterates it, which would otherwise resolve its members one at a time
+        # and put the per-row cost straight back.
+        for level in range(longest + 1):
+            pending: list[str] = []
+            stepped: list[tuple[Path, list[Any]]] = []
+
+            for path, values in frontiers:
+                if level >= len(path.segments):
+                    if level == len(path.segments):
+                        self._collect_uris(values, pending)
+                    stepped.append((path, []))
+                    continue
+
+                containers = self._step_frontier(values, path, level)
+                self._collect_uris(
+                    containers, pending, index=self._index_at(path, level)
+                )
+                stepped.append((path, containers))
+
+            if pending:
+                repository.prefetch(pending)
+
+            frontiers = [
+                (path, self._expand_frontier(containers, path, level))
+                for path, containers in stepped
+            ]
+
+    @staticmethod
+    def _index_at(path: Path, level: int) -> int | None:
+        indices = path.indices or (None,) * len(path.segments)
+        return indices[level]
+
+    @staticmethod
+    def _step_frontier(values: list[Any], path: Path, level: int) -> list[Any]:
+        """Read one path segment off every value, without resolving anything."""
+        segment = path.segments[level]
+        containers: list[Any] = []
+
+        for value in values:
+            try:
+                containers.append(getattr(value, segment))
+            except Exception as error:  # noqa: BLE001 - speculative only
+                # This walk is a performance hint, so a segment that does not
+                # resolve here simply is not prefetched; evaluation will report
+                # it properly. Nothing is swallowed that a caller would see.
+                logger.trace(
+                    "Not prefetching {segment!r}: {error}", segment=segment, error=error
+                )
+
+        return containers
+
+    def _expand_frontier(
+        self, containers: list[Any], path: Path, level: int
+    ) -> list[Any]:
+        """Apply any index, then flatten to the values the next segment steps from."""
+        if level >= len(path.segments):
+            return []
+
+        index = self._index_at(path, level)
+        expanded: list[Any] = []
+
+        for container in containers:
+            if index is not None:
+                if not isinstance(container, (LazyList, list)):
+                    continue
+                try:
+                    container = container[index]
+                except (IndexError, TypeError):
+                    continue
+            expanded.extend(self._members(container))
+
+        return expanded
+
+    def _prefetch_automatic_projection(
+        self, scope_rows: list[dict[int, str]], depth: int
+    ) -> None:
+        """Warm the one hop an automatic projection expands.
+
+        `_flatten_value` resolves each related object to its mRID, so every
+        LazyObject and LazyList field of the projected objects is read exactly
+        one level deep.
+        """
+        repository = self.repository
+        pending: list[str] = []
+
+        for scope_row in scope_rows:
+            current = max(scope_row, default=0)
+            for index in range(current, max(0, current - depth) - 1, -1):
+                obj = repository.object_cache.get(scope_row.get(index, ""))
+                if obj is None:
+                    continue
+                for value in self._object_fields(obj).values():
+                    self._collect_uris([value], pending)
+
+        if pending:
+            repository.prefetch(pending)
+
+    @staticmethod
+    def _collect_uris(
+        values: list[Any], pending: list[str], index: int | None = None
+    ) -> None:
+        """Record the URIs of any lazy containers among `values`.
+
+        With `index`, only the element a path selects is recorded, so
+        `F.Terminals[0]` does not drag in the rest of the collection.
+        """
+        for value in values:
+            if isinstance(value, LazyObject):
+                if value._cached is None:
+                    pending.append(value._target_uri)
+            elif isinstance(value, LazyList):
+                if index is None:
+                    pending.extend(
+                        uri
+                        for uri, cached in zip(value._uris, value._cached, strict=True)
+                        if cached is None
+                    )
+                else:
+                    try:
+                        if value._cached[index] is None:
+                            pending.append(value._uris[index])
+                    except IndexError:
+                        continue
+            elif isinstance(value, list):
+                CIMQuery._collect_uris(value, pending, index)
+
+    @staticmethod
+    def _members(value: Any) -> list[Any]:
+        """Flatten a value into the items a further segment would step through."""
+        if isinstance(value, LazyList):
+            return list(value)
+        if isinstance(value, list):
+            members: list[Any] = []
+            for item in value:
+                members.extend(CIMQuery._members(item))
+            return members
+        if value is None:
+            return []
+        return [value]
 
     def _scope_rows(self, plan: _CompiledPlan) -> list[dict[int, str]]:
         select_variables = " ".join(

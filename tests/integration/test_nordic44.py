@@ -317,14 +317,19 @@ def test_materializing_every_line_is_bounded(nordic44_repository):
     assert store.query_count < 20
 
 
-def test_a_relationship_dataframe_costs_a_query_per_row(nordic44_repository):
-    """B5's prefetch walker must make this independent of row count."""
+def test_a_relationship_dataframe_is_bounded(nordic44_repository):
+    """A projection across a relationship is bounded by path depth, not rows.
+
+    68 lines, each with two terminals and a connectivity node each, in a
+    handful of queries rather than several hundred.
+    """
     repo, store = nordic44_repository
     repo.query(L.ACLineSegments).count()
     store.reset_counts()
 
-    repo.query(L.ACLineSegments).to_dataframe(
+    frame = repo.query(L.ACLineSegments).to_dataframe(
         name=F.name, node=F.Terminals.ConnectivityNode.name
     )
 
-    assert store.query_count > ACLINESEGMENT_COUNT
+    assert len(frame) == ACLINESEGMENT_COUNT
+    assert store.query_count < 30

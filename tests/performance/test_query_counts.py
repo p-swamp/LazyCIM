@@ -104,8 +104,11 @@ def test_lazy_list_load_is_one_batch(synthetic_repository):
 # ======================================================
 
 
-def test_dataframe_cost_grows_with_the_number_of_rows(synthetic_repository):
-    """The headline problem. B5's prefetch walker must drive this slope to ~0."""
+def test_dataframe_cost_is_the_same_at_any_size(synthetic_repository):
+    """A projection across a relationship costs the same at 4 rows and at 24.
+
+    This was the worst path in the library at roughly 15 queries per row.
+    """
 
     def build(repo):
         repo.query(L.ACLineSegments).to_dataframe(
@@ -116,11 +119,13 @@ def test_dataframe_cost_grows_with_the_number_of_rows(synthetic_repository):
     small = measure(synthetic_repository, SMALL, build)
     large = measure(synthetic_repository, LARGE, build)
 
-    assert slope(small, large) > 5.0
+    assert slope(small, large) == 0.0
+    assert small == large
 
 
-def test_automatic_dataframe_cost_grows_with_the_number_of_rows(synthetic_repository):
-    """B5 must flatten the automatic projection too."""
+def test_automatic_dataframe_cost_is_the_same_at_any_size(synthetic_repository):
+    """The automatic projection is flat too, though it discovers its columns
+    from the data rather than from a declared path."""
 
     def build(repo):
         repo.query(L.ACLineSegments).to_dataframe(depth=0)
@@ -128,7 +133,8 @@ def test_automatic_dataframe_cost_grows_with_the_number_of_rows(synthetic_reposi
     small = measure(synthetic_repository, SMALL, build)
     large = measure(synthetic_repository, LARGE, build)
 
-    assert slope(small, large) > 2.0
+    assert slope(small, large) == 0.0
+    assert small == large
 
 
 # ======================================================
