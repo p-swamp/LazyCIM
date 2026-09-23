@@ -5,8 +5,8 @@ from typing import Any
 import pytest
 from rdflib import Graph, Literal, URIRef
 
-from p_swamp.cim import CIMRepository
-from p_swamp.cim.constants import RDF_TYPE, RDFS_SUBCLASS_OF
+from lazycim import CIMRepository
+from lazycim.constants import RDF_TYPE, RDFS_SUBCLASS_OF
 
 CIM = "http://iec.ch/TC57/CIM100#"
 BREAKER_URI = "http://grid/breaker-1"

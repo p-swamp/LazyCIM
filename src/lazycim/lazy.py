@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from p_swamp.cim.models import DynamicCIMObject
-    from p_swamp.cim.repository import CIMRepository
+    from lazycim.models import DynamicCIMObject
+    from lazycim.repository import CIMRepository
 
 
 @dataclass(frozen=True)
@@ -151,7 +151,7 @@ class LazyList:
 
     def where(self, expression):
         """Create a lazy query over this collection without loading its elements."""
-        from p_swamp.cim.query import CIMQuery
+        from lazycim.query import CIMQuery
 
         return CIMQuery(self._repo, tuple(self._uris)).where(expression)
 

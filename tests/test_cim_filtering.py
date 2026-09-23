@@ -5,8 +5,8 @@ from typing import Any
 import pytest
 from rdflib import Graph, Literal, URIRef
 
-from p_swamp.cim import CIMRepository, F, L
-from p_swamp.cim.constants import RDF_TYPE
+from lazycim import CIMRepository, F, L
+from lazycim.constants import RDF_TYPE
 
 CIM = "http://iec.ch/TC57/CIM100#"
 TOPOLOGY_URI = "http://grid/topology"

@@ -7,7 +7,7 @@ from loguru import logger
 from pydantic import ValidationError
 from rdflib import BNode, Graph, Literal, URIRef
 
-from p_swamp.cim.cim_loader import (
+from lazycim.cim_loader import (
     CIMRepository,
     DynamicCIMObject,
     DynamicModelFactory,
@@ -604,7 +604,9 @@ def test_reverse_traversal_field_no_warning_and_labeled_traversal(capsys):
     ]
 
     messages: list[str] = []
-    sink_id = logger.add(lambda msg: messages.append(msg.record["message"]), level="WARNING")
+    sink_id = logger.add(
+        lambda msg: messages.append(msg.record["message"]), level="WARNING"
+    )
     try:
         db = MockCIMDB(triples=triples, ontology=ontology)
         repo = CIMRepository(db, default_namespace=CIM)

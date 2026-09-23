@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, create_model
 
-from p_swamp.cim.lazy import LazyObject
+from lazycim.lazy import LazyObject
 
 if TYPE_CHECKING:
-    from p_swamp.cim.repository import CIMRepository
+    from lazycim.repository import CIMRepository
 
 
 class DynamicCIMObject(BaseModel):

@@ -6,7 +6,7 @@ from kgraphpy.graph import CIMGraph
 from kgraphpy.utilities import load_graphs_from_cimxml
 from rdflib import BNode, Literal, URIRef
 
-from p_swamp.core.datagateway.config import (
+from lazycim.config import (
     EnvSetting,
     env_list,
     env_required,

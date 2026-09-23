@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from p_swamp.cim.constants import RDF_TYPE
-from p_swamp.cim.expressions import (
+from lazycim.constants import RDF_TYPE
+from lazycim.expressions import (
     AnyExpression,
     CollectionCount,
     ComparisonExpression,
@@ -20,13 +20,13 @@ from p_swamp.cim.expressions import (
     Path,
     StringExpression,
 )
-from p_swamp.cim.lazy import LazyList, LazyObject
-from p_swamp.cim.models import DynamicCIMObject
+from lazycim.lazy import LazyList, LazyObject
+from lazycim.models import DynamicCIMObject
 
 if TYPE_CHECKING:
     from pandas import DataFrame
 
-    from p_swamp.cim.repository import CIMRepository
+    from lazycim.repository import CIMRepository
 
 
 @dataclass(frozen=True)

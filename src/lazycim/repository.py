@@ -9,23 +9,23 @@ from uuid import uuid4
 
 from loguru import logger
 
-from p_swamp.cim.changes import ChangeStatus
-from p_swamp.cim.constants import (
+from lazycim.changes import ChangeStatus
+from lazycim.constants import (
     RDF_TYPE,
     RDFS_DOMAIN,
     RDFS_RANGE,
     RDFS_SUBCLASS_OF,
     XSD_TYPE_MAP,
 )
-from p_swamp.cim.lazy import (
+from lazycim.lazy import (
     CIMClass,
     LazyGraphClasses,
     LazyList,
     LazyObject,
     _RepoBoundClasses,
 )
-from p_swamp.cim.models import DynamicCIMObject, DynamicModelFactory
-from p_swamp.cim.query import CIMQuery
+from lazycim.models import DynamicCIMObject, DynamicModelFactory
+from lazycim.query import CIMQuery
 
 # Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
 # such as RDFStore that emit file:// resource URIs are still treated as references.

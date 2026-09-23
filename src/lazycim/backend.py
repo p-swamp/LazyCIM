@@ -3,11 +3,11 @@ from __future__ import annotations
 from abc import abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Literal, Protocol, TypedDict
 
-from p_swamp.core.datagateway.config import (
+from lazycim.config import (
     EnvSetting,
     format_settings,
 )
-from p_swamp.utils.no_implemented import not_implemented
+from lazycim.utils import not_implemented
 
 if TYPE_CHECKING:
     from cimgraph.databases import SPARQLEndpointConnection

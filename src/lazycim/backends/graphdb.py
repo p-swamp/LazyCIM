@@ -6,7 +6,7 @@ import requests
 from rdflib import BNode, Literal, URIRef
 from rdflib.term import _toPythonMapping
 
-from p_swamp.core.datagateway.config import (
+from lazycim.config import (
     EnvSetting,
     env_required,
     env_str,
