@@ -163,6 +163,11 @@ class CIMRepository:
             uri=uri,
         )
 
+        # Fields present before discovery augmentation are ontology-sourced and
+        # must never be retyped once known (unlike discovered fields, which may
+        # be safely widened from int to float).
+        ontology_field_names = frozenset(schema)
+
         # 3. Augment schema based on discovered attributes if ontology is missing or incomplete
         new_fields = []
         for field_name, value in values.items():
@@ -178,7 +183,9 @@ class CIMRepository:
             )
 
         # 4. Create or fetch dynamic Pydantic model
-        model_cls = self.models.get_or_create(class_name, schema)
+        model_cls = self.models.get_or_create(
+            class_name, schema, ontology_field_names=ontology_field_names
+        )
 
         # Stamp strict ontology-only fields (never discovered ones) when a default
         # namespace is configured, so later modifications can be validated against it.
@@ -730,7 +737,25 @@ class CIMRepository:
             for t in types
             if not t.endswith(("#Thing", "#Resource", "/Thing", "/Resource"))
         ]
-        return meaningful_types[0] if meaningful_types else types[0]
+        candidates = meaningful_types or types
+        return self._most_specific_type(candidates)
+
+    def _most_specific_type(self, candidates: list[str]) -> str:
+        """Pick the leaf/most-derived type among candidates sharing an rdfs:subClassOf chain.
+
+        Reasoners (e.g. GraphDB) often materialize rdf:type triples for every
+        ancestor class of an instance, and SPARQL row order is not guaranteed,
+        so the first candidate cannot be trusted as the leaf type.
+        """
+        if len(candidates) <= 1:
+            return candidates[0]
+
+        chains = {t: set(self._inheritance_chain(t)) for t in candidates}
+        for candidate, chain in chains.items():
+            if all(other in chain for other in candidates if other != candidate):
+                return candidate
+
+        return candidates[0]
 
     # ======================================================
     # Schema Discovery
@@ -964,21 +989,29 @@ def debug_object(obj: Any) -> None:
     if hasattr(obj, "__pydantic_extra__") and obj.__pydantic_extra__:
         fields.update(obj.__pydantic_extra__)
 
+    ontology_fields = type(obj)._ontology_fields
+
+    def _provenance(field_name: str) -> str:
+        if not ontology_fields:
+            return "UNKNOWN"
+        return "ONTOLOGY" if field_name in ontology_fields else "DISCOVERED"
+
     for k, v in fields.items():
         if k.startswith("_"):
             continue
+        provenance = _provenance(k)
         if isinstance(v, LazyObject):
             state = "LAZY" if v._cached is None else "LOADED"
-            print(f"{k:30} {state:12} {v}")
+            print(f"{k:30} {state:12} {provenance:10} {v}")
         elif isinstance(v, LazyList):
             if v.is_loaded:
                 state = f"LOADED ({v.loaded_count}/{len(v)})"
-                print(f"{k:30} {state:12} {v}")
+                print(f"{k:30} {state:12} {provenance:10} {v}")
                 for index, element in enumerate(v):
                     print(f"    [{index}] {element}")
             else:
                 state = f"LAZY_LIST ({v.loaded_count}/{len(v)})"
-                print(f"{k:30} {state:12} {v}")
+                print(f"{k:30} {state:12} {provenance:10} {v}")
         else:
             state = "LOADED"
-            print(f"{k:30} {state:12} {v}")
+            print(f"{k:30} {state:12} {provenance:10} {v}")

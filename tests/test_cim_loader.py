@@ -3,11 +3,14 @@
 from typing import Any
 
 import pytest
+from loguru import logger
+from pydantic import ValidationError
 from rdflib import BNode, Graph, Literal, URIRef
 
 from p_swamp.cim.cim_loader import (
     CIMRepository,
     DynamicCIMObject,
+    DynamicModelFactory,
     LazyList,
     LazyObject,
     debug_object,
@@ -39,13 +42,13 @@ class MockCIMDB:
 
         # 2. Get rdf:type: SELECT ?type WHERE { <uri> ... ?type . }
         if "SELECT ?type" in normalized:
-            for s, p, o in self.triples:
-                if (
-                    p == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
-                    and f"<{s}>" in sparql
-                ):
-                    return {"results": {"bindings": [{"type": {"value": o}}]}}
-            return {"results": {"bindings": []}}
+            bindings = [
+                {"type": {"value": o}}
+                for s, p, o in self.triples
+                if p == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+                and f"<{s}>" in sparql
+            ]
+            return {"results": {"bindings": bindings}}
 
         # 3. Schema domain/range query: SELECT ?property ?range
         if "SELECT ?property ?range" in normalized:
@@ -421,3 +424,158 @@ def test_rdflib_split_xml_files_merge_same_fragment_resources(tmp_path):
     assert line.name == "Line in EQ"
     assert isinstance(line.Location, LazyObject)
     assert line.Location.name == "Location in GL"
+
+
+def _reasoner_inheritance_ontology() -> list[tuple[str, str, str]]:
+    """rdfs:subClassOf triples mimicking a GraphDB-reasoner-inferred CIM hierarchy."""
+    CIM = "http://iec.ch/TC57/CIM100#"
+    RDFS_SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    return [
+        (f"{CIM}ACLineSegment", RDFS_SUBCLASS, f"{CIM}Conductor"),
+        (f"{CIM}Conductor", RDFS_SUBCLASS, f"{CIM}ConductingEquipment"),
+        (f"{CIM}ConductingEquipment", RDFS_SUBCLASS, f"{CIM}Equipment"),
+        (f"{CIM}Equipment", RDFS_SUBCLASS, f"{CIM}PowerSystemResource"),
+        (f"{CIM}PowerSystemResource", RDFS_SUBCLASS, f"{CIM}IdentifiedObject"),
+    ]
+
+
+def test_rdf_type_resolves_to_leaf_class_when_ancestor_listed_first():
+    """A reasoner-inferred ancestor rdf:type triple appearing before the leaf must not win."""
+    RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    CIM = "http://iec.ch/TC57/CIM100#"
+    uri = "http://grid/Line_1"
+
+    triples = [
+        # Ancestor type listed first, mimicking nondeterministic reasoner ordering.
+        (uri, RDF_TYPE, f"{CIM}ConductingEquipment"),
+        (uri, RDF_TYPE, f"{CIM}ACLineSegment"),
+        (uri, f"{CIM}IdentifiedObject.mRID", "LINE-1"),
+    ]
+    db = MockCIMDB(triples=triples, ontology=_reasoner_inheritance_ontology())
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-1")
+
+    assert line.__class__.__name__ == "ACLineSegment"
+
+
+def test_rdf_type_resolves_to_leaf_class_when_leaf_listed_first():
+    """Leaf-class resolution must be independent of rdf:type row order."""
+    RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    CIM = "http://iec.ch/TC57/CIM100#"
+    uri = "http://grid/Line_2"
+
+    triples = [
+        (uri, RDF_TYPE, f"{CIM}ACLineSegment"),
+        (uri, RDF_TYPE, f"{CIM}ConductingEquipment"),
+        (uri, f"{CIM}IdentifiedObject.mRID", "LINE-2"),
+    ]
+    db = MockCIMDB(triples=triples, ontology=_reasoner_inheritance_ontology())
+    repo = CIMRepository(db)
+
+    line = repo.from_mRID("LINE-2")
+
+    assert line.__class__.__name__ == "ACLineSegment"
+
+
+def test_discovered_field_widens_int_to_float():
+    """A non-ontology field first seen as int must widen to float, not raise."""
+    factory = DynamicModelFactory()
+    factory.get_or_create("Meter", {"mRID": str, "level": int})
+
+    model = factory.get_or_create("Meter", {"mRID": str, "level": float})
+    obj = model.model_validate({"mRID": "M1", "level": 3.7})
+
+    assert obj.level == 3.7
+
+
+def test_ontology_field_never_widens():
+    """An ontology-declared int field must never be widened to float."""
+    factory = DynamicModelFactory()
+    factory.get_or_create(
+        "Meter",
+        {"mRID": str, "count": int},
+        ontology_field_names=frozenset({"mRID", "count"}),
+    )
+
+    model = factory.get_or_create(
+        "Meter",
+        {"mRID": str, "count": float},
+        ontology_field_names=frozenset({"mRID", "count"}),
+    )
+
+    with pytest.raises(ValidationError):
+        model.model_validate({"mRID": "M1", "count": 3.7})
+
+
+def test_get_or_create_warns_on_new_discovered_fields():
+    """A new non-ontology field introduced to a model must trigger a warning."""
+    messages: list[str] = []
+    sink_id = logger.add(
+        lambda msg: messages.append(msg.record["message"]), level="WARNING"
+    )
+    try:
+        factory = DynamicModelFactory()
+        factory.get_or_create("Widget", {"mRID": str, "extra": int})
+    finally:
+        logger.remove(sink_id)
+
+    assert any("Widget" in m and "extra" in m for m in messages)
+
+
+def test_get_or_create_no_warning_for_ontology_only_fields():
+    """Fields declared entirely by the ontology must never trigger a warning."""
+    messages: list[str] = []
+    sink_id = logger.add(
+        lambda msg: messages.append(msg.record["message"]), level="WARNING"
+    )
+    try:
+        factory = DynamicModelFactory()
+        factory.get_or_create(
+            "Widget",
+            {"mRID": str, "count": int},
+            ontology_field_names=frozenset({"mRID", "count"}),
+        )
+    finally:
+        logger.remove(sink_id)
+
+    assert not messages
+
+
+def test_get_or_create_no_duplicate_warning_on_cache_hit():
+    """Reloading a class with already-known fields must not re-warn."""
+    factory = DynamicModelFactory()
+    factory.get_or_create("Widget", {"mRID": str, "extra": int})
+
+    messages: list[str] = []
+    sink_id = logger.add(
+        lambda msg: messages.append(msg.record["message"]), level="WARNING"
+    )
+    try:
+        factory.get_or_create("Widget", {"mRID": str, "extra": int})
+    finally:
+        logger.remove(sink_id)
+
+    assert not messages
+
+
+def test_debug_object_shows_field_provenance(sample_cim_data, capsys):
+    """debug_object must label each field as ONTOLOGY, DISCOVERED, or UNKNOWN."""
+    CIM = "http://iec.ch/TC57/CIM100#"
+    RDFS_SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+    XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
+
+    ontology = [
+        (f"{CIM}IdentifiedObject.name", f"{CIM}IdentifiedObject", XSD_STRING),
+        (f"{CIM}IdentifiedObject.mRID", f"{CIM}IdentifiedObject", XSD_STRING),
+        (f"{CIM}ACLineSegment", RDFS_SUBCLASS, f"{CIM}IdentifiedObject"),
+    ]
+    db = MockCIMDB(triples=sample_cim_data, ontology=ontology)
+    repo = CIMRepository(db, default_namespace=CIM)
+
+    line = repo.from_mRID("LINE-NIDAROS-STJORDAL")
+    debug_object(line)
+
+    output = capsys.readouterr().out
+    assert "ONTOLOGY" in output
+    assert "DISCOVERED" in output

@@ -220,6 +220,7 @@ class DynamicModelFactory:
         self.cache: dict[str, type[DynamicCIMObject]] = {}
         self.known_fields: dict[str, dict[str, type]] = {}
         self.ontology_fields: dict[str, frozenset[str]] = {}
+        self.ontology_only_field_names: dict[str, set[str]] = {}
 
     def get_or_create_ontology_only(
         self,
@@ -232,7 +233,9 @@ class DynamicModelFactory:
         derived only from `ontology_fields`, never from graph-discovered fields, so
         creation/modification can be validated strictly against the ontology.
         """
-        model = self.get_or_create(class_name, ontology_fields)
+        model = self.get_or_create(
+            class_name, ontology_fields, ontology_field_names=frozenset(ontology_fields)
+        )
         fields = frozenset(ontology_fields) | {"mRID"}
         self.ontology_fields[class_name] = fields
         model._ontology_fields = fields
@@ -242,6 +245,7 @@ class DynamicModelFactory:
         self,
         class_name: str,
         fields: dict[str, type],
+        ontology_field_names: frozenset[str] | None = None,
     ) -> type[DynamicCIMObject]:
         """Get an existing Pydantic model for `class_name` or create/augment one.
 
@@ -251,6 +255,11 @@ class DynamicModelFactory:
             The name of the CIM class (e.g. `ACLineSegment`, `Terminal`).
         fields : dict[str, type]
             Dictionary mapping property field names to Python types.
+        ontology_field_names : frozenset[str] | None
+            Field names among `fields` whose type is sourced from the ontology
+            (RDFS domain/range), as opposed to raw graph-value discovery. These
+            fields are never retyped once known, unlike discovered fields which
+            may be safely widened from `int` to `float`.
 
         Returns
         -------
@@ -258,7 +267,23 @@ class DynamicModelFactory:
             The generated Pydantic model class.
         """
         known = self.known_fields.setdefault(class_name, {})
-        new_fields = {k: v for k, v in fields.items() if k not in known}
+        ontology_only = self.ontology_only_field_names.setdefault(class_name, set())
+        if ontology_field_names:
+            ontology_only.update(ontology_field_names)
+
+        new_fields: dict[str, type] = {}
+        widened_fields: list[str] = []
+        for field_name, field_type in fields.items():
+            if field_name not in known:
+                new_fields[field_name] = field_type
+            elif (
+                known[field_name] is not field_type
+                and field_name not in ontology_only
+                and known[field_name] is int
+                and field_type is float
+            ):
+                new_fields[field_name] = field_type
+                widened_fields.append(field_name)
 
         if class_name in self.cache and not new_fields:
             logger.trace(
@@ -267,6 +292,24 @@ class DynamicModelFactory:
                 field_count=len(known),
             )
             return self.cache[class_name]
+
+        if widened_fields:
+            logger.trace(
+                "Widening discovered field(s) on {class_name} from int to float: {fields}",
+                class_name=class_name,
+                fields=widened_fields,
+            )
+
+        discovered_new_fields = sorted(
+            set(new_fields) - set(widened_fields) - ontology_only
+        )
+        if discovered_new_fields:
+            logger.warning(
+                "Model '{class_name}' has field(s) discovered from graph data, "
+                "not declared in the ontology: {fields}",
+                class_name=class_name,
+                fields=discovered_new_fields,
+            )
 
         if new_fields:
             logger.trace(
@@ -281,7 +324,7 @@ class DynamicModelFactory:
                 class_name=class_name,
             )
 
-        known.update(fields)
+        known.update(new_fields)
         model_fields = {}
         for field_name, field_type in known.items():
             model_fields[field_name] = (
