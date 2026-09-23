@@ -217,3 +217,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# LazyCIM test corpora (downloaded on demand, never committed)
+# Nordic44 is CC BY-NC-SA 4.0 and must not ship in this Apache-2.0 repository.
+tests/data/
