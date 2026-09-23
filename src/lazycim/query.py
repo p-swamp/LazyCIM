@@ -321,7 +321,7 @@ class CIMQuery:
         if isinstance(value, LazyList):
             return [
                 self._object_identifier(item, uri)
-                for item, uri in zip(value.load(), value._uris)
+                for item, uri in zip(value.load(), value._uris, strict=True)
             ]
         if isinstance(value, list):
             return [self._flatten_value(item) for item in value]

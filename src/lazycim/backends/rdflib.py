@@ -91,7 +91,7 @@ class RdflibGraphBackend(GraphBackendModel):
         for row in raw_result:
             binding = {}
 
-            for var, value in zip(vars_, row):
+            for var, value in zip(vars_, row, strict=True):
                 if value is not None:
                     binding[var] = self._convert_term(value)
 

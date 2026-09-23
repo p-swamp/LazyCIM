@@ -3,12 +3,10 @@
 from typing import Any
 
 import pytest
-from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository
-from lazycim.constants import RDF_TYPE
 
-from ..fixtures.graphs import BREAKER_URI, CIM, CN_URI
+from ..fixtures.graphs import CIM
 
 
 def test_default_namespace_normalizes_and_stores(write_repository) -> None:

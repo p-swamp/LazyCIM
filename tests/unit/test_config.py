@@ -16,7 +16,6 @@ from lazycim.config import (
     format_settings,
 )
 
-
 # ======================================================
 # env_key
 # ======================================================
@@ -84,7 +83,7 @@ def test_env_required_returns_the_value(monkeypatch):
 def test_env_required_raises_naming_the_variable_and_client(monkeypatch):
     monkeypatch.delenv("GRAPH_URL", raising=False)
 
-    with pytest.raises(MissingSettingError, match="GRAPH_URL.*'graph'"):
+    with pytest.raises(MissingSettingError, match=r"GRAPH_URL.*'graph'"):
         env_required("graph", "URL")
 
 

@@ -113,7 +113,11 @@ def test_duplicate_reverse_links_are_recorded_once():
         [
             ("http://grid/line", RDF_TYPE, f"{CIM}ACLineSegment"),
             ("http://grid/t1", RDF_TYPE, f"{CIM}Terminal"),
-            ("http://grid/t1", f"{CIM}Terminal.ConductingEquipment", "http://grid/line"),
+            (
+                "http://grid/t1",
+                f"{CIM}Terminal.ConductingEquipment",
+                "http://grid/line",
+            ),
             ("http://grid/t1", f"{CIM}Terminal.AlternateEquipment", "http://grid/line"),
         ]
     )

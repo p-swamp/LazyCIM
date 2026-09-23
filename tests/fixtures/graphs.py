@@ -6,6 +6,7 @@ SPARQL engine rather than a hand-written emulator of one.
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 from rdflib import Graph, Literal, URIRef
@@ -92,7 +93,7 @@ def graph_from_cimxml_files(
 def add_subclass_chain(graph: Graph, chain: list[str]) -> None:
     """Declare ``chain[i] rdfs:subClassOf chain[i + 1]`` for each consecutive pair."""
     subclass_of = URIRef(RDFS_SUBCLASS_OF)
-    for child, parent in zip(chain, chain[1:]):
+    for child, parent in pairwise(chain):
         graph.add((URIRef(child), subclass_of, URIRef(parent)))
 
 
@@ -384,7 +385,10 @@ def synthetic_cim_graph(n_lines: int, *, with_ontology: bool = True) -> Graph:
             f"{CIM}Location",
         )
         add_property(
-            graph, f"{CIM}PositionPoint.Location", f"{CIM}PositionPoint", f"{CIM}Location"
+            graph,
+            f"{CIM}PositionPoint.Location",
+            f"{CIM}PositionPoint",
+            f"{CIM}Location",
         )
         add_property(
             graph, f"{CIM}PositionPoint.xPosition", f"{CIM}PositionPoint", XSD_FLOAT
@@ -448,9 +452,7 @@ def synthetic_cim_graph(n_lines: int, *, with_ontology: bool = True) -> Graph:
             graph.add((terminal, rdf_type, URIRef(f"{CIM}Terminal")))
             graph.add((terminal, mrid, Literal(f"TERM-{index}-{terminal_index}")))
             graph.add((terminal, name, Literal(f"TERM {index} {terminal_index}")))
-            graph.add(
-                (terminal, URIRef(f"{CIM}Terminal.ConductingEquipment"), line)
-            )
+            graph.add((terminal, URIRef(f"{CIM}Terminal.ConductingEquipment"), line))
             graph.add((terminal, URIRef(f"{CIM}Terminal.ConnectivityNode"), node))
 
             graph.add((node, rdf_type, URIRef(f"{CIM}ConnectivityNode")))

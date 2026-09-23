@@ -12,9 +12,7 @@ from ..fixtures.graphs import (
     KRISTIANSAND_URI,
     OSLO_URI,
     TERMINAL_A1_URI,
-    TERMINAL_A2_URI,
     TERMINAL_O1_URI,
-    TOPOLOGY_URI,
 )
 
 

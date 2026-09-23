@@ -94,9 +94,7 @@ def test_combining_filters(nordic44_repository):
     )
 
     assert len(matches) > 1
-    assert all(
-        "HJALTA" in line.name or "KRISTIAN" in line.name for line in matches
-    )
+    assert all("HJALTA" in line.name or "KRISTIAN" in line.name for line in matches)
 
 
 def test_first_and_exists(nordic44_repository):

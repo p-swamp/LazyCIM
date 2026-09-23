@@ -188,7 +188,11 @@ def test_query_passes_a_list_result_through_untouched():
 def test_query_unwraps_sparql_json_bindings():
     repo = CIMRepository(
         _ScriptedStore(
-            {"results": {"bindings": [{"s": {"type": "uri", "value": "http://grid/a"}}]}}
+            {
+                "results": {
+                    "bindings": [{"s": {"type": "uri", "value": "http://grid/a"}}]
+                }
+            }
         )
     )
 
@@ -218,7 +222,9 @@ def test_from_mrid_raises_when_nothing_matches(repo):
         repo.from_mRID("NOPE")
 
 
-def test_from_mrid_uses_the_cache_on_the_second_call(repo, ):
+def test_from_mrid_uses_the_cache_on_the_second_call(
+    repo,
+):
     first = repo.from_mRID("LINE-NIDAROS-STJORDAL")
 
     assert repo.from_mRID("LINE-NIDAROS-STJORDAL") is first
@@ -323,7 +329,9 @@ def test_resolve_child_predicate_requires_a_namespace(repo):
 
 def test_resolve_child_predicate_rejects_an_ambiguous_relationship():
     """Two fields on the child ranging over the owner cannot be disambiguated."""
-    graph = graph_from_triples([("http://grid/cn-1", RDF_TYPE, f"{CIM}ConnectivityNode")])
+    graph = graph_from_triples(
+        [("http://grid/cn-1", RDF_TYPE, f"{CIM}ConnectivityNode")]
+    )
     add_subclass_chain(graph, [f"{CIM}ConnectivityNode", f"{CIM}IdentifiedObject"])
     add_subclass_chain(graph, [f"{CIM}Analog", f"{CIM}IdentifiedObject"])
     add_property(
@@ -392,7 +400,10 @@ def test_changes_to_a_pending_creation_are_not_tracked_separately():
     graph = graph_from_triples([])
     add_subclass_chain(graph, [f"{CIM}Analog", f"{CIM}IdentifiedObject"])
     add_property(
-        graph, f"{CIM}IdentifiedObject.name", f"{CIM}IdentifiedObject", "http://x#string"
+        graph,
+        f"{CIM}IdentifiedObject.name",
+        f"{CIM}IdentifiedObject",
+        "http://x#string",
     )
     repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
 

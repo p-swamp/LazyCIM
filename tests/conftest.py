@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from rdflib import BNode, Graph, Literal, URIRef
+from rdflib import BNode, Graph, URIRef
 
 from lazycim import CIMRepository
 
@@ -57,7 +57,7 @@ class RecordingRDFStore:
         bindings = []
         for row in result:
             binding = {}
-            for variable, value in zip(variables, row):
+            for variable, value in zip(variables, row, strict=True):
                 if value is not None:
                     binding[variable] = self._convert_term(value)
             bindings.append(binding)

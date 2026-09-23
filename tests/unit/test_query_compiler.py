@@ -270,9 +270,7 @@ def test_predicate_pattern_uses_values_for_several_predicates():
 
 
 def test_boolean_comparison_matches_both_lexical_forms(compiler):
-    assert compiler._comparison("?v", "=", True) == (
-        'LCASE(STR(?v)) IN ("true", "1")'
-    )
+    assert compiler._comparison("?v", "=", True) == ('LCASE(STR(?v)) IN ("true", "1")')
     assert compiler._comparison("?v", "=", False) == (
         'LCASE(STR(?v)) IN ("false", "0")'
     )

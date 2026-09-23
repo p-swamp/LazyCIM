@@ -47,8 +47,12 @@ def measure(synthetic_repository, n_lines, operation, *, warm: bool = True) -> i
 
 def test_all_costs_three_queries_per_object(synthetic_repository):
     """B4 (batch instance loading) must drive this slope to ~0."""
-    small = measure(synthetic_repository, SMALL, lambda r: r.query(L.ACLineSegments).all())
-    large = measure(synthetic_repository, LARGE, lambda r: r.query(L.ACLineSegments).all())
+    small = measure(
+        synthetic_repository, SMALL, lambda r: r.query(L.ACLineSegments).all()
+    )
+    large = measure(
+        synthetic_repository, LARGE, lambda r: r.query(L.ACLineSegments).all()
+    )
 
     assert slope(small, large) == pytest.approx(3.0, abs=0.5)
 

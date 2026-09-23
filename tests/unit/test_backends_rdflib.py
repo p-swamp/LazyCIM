@@ -193,9 +193,7 @@ def test_to_rdflib_term_renders_plain_values_as_literals(value):
     assert RdflibGraphBackend._to_rdflib_term(value) == Literal(value)
 
 
-@pytest.mark.parametrize(
-    "term", [URIRef("http://grid/a"), Literal("x"), BNode("b0")]
-)
+@pytest.mark.parametrize("term", [URIRef("http://grid/a"), Literal("x"), BNode("b0")])
 def test_to_rdflib_term_passes_rdflib_terms_through(term):
     assert RdflibGraphBackend._to_rdflib_term(term) is term
 
@@ -291,7 +289,9 @@ def test_show_config_lists_the_files_variable(capsys):
 
 
 def test_to_cimgraph_backend_wraps_the_graph():
-    pytest.importorskip("cimgraph", reason="CIMGraph interop needs the cimgraph package")
+    pytest.importorskip(
+        "cimgraph", reason="CIMGraph interop needs the cimgraph package"
+    )
     backend = RdflibGraphBackend()
 
     connection = backend.to_CIMGraph_backend()

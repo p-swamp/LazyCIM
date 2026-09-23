@@ -69,9 +69,7 @@ def test_execute_posts_the_query_and_returns_the_bindings(backend, requests_mock
 
     assert result == payload
     assert matcher.last_request.text == "query=SELECT+%3Fs+WHERE+%7B+%3Fs+%3Fp+%3Fo+%7D"
-    assert (
-        matcher.last_request.headers["Accept"] == "application/sparql-results+json"
-    )
+    assert matcher.last_request.headers["Accept"] == "application/sparql-results+json"
 
 
 def test_execute_raises_on_an_error_response(backend, requests_mock):
@@ -197,7 +195,9 @@ def test_convert_term_returns_a_bnode():
 
 
 def test_convert_term_returns_a_plain_literal_as_text():
-    assert GraphDBBackend._convert_term({"type": "literal", "value": "hello"}) == "hello"
+    assert (
+        GraphDBBackend._convert_term({"type": "literal", "value": "hello"}) == "hello"
+    )
 
 
 def test_convert_term_maps_a_known_typed_literal():
@@ -222,7 +222,9 @@ def test_convert_term_passes_through_an_unknown_datatype():
 
 def test_convert_term_passes_through_a_typed_literal_without_a_datatype():
     """rdflib maps None to None, so a missing datatype must not be looked up."""
-    assert GraphDBBackend._convert_term({"type": "typed-literal", "value": "42"}) == "42"
+    assert (
+        GraphDBBackend._convert_term({"type": "typed-literal", "value": "42"}) == "42"
+    )
 
 
 def test_convert_term_maps_a_typed_literal_given_as_a_plain_string_datatype():
