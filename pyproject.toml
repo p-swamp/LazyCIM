@@ -37,6 +37,11 @@ validation = ["kgverifypy"]
 # Pinned so CI and local runs cannot disagree about what a lint error is.
 lint = ["ruff==0.16.8"]
 
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.27",
+]
+
 tests = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
@@ -52,6 +57,7 @@ dev = [
     "LazyCIM[kgraphpy]",
     "LazyCIM[validation]",
     "LazyCIM[lint]",
+    "LazyCIM[docs]",
 ]
 
 
@@ -87,11 +93,12 @@ extend-select = ["I", "UP", "B", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers -m 'not integration'"
+addopts = "--strict-markers -m 'not integration and not docs'"
 markers = [
     "integration: end-to-end tests against real CGMES corpora (deselected by default)",
     "slow: tests that take more than a few seconds",
     "graphdb: requires a live GraphDB endpoint via LAZYCIM_GRAPHDB_URL",
+    "docs: executes the code examples in docs/ and README.md (deselected by default)",
 ]
 filterwarnings = ["error::DeprecationWarning:lazycim.*"]
 
