@@ -19,6 +19,9 @@ kgraphpy = ["kgraphpy"]
 
 graphdb = ["requests>=2.31.0"]
 
+# SHACL validation of CIM/CGMES models, used by the integration tier.
+validation = ["kgverifypy"]
+
 tests = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
@@ -32,11 +35,13 @@ dev = [
     "dotenv>=0.9.9",
     "LazyCIM[tests]",
     "LazyCIM[kgraphpy]",
+    "LazyCIM[validation]",
 ]
 
 
 [tool.uv.sources]
 kgraphpy = { git = "https://github.com/statnett/KGraphPy.git" }
+kgverifypy = { git = "https://github.com/statnett/KGVerifyPy.git" }
 
 
 [project.urls]

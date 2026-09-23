@@ -44,6 +44,17 @@ CGMES_FILES = (
     "61970-600-2_SteadyStateHypothesis-AP-Voc-RDFS2020.rdf",
 )
 
+#: ENTSO-E CGMES SHACL constraint shapes, from the same Apache-2.0 repository.
+#: These are the stable `CGMES/SHACL` shapes; the `RDFS_Beta_501_Ed2_CD`
+#: SHACLED drafts are not used because they contain malformed property shapes
+#: that pySHACL rejects outright.
+CGMES_SHACL_PATH = "CGMES/SHACL"
+CGMES_SHACL_FILES = {
+    "equipment": "61970-301_Equipment-AP-Con-Complex-SHACL.ttl",
+    "topology": "61970-301_Topology-AP-Con-Complex-NotSolvedMAS-SHACL.ttl",
+    "geographical_location": "61968-13_GeographicalLocation-AP-Con-Complex-SHACL.ttl",
+}
+
 #: Set to "0" to forbid downloads and rely solely on an already-populated cache.
 DOWNLOAD_ENV_VAR = "LAZYCIM_TEST_DOWNLOAD"
 
@@ -107,3 +118,31 @@ def cgmes_rdfs_files() -> list[Path]:
         _fetch(CGMES_REPO, CGMES_REF, CGMES_PATH, name, directory / name)
         for name in CGMES_FILES
     ]
+
+
+def cgmes_shacl_file(profile: str) -> Path:
+    """Return the cached SHACL shapes for one CGMES profile, downloading if needed.
+
+    Parameters
+    ----------
+    profile : str
+        A key of :data:`CGMES_SHACL_FILES`, for example ``"equipment"``.
+    """
+    try:
+        name = CGMES_SHACL_FILES[profile]
+    except KeyError:
+        raise ValueError(
+            f"Unknown CGMES SHACL profile {profile!r}; "
+            f"expected one of {sorted(CGMES_SHACL_FILES)}"
+        ) from None
+
+    directory = CACHE_DIR / "cgmes-shacl" / CGMES_REF[:12]
+    return _fetch(CGMES_REPO, CGMES_REF, CGMES_SHACL_PATH, name, directory / name)
+
+
+def nordic44_profile_file(suffix: str) -> Path:
+    """Return the cached Nordic44 file for one profile, e.g. ``"_EQ.xml"``."""
+    for path in nordic44_files():
+        if path.name.endswith(suffix):
+            return path
+    raise CorpusUnavailable(f"Nordic44 has no profile file ending in {suffix!r}")
