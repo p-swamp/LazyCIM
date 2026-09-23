@@ -22,8 +22,11 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uvx ruff check --output-format=github .
-      - run: uvx ruff format --check .
+          python-version: "3.12"
+      - name: Install the pinned linter
+        run: uv sync --extra lint
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
 
   unit:
     name: Tests (Python ${{ matrix.python-version }})

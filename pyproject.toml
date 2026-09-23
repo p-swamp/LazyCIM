@@ -22,6 +22,9 @@ graphdb = ["requests>=2.31.0"]
 # SHACL validation of CIM/CGMES models, used by the integration tier.
 validation = ["kgverifypy"]
 
+# Pinned so CI and local runs cannot disagree about what a lint error is.
+lint = ["ruff==0.16.8"]
+
 tests = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
@@ -36,6 +39,7 @@ dev = [
     "LazyCIM[tests]",
     "LazyCIM[kgraphpy]",
     "LazyCIM[validation]",
+    "LazyCIM[lint]",
 ]
 
 

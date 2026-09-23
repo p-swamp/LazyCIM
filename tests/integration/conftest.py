@@ -103,8 +103,10 @@ def shacl_context():
     from kgraphpy.jsonld_utilities import DEFAULT_CONTEXT_LINK, load_json_from_url
 
     try:
+        # urlopen raises OSError subclasses (URLError included); a truncated or
+        # non-JSON body surfaces as a ValueError from json/codecs.
         context = load_json_from_url(DEFAULT_CONTEXT_LINK)
-    except Exception as error:
+    except (OSError, ValueError) as error:
         pytest.skip(f"CIM JSON-LD context unavailable: {error}")
 
     if not isinstance(context, dict) or "@context" not in context:

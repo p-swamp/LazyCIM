@@ -13,7 +13,7 @@ kgraphpy = pytest.importorskip(
     "kgraphpy", reason="RdflibGraphBackend requires the 'kgraphpy' extra"
 )
 
-from lazycim.backends.rdflib import RdflibGraphBackend  # noqa: E402
+from lazycim.backends.rdflib import RdflibGraphBackend
 
 CIM = "http://iec.ch/TC57/CIM100#"
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
