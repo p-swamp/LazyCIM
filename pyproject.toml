@@ -3,7 +3,7 @@ name = "LazyCIM"
 version = "0.1.0"
 description = "LazyCIM is a Python library for querying, navigating, and editing CIM/CGMES models using a dynamic, ontology-driven API. Think SQLAlchemy for power system knowledge graphs."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 authors = [
     { name = "Louis Pauchet", email = "louis.pauchet@sintef.no" },
@@ -15,9 +15,22 @@ dependencies = ["loguru>=0.7.3", "pandas>=2.0", "pydantic>=2.0", "rdflib>=7.0"]
 
 [project.optional-dependencies]
 
+kgraphpy = ["kgraphpy"]
+
 tests = ["pytest>=8.3.0"]
 
-dev = ["ipykernel>=7.3.0", "jupyter>=1.1.1", "dotenv>=0.9.9", "LazyCIM[tests]"]
+dev = [
+    "ipykernel>=7.3.0",
+    "jupyter>=1.1.1",
+    "dotenv>=0.9.9",
+    "LazyCIM[tests]",
+    "LazyCIM[kgraphpy]",
+]
+
+
+[tool.uv.sources]
+kgraphpy = { git = "https://github.com/statnett/KGraphPy.git" }
+
 
 [project.urls]
 Homepage = "https://github.com/<org>/LazyCIM"
