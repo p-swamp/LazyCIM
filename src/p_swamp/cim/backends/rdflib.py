@@ -35,6 +35,20 @@ class RdflibGraphBackend(GraphBackendModel):
     )
 
     def __init__(self, name: str = "CIM", files=None, format=None, public_id="urn:cim"):
+        """
+        Initialise an RDFLib-backed CIM graph.
+
+        Creates an empty RDFLib graph, loads the specified RDF files, and
+        normalises CIM instance URIs to use a consistent public identifier.
+
+        Args:
+            name: Name of the backend instance.
+            files: Iterable of RDF files to load into the graph.
+            format: RDF serialization format understood by RDFLib (for example
+                ``xml`` or ``turtle``). If ``None``, RDFLib attempts to infer it.
+            public_id: Base URI used when parsing files and normalising instance
+                identifiers.
+        """
         self.name = name
         self.graph = Graph()
         self.public_id = public_id.rstrip("#")
@@ -52,6 +66,18 @@ class RdflibGraphBackend(GraphBackendModel):
         self._normalise_instance_uris()
 
     def execute(self, query: str) -> SparqlJsonResult:
+        """
+        Execute a SPARQL query against the loaded graph.
+
+        The query result is converted into a SPARQL JSON-compatible structure
+        containing variable names and bindings.
+
+        Args:
+            query: SPARQL query string to execute.
+
+        Returns:
+            Query results in SPARQL JSON format.
+        """
         raw_result = self.graph.query(query)
 
         vars_ = [str(v) for v in raw_result.vars]
@@ -69,6 +95,12 @@ class RdflibGraphBackend(GraphBackendModel):
         return {"head": {"vars": vars_}, "results": {"bindings": bindings}}
 
     def to_CIMGraph_backend(self):
+        """
+        Create a CIMGraph-compatible RDFLib connection.
+
+        Returns:
+            An ``RDFlibConnection`` instance backed by the current RDFLib graph.
+        """
         from cimgraph.databases.rdflib import RDFlibConnection
 
         db = RDFlibConnection()
@@ -106,6 +138,13 @@ class RdflibGraphBackend(GraphBackendModel):
         )
 
     def _normalise_instance_uris(self):
+        """
+        Normalise CIM instance URIs throughout the graph.
+
+        Rewrites subjects and objects representing CIM instances so that blank
+        instance fragments are consistently referenced using the configured
+        public identifier.
+        """
         replacements = []
         for subject, predicate, obj in self.graph:
             new_subject = self._canonical_instance_uri(subject)
@@ -124,6 +163,18 @@ class RdflibGraphBackend(GraphBackendModel):
             self.graph.add(new_triple)
 
     def _canonical_instance_uri(self, term):
+        """
+        Convert a URI reference to its canonical CIM instance URI.
+
+        URI fragments beginning with ``_`` are rewritten to use the configured
+        public identifier. Non-URI terms are returned unchanged.
+
+        Args:
+            term: RDF term to normalise.
+
+        Returns:
+            The canonicalised RDF term.
+        """
         if not isinstance(term, URIRef):
             return term
 
@@ -140,6 +191,17 @@ class RdflibGraphBackend(GraphBackendModel):
         return term
 
     def _convert_term(self, term):
+        """
+        Convert an RDFLib term into a SPARQL JSON binding representation.
+
+        Supports URI references, literals, and blank nodes.
+
+        Args:
+            term: RDFLib term to convert.
+
+        Returns:
+            A dictionary containing the SPARQL JSON term type and value.
+        """
         if isinstance(term, URIRef):
             return {"type": "uri", "value": str(term)}
         elif isinstance(term, Literal):
