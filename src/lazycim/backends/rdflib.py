@@ -142,15 +142,12 @@ class RdflibGraphBackend(GraphBackendModel):
         """
         Build a client from ``{NAME}_`` environment variables.
 
-        Reads ``{NAME}_BOOTSTRAP_SERVERS`` (required, comma separated),
-        ``{NAME}_RETENTION_SECONDS``, ``{NAME}_PRIORITY`` and
-        ``{NAME}_CAPABILITIES``.
+        Reads ``{NAME}_CIM_FILES`` (required, comma separated).
 
         Args:
             name: Client name, also the variable prefix.
-            models: Model class or classes this client serves.
             **overrides: Constructor arguments taking precedence over the
-                environment.
+                environment. Currently only ``files`` is supported.
 
         Returns:
             The configured client.
@@ -162,9 +159,7 @@ class RdflibGraphBackend(GraphBackendModel):
 
         return cls(
             name,
-            files=env_list(name, "CIM_FILES"),
-            format=overrides.get("format"),
-            public_id=overrides.get("public_id", "urn:cim"),
+            files=overrides.get("files") or env_list(name, "CIM_FILES"),
         )
 
     # def _normalise_instance_uris(self):
