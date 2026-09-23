@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -29,6 +28,8 @@ from lazycim.lazy import (
 )
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
 from lazycim.query import CIMQuery
+from lazycim.sparql import literal as sparql_literal
+from lazycim.sparql import values_block
 from lazycim.stats import QueryStats
 
 # Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
@@ -571,7 +572,7 @@ class CIMRepository:
         predicates = self._namespace_predicates.get(namespace)
         if predicates is None:
             logger.trace("Discovering CIM predicates for namespace {}", namespace)
-            namespace_literal = json.dumps(namespace)
+            namespace_literal = sparql_literal(namespace)
             rows = self._query(
                 f"""
                 SELECT DISTINCT ?predicate
@@ -730,32 +731,64 @@ class CIMRepository:
     # ======================================================
 
     def _uri_from_mrid(self, mrid: str) -> str | None:
-        """Find the subject URI for a given mRID literal."""
-        query = f"""
-        SELECT ?s
-        WHERE {{
-            ?s ?p "{mrid}" .
-        }}
-        LIMIT 1
+        """Find the subject URI for a given mRID literal.
+
+        When a default namespace is configured the search is restricted to the
+        predicates that actually carry an mRID; otherwise every triple in the
+        store has to be considered, which is the slowest lookup the library can
+        issue. The catalog it reads is already cached, so binding costs nothing.
         """
-        rows = self._query(query, kind="lookup")
+        value = sparql_literal(mrid)
+        predicate_pattern, predicate_variable = self._mrid_predicate_pattern()
+
+        # Plain-literal match first: it is the case an index can serve.
+        rows = self._query(
+            f"""
+            SELECT ?s
+            WHERE {{
+                {predicate_pattern}
+                ?s {predicate_variable} {value} .
+            }}
+            LIMIT 1
+            """,
+            kind="lookup",
+        )
         if rows:
             return rows[0]["s"]
 
-        # Fallback with STR comparison for typed literals
-        query_fallback = f"""
-        SELECT ?s
-        WHERE {{
-            ?s ?p ?val .
-            FILTER(STR(?val) = "{mrid}")
-        }}
-        LIMIT 1
-        """
-        rows = self._query(query_fallback, kind="lookup")
+        # Fall back to a string comparison, which also matches typed literals.
+        rows = self._query(
+            f"""
+            SELECT ?s
+            WHERE {{
+                {predicate_pattern}
+                ?s {predicate_variable} ?val .
+                FILTER(STR(?val) = {value})
+            }}
+            LIMIT 1
+            """,
+            kind="lookup",
+        )
         if rows:
             return rows[0]["s"]
 
         return None
+
+    def _mrid_predicate_pattern(self) -> tuple[str, str]:
+        """Return the `VALUES` block and variable binding the mRID predicates.
+
+        Falls back to an unconstrained `?p` when the namespace is unknown or
+        declares no mRID predicate, preserving the behaviour of an
+        ontology-less store at the cost of a full scan.
+        """
+        if self.default_namespace is None:
+            return "", "?p"
+
+        predicates = self._predicates_for(self.default_namespace, "mRID")
+        if not predicates:
+            return "", "?p"
+
+        return values_block("?mrid_predicate", predicates), "?mrid_predicate"
 
     # ======================================================
     # RDF Type

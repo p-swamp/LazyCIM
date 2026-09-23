@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +21,7 @@ from lazycim.expressions import (
 )
 from lazycim.lazy import LazyList, LazyObject
 from lazycim.models import DynamicCIMObject
+from lazycim.sparql import literal as sparql_literal
 
 if TYPE_CHECKING:
     from pandas import DataFrame
@@ -616,15 +616,8 @@ class _SparqlCompiler:
     def _singular(segment: str) -> str:
         return segment[:-3] + "y" if segment.endswith("ies") else segment[:-1]
 
-    @staticmethod
-    def _literal(value: object) -> str:
-        if isinstance(value, bool):
-            return "true" if value else "false"
-        if isinstance(value, (int, float)):
-            return str(value)
-        if isinstance(value, str):
-            return json.dumps(value)
-        raise TypeError(f"Unsupported CIM filter literal: {type(value).__name__}")
+    #: Shared with the repository, so escaping cannot diverge between the two.
+    _literal = staticmethod(sparql_literal)
 
 
 __all__ = ["CIMQuery"]
