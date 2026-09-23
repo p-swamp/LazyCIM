@@ -12,9 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from rdflib import BNode, Graph, URIRef
+from rdflib import Graph
 
 from lazycim import CIMRepository
+from lazycim.backends.memory import InMemoryGraphBackend
 
 from .fixtures.graphs import (
     CIM,
@@ -22,21 +23,22 @@ from .fixtures.graphs import (
     add_write_instances,
     sample_cim_graph,
     synthetic_cim_graph,
-    to_term,
     topology_graph,
     write_ontology_graph,
 )
 
 
-class RecordingRDFStore:
-    """An rdflib-backed SPARQL store that records the work asked of it.
+class RecordingRDFStore(InMemoryGraphBackend):
+    """The shipped in-memory backend, plus counters for what was asked of it.
 
-    Implements both the single-triple write methods and the batch ones, so the
-    repository's capability probing is exercised in both directions.
+    Subclassing rather than reimplementing means every test in this suite is
+    also a conformance test for InMemoryGraphBackend. Counting here rather than
+    inside the library keeps the performance assertions independent of any
+    instrumentation the library itself grows.
     """
 
     def __init__(self, graph: Graph | None = None) -> None:
-        self.graph = graph if graph is not None else Graph()
+        super().__init__("recording", graph=graph if graph is not None else Graph())
         self.query_count = 0
         self.queries: list[str] = []
         self.write_calls = 0
@@ -50,36 +52,21 @@ class RecordingRDFStore:
     def execute(self, query: str) -> dict[str, Any]:
         self.query_count += 1
         self.queries.append(query)
-
-        result = self.graph.query(query)
-        variables = [str(variable) for variable in result.vars or []]
-
-        bindings = []
-        for row in result:
-            binding = {}
-            for variable, value in zip(variables, row, strict=True):
-                if value is not None:
-                    binding[variable] = self._convert_term(value)
-            bindings.append(binding)
-
-        return {"head": {"vars": variables}, "results": {"bindings": bindings}}
-
-    @staticmethod
-    def _convert_term(term: Any) -> dict[str, str]:
-        if isinstance(term, URIRef):
-            return {"type": "uri", "value": str(term)}
-        if isinstance(term, BNode):
-            return {"type": "bnode", "value": str(term)}
-        return {"type": "literal", "value": str(term)}
+        return super().execute(query)
 
     # ------------------------------------------------------------------
     # Writes
+    #
+    # Only the counters live here; the writing itself is the backend's. The
+    # batch methods count one call regardless of size, which is what the
+    # repository's round-trip assertions are about, so they must not delegate
+    # to the single-triple methods and count twice.
     # ------------------------------------------------------------------
 
     def add_triple(self, subject: str, predicate: str, obj: Any) -> None:
         self.write_calls += 1
         self.triples_written += 1
-        self.graph.add((URIRef(subject), URIRef(predicate), to_term(obj)))
+        super().add_triple(subject, predicate, obj)
 
     def remove_triple(
         self,
@@ -89,33 +76,21 @@ class RecordingRDFStore:
     ) -> None:
         self.write_calls += 1
         self.triples_removed += 1
-        self.graph.remove(
-            (
-                URIRef(subject) if subject is not None else None,
-                URIRef(predicate) if predicate is not None else None,
-                None if obj is None else to_term(obj),
-            )
-        )
+        super().remove_triple(subject, predicate, obj)
 
     def add_triples(self, triples) -> None:
         """Batch insert. Counts as one write call regardless of triple count."""
         self.write_calls += 1
         for subject, predicate, obj in triples:
             self.triples_written += 1
-            self.graph.add((URIRef(subject), URIRef(predicate), to_term(obj)))
+            super().add_triple(subject, predicate, obj)
 
     def remove_triples(self, patterns) -> None:
         """Batch removal. Counts as one write call regardless of pattern count."""
         self.write_calls += 1
         for subject, predicate, obj in patterns:
             self.triples_removed += 1
-            self.graph.remove(
-                (
-                    URIRef(subject) if subject is not None else None,
-                    URIRef(predicate) if predicate is not None else None,
-                    None if obj is None else to_term(obj),
-                )
-            )
+            super().remove_triple(subject, predicate, obj)
 
     # ------------------------------------------------------------------
     # Test helpers

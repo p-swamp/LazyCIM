@@ -11,6 +11,9 @@ from typing import Any
 
 from rdflib import Graph, Literal, URIRef
 
+from lazycim._rdf import DEFAULT_PUBLIC_ID, parse_into
+from lazycim._rdf import to_term as _to_term
+
 CIM = "http://iec.ch/TC57/CIM100#"
 RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 RDFS_SUBCLASS_OF = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
@@ -34,18 +37,10 @@ LINE_URI = "http://grid/line-1"
 BASE_VOLTAGE_URI = "http://grid/base-voltage-300"
 
 
-def to_term(value: Any):
-    """Convert a Python value into the rdflib term the CIM graphs use for it.
-
-    Strings carrying a URI scheme become :class:`~rdflib.URIRef`; everything else
-    becomes a :class:`~rdflib.Literal`. This mirrors how the repository decides
-    whether a value is a reference (``CIMRepository._looks_like_uri``).
-    """
-    if isinstance(value, (URIRef, Literal)):
-        return value
-    if isinstance(value, str) and value.startswith(("http://", "https://", "urn:")):
-        return URIRef(value)
-    return Literal(value)
+#: Re-exported so fixtures keep one import site; the rule lives in the library
+#: now, because the graphs built here have to be written exactly as the
+#: repository will later read them back.
+to_term = _to_term
 
 
 def graph_from_triples(triples: list[tuple[str, str, Any]]) -> Graph:
@@ -59,35 +54,15 @@ def graph_from_triples(triples: list[tuple[str, str, Any]]) -> Graph:
 def graph_from_cimxml_files(
     files: list[str],
     *,
-    public_id: str = "urn:cim",
+    public_id: str = DEFAULT_PUBLIC_ID,
     format: str | None = "xml",
 ) -> Graph:
     """Parse CIM/XML profile files into one graph under a shared base URI.
 
-    CGMES splits a model across profile files that refer to each other with
-    ``rdf:ID="_x"`` / ``rdf:about="#_x"``. Parsing each under the same
-    ``public_id`` is what lets those fragments resolve to the same resource;
-    the leftover relative references are rewritten to absolute URIs here.
+    A thin wrapper over the library's own loader, so the fixtures exercise the
+    same parsing path that InMemoryGraphBackend gives users.
     """
-    graph = Graph()
-    for file in files:
-        graph.parse(file, format=format, publicID=public_id)
-
-    def absolute(term):
-        if isinstance(term, URIRef) and str(term).startswith("#"):
-            return URIRef(f"{public_id}{term}")
-        return term
-
-    replacements = [
-        ((s, p, o), (absolute(s), absolute(p), absolute(o)))
-        for s, p, o in graph
-        if (absolute(s), absolute(p), absolute(o)) != (s, p, o)
-    ]
-    for old_triple, new_triple in replacements:
-        graph.remove(old_triple)
-        graph.add(new_triple)
-
-    return graph
+    return parse_into(Graph(), files, format=format, public_id=public_id)
 
 
 def add_subclass_chain(graph: Graph, chain: list[str]) -> None:

@@ -4,8 +4,9 @@ from typing import ClassVar, Self
 
 from kgraphpy.graph import CIMGraph
 from kgraphpy.utilities import load_graphs_from_cimxml
-from rdflib import BNode, Literal, URIRef
+from rdflib import URIRef
 
+from lazycim._rdf import result_to_sparql_json, to_term
 from lazycim.config import (
     EnvSetting,
     env_list,
@@ -83,21 +84,7 @@ class RdflibGraphBackend(GraphBackendModel):
         Returns:
             Query results in SPARQL JSON format.
         """
-        raw_result = self.graph.query(query)
-
-        vars_ = [str(v) for v in raw_result.vars]
-
-        bindings = []
-        for row in raw_result:
-            binding = {}
-
-            for var, value in zip(vars_, row, strict=True):
-                if value is not None:
-                    binding[var] = self._convert_term(value)
-
-            bindings.append(binding)
-
-        return {"head": {"vars": vars_}, "results": {"bindings": bindings}}
+        return result_to_sparql_json(self.graph.query(query))
 
     def to_CIMGraph_backend(self):
         """
@@ -114,7 +101,7 @@ class RdflibGraphBackend(GraphBackendModel):
 
     def add_triple(self, subject: str, predicate: str, obj: object) -> None:
         """Add a single triple to the in-memory graph."""
-        self.graph.add((URIRef(subject), URIRef(predicate), self._to_rdflib_term(obj)))
+        self.graph.add((URIRef(subject), URIRef(predicate), to_term(obj)))
 
     def remove_triple(
         self,
@@ -125,17 +112,8 @@ class RdflibGraphBackend(GraphBackendModel):
         """Remove triples matching the given pattern (``None`` acts as a wildcard)."""
         s = URIRef(subject) if subject is not None else None
         p = URIRef(predicate) if predicate is not None else None
-        o = None if obj is None else self._to_rdflib_term(obj)
+        o = None if obj is None else to_term(obj)
         self.graph.remove((s, p, o))
-
-    @staticmethod
-    def _to_rdflib_term(value: object):
-        """Convert a Python value into an rdflib term for writing."""
-        if isinstance(value, (URIRef, Literal, BNode)):
-            return value
-        if isinstance(value, str) and value.startswith(("http://", "https://", "urn:")):
-            return URIRef(value)
-        return Literal(value)
 
     @classmethod
     def from_env(cls, name: str, **overrides) -> Self:
@@ -214,22 +192,3 @@ class RdflibGraphBackend(GraphBackendModel):
     #         return URIRef(f"{self.public_id}#{fragment}")
 
     #     return term
-
-    def _convert_term(self, term):
-        """
-        Convert an RDFLib term into a SPARQL JSON binding representation.
-
-        Supports URI references, literals, and blank nodes.
-
-        Args:
-            term: RDFLib term to convert.
-
-        Returns:
-            A dictionary containing the SPARQL JSON term type and value.
-        """
-        if isinstance(term, URIRef):
-            return {"type": "uri", "value": str(term)}
-        elif isinstance(term, Literal):
-            return {"type": "literal", "value": str(term)}
-        elif isinstance(term, BNode):
-            return {"type": "bnode", "value": str(term)}

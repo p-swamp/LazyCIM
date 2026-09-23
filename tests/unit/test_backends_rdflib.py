@@ -176,7 +176,10 @@ def test_remove_triple_can_wildcard_the_subject():
 
 
 # ======================================================
-# _to_rdflib_term
+# Term handling
+#
+# The conversion rules themselves are pinned in tests/unit/test_rdf.py, which
+# is where they now live. These check that this backend is wired to them.
 # ======================================================
 
 
@@ -184,38 +187,34 @@ def test_remove_triple_can_wildcard_the_subject():
     "value",
     ["http://grid/a", "https://grid/a", "urn:uuid:1234"],
 )
-def test_to_rdflib_term_renders_references(value):
-    assert RdflibGraphBackend._to_rdflib_term(value) == URIRef(value)
+def test_written_values_with_a_uri_scheme_become_references(value):
+    backend = RdflibGraphBackend()
+
+    backend.add_triple("http://grid/s", "http://grid/p", value)
+
+    assert (None, None, URIRef(value)) in backend.graph
 
 
 @pytest.mark.parametrize("value", ["plain", 42, 3.5, True])
-def test_to_rdflib_term_renders_plain_values_as_literals(value):
-    assert RdflibGraphBackend._to_rdflib_term(value) == Literal(value)
-
-
-@pytest.mark.parametrize("term", [URIRef("http://grid/a"), Literal("x"), BNode("b0")])
-def test_to_rdflib_term_passes_rdflib_terms_through(term):
-    assert RdflibGraphBackend._to_rdflib_term(term) is term
-
-
-# ======================================================
-# _convert_term
-# ======================================================
-
-
-def test_convert_term_renders_each_node_kind():
+def test_other_written_values_become_literals(value):
     backend = RdflibGraphBackend()
 
-    assert backend._convert_term(URIRef("http://grid/a")) == {
-        "type": "uri",
-        "value": "http://grid/a",
+    backend.add_triple("http://grid/s", "http://grid/p", value)
+
+    assert (None, None, Literal(value)) in backend.graph
+
+
+def test_execute_reports_each_node_kind():
+    backend = RdflibGraphBackend()
+    backend.graph.add((BNode("b0"), URIRef("http://grid/p"), URIRef("http://grid/a")))
+    backend.graph.add((URIRef("http://grid/s"), URIRef("http://grid/p"), Literal("x")))
+
+    rows = backend.execute("SELECT ?s ?o WHERE { ?s <http://grid/p> ?o }")
+    kinds = {
+        (row["s"]["type"], row["o"]["type"]) for row in rows["results"]["bindings"]
     }
-    assert backend._convert_term(Literal("x")) == {"type": "literal", "value": "x"}
-    assert backend._convert_term(BNode("b0")) == {"type": "bnode", "value": "b0"}
 
-
-def test_convert_term_returns_none_for_an_unknown_node():
-    assert RdflibGraphBackend()._convert_term(object()) is None
+    assert kinds == {("bnode", "uri"), ("uri", "literal")}
 
 
 # ======================================================
