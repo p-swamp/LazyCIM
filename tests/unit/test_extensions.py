@@ -423,6 +423,15 @@ def test_filtered_collection_still_never_drops_filters(request, fixture) -> None
         repo.from_mRID("P-1").AnalogValues.where(F.value > 3).stream()
 
 
+def test_filtered_collection_still_filters_the_graph(repo_with_snapshot) -> None:
+    """Remembering the origin changes nothing for what the graph stores."""
+    repo_with_snapshot.extend(L.AnalogValues, accepts_filters=True, stream=_Recorder())
+    values = repo_with_snapshot.from_mRID("P-1").AnalogValues
+
+    assert [v.value for v in values.where(F.value > 3).all()] == [100.0]
+    assert values.where(F.value > 200).all() == []
+
+
 def test_chained_filters_on_a_collection_all_arrive(repo) -> None:
     stream = _Recorder()
     repo.extend(L.AnalogValues, accepts_filters=True, stream=stream)
