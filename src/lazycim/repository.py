@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import groupby
 from operator import itemgetter
@@ -24,6 +24,7 @@ from lazycim.constants import (
     RDF_TYPE,
 )
 from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
+from lazycim.extensions import ExtensionRegistry
 from lazycim.lazy import (
     CIMClass,
     LazyGraphClasses,
@@ -83,6 +84,7 @@ class CIMRepository:
         self._deleted: dict[str, DynamicCIMObject] = {}
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
+        self._extensions = ExtensionRegistry(self)
 
     @property
     def schema_cache(self) -> dict[str, dict[str, type]]:
@@ -303,6 +305,54 @@ class CIMRepository:
         self.object_cache.pop(obj.uri, None)
         if obj.mRID:
             self.object_cache.pop(obj.mRID, None)
+
+    def extend(
+        self,
+        cim_class: CIMClass,
+        *,
+        accepts_filters: bool = False,
+        **methods: Callable[..., Any],
+    ) -> None:
+        """Attach user functions as terminal methods on collections of a CIM class.
+
+        Each function becomes callable on every lazy collection whose elements
+        are `cim_class` or a subclass of it, whatever path leads there -- a
+        `LazyList` such as ``analog.AnalogValues`` or a query such as
+        ``repo.query(L.Analogs).AnalogValues``. It is called as
+        ``fn(ctx, *args, **kwargs)`` with a
+        :class:`~lazycim.extensions.CollectionContext`, and whatever it returns
+        is handed back unchanged. This is how data kept outside the graph, such
+        as a historian's readings, is reached without LazyCIM knowing about it.
+
+        Registering a name again replaces it.
+
+        Parameters
+        ----------
+        cim_class : CIMClass
+            The element class, as a token from `L` (e.g. ``L.AnalogValues``).
+        accepts_filters : bool
+            Whether the functions handle filters placed on the collection
+            itself (``ctx.filters``). When False, calling one on a filtered
+            collection raises rather than silently dropping the filter.
+        **methods : Callable[..., Any]
+            Method name to function.
+
+        Raises
+        ------
+        ValueError
+            If a name is private or is already a collection method, such as
+            ``all`` or ``where``.
+        TypeError
+            If a method is not callable.
+
+        Examples
+        --------
+        >>> from lazycim import L
+        >>> from lazycim.demo import load_toy
+        >>> repo = load_toy()
+        >>> repo.extend(L.AnalogValues, historic=lambda ctx, start, end: [])
+        """
+        self._extensions.register(cim_class, methods, accepts_filters=accepts_filters)
 
     def query(self, cim_class: CIMClass, namespace: str | None = None) -> CIMQuery:
         """Create a lazy query rooted in all instances of a CIM class."""

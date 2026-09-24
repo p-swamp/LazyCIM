@@ -51,3 +51,33 @@ def test_analog_values_is_an_empty_owned_collection(repo) -> None:
     assert isinstance(values, LazyList)
     assert len(values) == 0
     assert values._owner_uri == analog.uri
+
+
+# ======================================================
+# Registration
+# ======================================================
+
+
+def _noop(ctx):
+    return []
+
+
+def test_extend_accepts_user_methods(repo) -> None:
+    repo.extend(L.AnalogValues, historic=_noop, stream=_noop)
+
+
+@pytest.mark.parametrize("name", ["all", "first", "count", "where", "load", "add"])
+def test_extend_refuses_built_in_names(repo, name) -> None:
+    """`all()` and `first()` must mean the same thing on every collection."""
+    with pytest.raises(ValueError, match=name):
+        repo.extend(L.AnalogValues, **{name: _noop})
+
+
+def test_extend_refuses_private_names(repo) -> None:
+    with pytest.raises(ValueError, match="_secret"):
+        repo.extend(L.AnalogValues, _secret=_noop)
+
+
+def test_extend_refuses_non_callables(repo) -> None:
+    with pytest.raises(TypeError, match="historic"):
+        repo.extend(L.AnalogValues, historic=42)
