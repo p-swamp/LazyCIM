@@ -460,3 +460,14 @@ def test_a_stream_can_yield_one_list_per_message(repo) -> None:
 
     assert [len(batch) for batch in batches] == [2, 1]
     assert _readings(batches[0]) == {("P-1", 100.0), ("V-1", 400.0)}
+
+
+def test_the_context_type_is_public_for_annotations(repo) -> None:
+    import lazycim
+
+    historic = _Recorder()
+    repo.extend(L.AnalogValues, historic=historic)
+    repo.from_mRID("P-1").AnalogValues.historic()
+
+    assert "CollectionContext" in lazycim.__all__
+    assert isinstance(historic.ctx, lazycim.CollectionContext)
