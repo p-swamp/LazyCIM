@@ -96,17 +96,20 @@ class GraphBackendModel(Protocol):
         """
         Print the environment variables that configure this client.
 
-        Args:
-            name: Client name the variables would be prefixed with, so the
-                printed keys match what you would actually set.
+        Parameters
+        ----------
+        name : str
+            Client name the variables would be prefixed with, so the printed
+            keys match what you would actually set.
 
-        Examples:
-            >>> from lazycim import InMemoryGraphBackend
-            >>> InMemoryGraphBackend.show_config("nordic44")
-            InMemoryGraphBackend configuration for client 'nordic44':
-            <BLANKLINE>
-              NORDIC44_FILES      required          Comma separated list of RDF files to load, such as eq.xml,tp.xml
-              NORDIC44_FORMAT     default: None     rdflib parser name; inferred from the file suffix when unset
-              NORDIC44_PUBLIC_ID  default: urn:cim  Base URI that rdf:ID fragments resolve against
+        Examples
+        --------
+        >>> from lazycim import InMemoryGraphBackend
+        >>> InMemoryGraphBackend.show_config("nordic44")
+        InMemoryGraphBackend configuration for client 'nordic44':
+        <BLANKLINE>
+          NORDIC44_FILES      required          Comma separated list of RDF files to load, such as eq.xml,tp.xml
+          NORDIC44_FORMAT     default: None     rdflib parser name; inferred from the file suffix when unset
+          NORDIC44_PUBLIC_ID  default: urn:cim  Base URI that rdf:ID fragments resolve against
         """
         print(format_settings(cls.__name__, name, cls.env_settings))

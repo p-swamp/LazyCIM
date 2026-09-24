@@ -50,11 +50,16 @@ class EnvSetting:
     """
     One environment variable a client understands.
 
-    Attributes:
-        setting: Suffix appended to the client name, such as ``"DIRECTORY"``.
-        description: One-line explanation shown by ``show_config``.
-        required: Whether the client refuses to start without it.
-        default: Value used when the variable is unset, rendered as text.
+    Attributes
+    ----------
+    setting : str
+        Suffix appended to the client name, such as ``"DIRECTORY"``.
+    description : str
+        One-line explanation shown by ``show_config``.
+    required : bool
+        Whether the client refuses to start without it.
+    default : str | None
+        Value used when the variable is unset, rendered as text.
     """
 
     setting: str
@@ -67,11 +72,16 @@ def env_key(name: str, setting: str) -> str:
     """
     Environment variable backing ``setting`` for the client called ``name``.
 
-    Args:
-        name: Client name, in any case or with separators.
-        setting: Setting name, such as ``"DIRECTORY"``.
+    Parameters
+    ----------
+    name : str
+        Client name, in any case or with separators.
+    setting : str
+        Setting name, such as ``"DIRECTORY"``.
 
-    Returns:
+    Returns
+    -------
+    str
         The variable name, for example ``ARCHIVE_DIRECTORY``.
     """
     normalised = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_").upper()
@@ -90,8 +100,10 @@ def env_required(name: str, setting: str) -> str:
     """
     Read a setting that has no sensible default.
 
-    Raises:
-        MissingSettingError: When the variable is unset or blank.
+    Raises
+    ------
+    MissingSettingError
+        When the variable is unset or blank.
     """
     value = env_str(name, setting)
 
@@ -119,8 +131,10 @@ def env_int(name: str, setting: str, default: int) -> int:
     """
     Read a setting as an integer.
 
-    Raises:
-        MissingSettingError: When the value is not a valid integer.
+    Raises
+    ------
+    MissingSettingError
+        When the value is not a valid integer.
     """
     value = env_str(name, setting)
 
@@ -139,8 +153,10 @@ def env_seconds(name: str, setting: str, default: timedelta) -> timedelta:
     """
     Read a setting expressed in seconds as a duration.
 
-    Raises:
-        MissingSettingError: When the value is not a valid number.
+    Raises
+    ------
+    MissingSettingError
+        When the value is not a valid number.
     """
     value = env_str(name, setting)
 
@@ -159,13 +175,19 @@ def format_settings(client: str, name: str, settings: Iterable[EnvSetting]) -> s
     """
     Render the environment variables a client understands as a table.
 
-    Args:
-        client: Class name, used as the heading.
-        name: Client name the variables would be prefixed with.
-        settings: Declared settings.
+    Parameters
+    ----------
+    client : str
+        Class name, used as the heading.
+    name : str
+        Client name the variables would be prefixed with.
+    settings : Iterable[EnvSetting]
+        Declared settings.
 
-    Returns:
-            The table as text, ready to print.
+    Returns
+    -------
+    str
+        The table as text, ready to print.
     """
     rows = [
         (
