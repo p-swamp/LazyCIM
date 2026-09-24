@@ -96,10 +96,7 @@ class ExtensionRegistry:
 
         # Leaf first, so the most specific registration wins.
         for ancestor in self._repo._inheritance_chain(f"{namespace}{target_class}"):
-            local = (
-                ancestor.split("#")[-1] if "#" in ancestor else ancestor.split("/")[-1]
-            )
-            found = self._by_class.get(local, {}).get(name)
+            found = self._by_class.get(_local_name(ancestor), {}).get(name)
             if found is not None:
                 return found
         return None
@@ -326,7 +323,12 @@ def _range_class(repo: CIMRepository, class_name: str | None, field: str) -> str
     range_uri = repo._predicate_range(entry[1])
     if range_uri is None or range_uri in XSD_TYPE_MAP:
         return None
-    return range_uri.split("#")[-1] if "#" in range_uri else range_uri.split("/")[-1]
+    return _local_name(range_uri)
+
+
+def _local_name(uri: str) -> str:
+    """``http://iec.ch/TC57/CIM100#Analog`` -> ``Analog``."""
+    return uri.split("#")[-1] if "#" in uri else uri.split("/")[-1]
 
 
 def _reserved_names() -> frozenset[str]:
