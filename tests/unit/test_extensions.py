@@ -431,3 +431,32 @@ def test_invalidating_the_ontology_forgets_resolved_methods(repo) -> None:
     repo.invalidate_caches(ontology=True)
 
     assert not repo._extensions._resolved
+
+
+# ======================================================
+# What a method returns is up to it
+# ======================================================
+
+
+def test_a_stream_can_yield_one_list_per_message(repo) -> None:
+    """Like a Kafka consumer: each message carries readings for several Analogs."""
+    messages = [
+        [("P-1", T0, 100.0), ("V-1", T0, 400.0)],
+        [("P-1", T0 + timedelta(minutes=1), 101.0)],
+    ]
+
+    def stream(ctx):
+        by_tag = {analog.mRID: analog for analog in ctx.owners()}
+        for message in messages:
+            yield [
+                ctx.new(by_tag[tag], timeStamp=ts, value=value)
+                for tag, ts, value in message
+                if tag in by_tag
+            ]
+
+    repo.extend(L.AnalogValues, stream=stream)
+
+    batches = list(repo.query(L.Analogs).AnalogValues.stream())
+
+    assert [len(batch) for batch in batches] == [2, 1]
+    assert _readings(batches[0]) == {("P-1", 100.0), ("V-1", 400.0)}
