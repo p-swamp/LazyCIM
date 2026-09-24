@@ -13,7 +13,7 @@ reads like ``.all()``. What the function returns is up to it.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from lazycim.expressions import Expression
     from lazycim.lazy import CIMClass, LazyList
     from lazycim.models import DynamicCIMObject
+    from lazycim.query import CIMQuery
     from lazycim.repository import CIMRepository
 
 
@@ -225,6 +226,36 @@ def bind_lazy_list(collection: LazyList, name: str) -> Callable[..., Any]:
             "so the class of its elements is unknown."
         )
     return _bind(repo, name, type(collection[0]).__name__, None, None)
+
+
+def bind_query(query: CIMQuery, name: str) -> Callable[..., Any]:
+    """Resolve a registered method on a query, e.g. ``query(L.Analogs).AnalogValues``.
+
+    The owners are the query minus its last association, with the filters
+    placed before it, so they are selected in the graph. Filters placed on the
+    collection itself are handed to the method instead.
+    """
+    repo = query.repository
+    if query.root_class is None:
+        raise AttributeError(
+            f"Cannot resolve {name!r} on a query over a collection's elements: "
+            "call it on the collection itself and pass any filter as arguments."
+        )
+
+    traversal = query.traversal
+    own = tuple(s for s in query.expressions if s.traversal == traversal)
+    filters = tuple(scoped.expression for scoped in own)
+
+    if not traversal:
+        return _bind(repo, name, query.root_class, None, None, filters)
+
+    target_class = _traversal_class(repo, query.root_class, traversal)
+    parent = replace(
+        query,
+        traversal=traversal[:-1],
+        expressions=tuple(s for s in query.expressions if s not in own),
+    )
+    return _bind(repo, name, target_class, traversal[-1], parent.all, filters)
 
 
 def _traversal_class(

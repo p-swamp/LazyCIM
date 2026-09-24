@@ -8,7 +8,7 @@ drive the hook with a dict-backed fake historian over the toy model.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -207,3 +207,140 @@ def test_new_objects_are_never_tracked_or_committed(repo) -> None:
     assert not repo.status().has_changes
     repo.commit()
     assert repo.query(L.AnalogValues).count() == 0
+
+
+# ======================================================
+# On a query, with a fake historian
+# ======================================================
+
+
+class FakeHistorian:
+    """Readings by tag, outside any graph. Counts its round trips."""
+
+    def __init__(self, series: dict[str, list[tuple[datetime, float]]]) -> None:
+        self.series = series
+        self.reads: list[list[str]] = []
+
+    def read(self, tags, start, end):
+        self.reads.append(list(tags))
+        return [
+            (tag, ts, value)
+            for tag in tags
+            for ts, value in self.series.get(tag, [])
+            if start <= ts < end
+        ]
+
+
+@pytest.fixture
+def historian() -> FakeHistorian:
+    minutes = [T0 + timedelta(minutes=i) for i in range(3)]
+    return FakeHistorian(
+        {
+            "P-1": [(ts, 100.0 + i) for i, ts in enumerate(minutes)],
+            "V-1": [(ts, 400.0 + i) for i, ts in enumerate(minutes)],
+            "P-2": [(ts, 50.0 + i) for i, ts in enumerate(minutes)],
+        }
+    )
+
+
+@pytest.fixture
+def telemetry(repo, historian):
+    """`repo` with `historic(start, end)` reading AnalogValues from `historian`."""
+
+    def historic(ctx, start, end):
+        owners = ctx.owners()
+        by_tag = {analog.mRID: analog for analog in owners}
+        for tag, ts, value in historian.read(by_tag, start, end):
+            yield ctx.new(by_tag[tag], timeStamp=ts, value=value)
+
+    repo.extend(L.AnalogValues, historic=historic)
+    return repo
+
+
+def _readings(values) -> set[tuple[str, float]]:
+    return {(value.Analog.mRID, value.value) for value in values}
+
+
+def test_query_method_reads_every_owner_in_one_round_trip(telemetry, historian):
+    values = list(
+        telemetry.query(L.Analogs).AnalogValues.historic(T0, T0 + timedelta(minutes=2))
+    )
+
+    assert _readings(values) == {
+        ("P-1", 100.0), ("P-1", 101.0),
+        ("V-1", 400.0), ("V-1", 401.0),
+        ("P-2", 50.0), ("P-2", 51.0),
+    }  # fmt: skip
+    assert len(historian.reads) == 1
+    assert sorted(historian.reads[0]) == ["P-1", "P-2", "V-1"]
+
+
+def test_owner_filters_run_in_the_graph(telemetry) -> None:
+    query = telemetry.query(L.Analogs).where(F.name == "Line 1 P").AnalogValues
+
+    values = list(query.historic(T0, T0 + timedelta(minutes=1)))
+
+    assert _readings(values) == {("P-1", 100.0)}
+
+
+def test_method_after_several_associations(repo) -> None:
+    """The element class is followed through each association's ontology range."""
+    inspect = _Recorder()
+    repo.extend(L.ConnectivityNodes, inspect=inspect)
+    line = repo.query(L.ACLineSegments).where(F.mRID == "LINE-1")
+
+    line.Terminals.ConnectivityNode.inspect()
+
+    assert inspect.ctx.target_class == "ConnectivityNode"
+    assert inspect.ctx.association == "ConnectivityNode"
+    assert {t.mRID for t in inspect.ctx.owners()} == {"TERM-1-1", "TERM-1-2"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Query traversal matches the collection's exact class: Analogs are "
+    "not found through Terminal.Measurements, extensions or not.",
+)
+def test_method_through_an_abstract_collection(telemetry) -> None:
+    query = (
+        telemetry.query(L.Terminals)
+        .where(F.mRID == "TERM-1-1")
+        .Measurements.AnalogValues
+    )
+
+    values = list(query.historic(T0, T0 + timedelta(minutes=1)))
+
+    assert _readings(values) == {("P-1", 100.0), ("V-1", 400.0)}
+
+
+def test_query_rooted_in_the_class_has_no_owner(repo) -> None:
+    historic = _Recorder()
+    repo.extend(L.AnalogValues, historic=historic)
+
+    repo.query(L.AnalogValues).historic()
+
+    assert historic.ctx.owners() is None
+    assert historic.ctx.association is None
+    assert historic.ctx.target_class == "AnalogValue"
+
+
+def test_all_still_reads_only_the_graph(telemetry) -> None:
+    assert telemetry.query(L.Analogs).AnalogValues.all() == []
+
+
+def test_unregistered_names_are_still_traversal(telemetry) -> None:
+    query = telemetry.query(L.Analogs).Terminal
+
+    assert query.traversal == ("Terminal",)
+
+
+def test_query_method_for_another_class_is_not_found(telemetry) -> None:
+    with pytest.raises(AttributeError, match=r"AnalogValue.*Terminal"):
+        telemetry.query(L.Terminals).historic
+
+
+def test_query_built_from_a_collection_explains_itself(telemetry) -> None:
+    filtered = telemetry.from_mRID("P-1").AnalogValues.where(F.value > 3)
+
+    with pytest.raises(AttributeError, match="arguments"):
+        filtered.historic

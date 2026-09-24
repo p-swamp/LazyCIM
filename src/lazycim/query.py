@@ -62,9 +62,13 @@ class CIMQuery:
     root_class: str | None = None
     root_namespace: str | None = None
 
-    def __getattr__(self, name: str) -> CIMQuery:
+    def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
+        if name in self.repository._extensions.names:
+            from lazycim.extensions import bind_query
+
+            return bind_query(self, name)
         return replace(self, traversal=(*self.traversal, name))
 
     def where(self, expression: Expression) -> CIMQuery:
