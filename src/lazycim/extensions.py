@@ -14,10 +14,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from lazycim.constants import XSD_TYPE_MAP
+
 if TYPE_CHECKING:
-    from lazycim.lazy import CIMClass
+    from lazycim.expressions import Expression
+    from lazycim.lazy import CIMClass, LazyList
+    from lazycim.models import DynamicCIMObject
     from lazycim.repository import CIMRepository
 
 
@@ -67,6 +72,144 @@ class ExtensionRegistry:
             )
             self.names.add(name)
 
+    def lookup(self, target_class: str, name: str) -> _Extension | None:
+        """The method `name` registered for `target_class`, if any."""
+        return self._by_class.get(target_class, {}).get(name)
+
+    def missing(self, name: str, target_class: str) -> AttributeError:
+        """The error for a registered name used on a collection it does not apply to."""
+        owners = sorted(
+            cls for cls, methods in self._by_class.items() if name in methods
+        )
+        return AttributeError(
+            f"{name!r} is registered for {', '.join(owners)} collections, "
+            f"not for a collection of {target_class}."
+        )
+
+
+class CollectionContext:
+    """What a user method receives as its first argument.
+
+    Attributes
+    ----------
+    repo : CIMRepository
+        The repository the collection belongs to.
+    target_class : str
+        The class of the collection's elements, e.g. ``"AnalogValue"``.
+    association : str | None
+        The association the collection was reached through, e.g.
+        ``"AnalogValues"``, or None for a query rooted in `target_class`.
+    filters : tuple[Expression, ...]
+        Filters placed on the collection itself, which the graph cannot
+        evaluate for data kept outside it. Empty unless the method was
+        registered with ``accepts_filters=True``.
+    """
+
+    def __init__(
+        self,
+        repo: CIMRepository,
+        target_class: str,
+        association: str | None,
+        owners: Callable[[], list[DynamicCIMObject]] | None,
+        filters: tuple[Expression, ...] = (),
+    ) -> None:
+        self.repo = repo
+        self.target_class = target_class
+        self.association = association
+        self.filters = filters
+        self._load_owners = owners
+        self._owners: list[DynamicCIMObject] | None = None
+
+    def owners(self) -> list[DynamicCIMObject] | None:
+        """The objects the collection hangs off, loaded in one batch on first call.
+
+        Returns
+        -------
+        list[DynamicCIMObject] | None
+            The owners, e.g. the Analogs of ``repo.query(L.Analogs).AnalogValues``,
+            or None when the collection has no owner, as in
+            ``repo.query(L.AnalogValues)``.
+        """
+        if self._load_owners is None:
+            return None
+        if self._owners is None:
+            self._owners = list(self._load_owners())
+        return self._owners
+
+
+def _bind(
+    repo: CIMRepository,
+    name: str,
+    target_class: str,
+    association: str | None,
+    owners: Callable[[], list[DynamicCIMObject]] | None,
+    filters: tuple[Expression, ...] = (),
+) -> Callable[..., Any]:
+    """Resolve `name` on a collection of `target_class` into a callable."""
+    extension = repo._extensions.lookup(target_class, name)
+    if extension is None:
+        raise repo._extensions.missing(name, target_class)
+    ctx = CollectionContext(repo, target_class, association, owners, filters)
+    return partial(extension.fn, ctx)
+
+
+def bind_lazy_list(collection: LazyList, name: str) -> Callable[..., Any]:
+    """Resolve a registered method on a `LazyList`."""
+    repo = collection._repo
+    owner_uri = collection._owner_uri
+    field_name = collection._field_name
+
+    if owner_uri is not None and field_name is not None:
+        owner = repo.object_cache.get(owner_uri) or repo.from_uri(owner_uri)
+        # Reverse collections read from the graph do not record their owner's
+        # class, only its URI.
+        owner_class = collection._owner_class or type(owner).__name__
+        target_class = _traversal_class(repo, owner_class, (field_name,))
+        return _bind(repo, name, target_class, field_name, lambda: [owner])
+
+    if len(collection) == 0:
+        raise AttributeError(
+            f"Cannot resolve {name!r}: the collection is empty and has no owner, "
+            "so the class of its elements is unknown."
+        )
+    return _bind(repo, name, type(collection[0]).__name__, None, None)
+
+
+def _traversal_class(
+    repo: CIMRepository, root_class: str | None, segments: tuple[str, ...]
+) -> str:
+    """The class reached from `root_class` by following the associations `segments`.
+
+    Read from the ontology's ranges where it declares them. Otherwise the
+    association's singular name is taken as the class, which is how reverse
+    collections are named (``AnalogValues`` holds ``AnalogValue``).
+    """
+    from lazycim.lazy import LazyGraphClasses
+
+    current = root_class
+    for segment in segments:
+        current = _range_class(repo, current, segment) or LazyGraphClasses._singular(
+            segment
+        )
+    return current or ""
+
+
+def _range_class(repo: CIMRepository, class_name: str | None, field: str) -> str | None:
+    """The local name of the class `class_name.field` ranges over, if declared."""
+    namespace = repo.default_namespace
+    if namespace is None or not class_name:
+        return None
+
+    schema = repo._get_ontology_schema(class_name, namespace)
+    entry = schema.get(field)
+    if entry is None:
+        return None
+
+    range_uri = repo._predicate_range(entry[1])
+    if range_uri is None or range_uri in XSD_TYPE_MAP:
+        return None
+    return range_uri.split("#")[-1] if "#" in range_uri else range_uri.split("/")[-1]
+
 
 def _reserved_names() -> frozenset[str]:
     """Public attributes of the collection types, read off the classes themselves."""
@@ -81,4 +224,4 @@ def _reserved_names() -> frozenset[str]:
     )
 
 
-__all__ = ["ExtensionRegistry"]
+__all__ = ["CollectionContext", "ExtensionRegistry"]

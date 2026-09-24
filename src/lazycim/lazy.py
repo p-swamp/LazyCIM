@@ -165,6 +165,17 @@ class LazyList:
     def __len__(self) -> int:
         return len(self._uris)
 
+    def __getattr__(self, name: str) -> Any:
+        # Only reached for names the class does not define: the methods users
+        # attached with `repo.extend`, resolved for this collection's class.
+        repo = self.__dict__.get("_repo")
+        if name.startswith("_") or repo is None or name not in repo._extensions.names:
+            raise AttributeError(f"'LazyList' object has no attribute {name!r}")
+
+        from lazycim.extensions import bind_lazy_list
+
+        return bind_lazy_list(self, name)
+
     def where(self, expression):
         """Create a lazy query over this collection without loading its elements."""
         from lazycim.query import CIMQuery
