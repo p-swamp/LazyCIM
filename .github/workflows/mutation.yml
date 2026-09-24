@@ -25,7 +25,9 @@ jobs:
   mutmut:
     name: Mutation testing
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A full run is about 20,000 test-seconds (the repository internals are
+    # reached by nearly every test), so on a 4-CPU runner it takes 1.5-2 hours.
+    timeout-minutes: 180
     permissions:
       contents: read
       pull-requests: write
