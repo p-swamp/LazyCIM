@@ -112,10 +112,55 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+  docs-examples:
+    name: Documentation examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      # The tier executes Markdown through pytest; it does not build the site,
+      # so the docs extra is not needed here.
+      - name: Install
+        run: uv sync --extra tests
+
+      # The same cache the integration tier uses, keyed the same way, so a run
+      # downloads the corpora once between them.
+      - name: Cache CGMES corpora
+        uses: actions/cache@v4
+        with:
+          path: tests/data
+          key: >-
+            corpora-${{ hashFiles('src/lazycim/_corpora.py',
+            'tests/fixtures/corpora.py') }}
+
+      # Every Python block in docs/ and README.md, executed. This tier is the
+      # main coverage source for lazycim/demo.py, so its data joins the
+      # combined report below.
+      - name: Run the documentation examples
+        run: >
+          uv run pytest -m docs
+          --cov --cov-report= --cov-fail-under=0
+
+      - name: Name the coverage data
+        run: mv .coverage .coverage.docs
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage-docs
+          path: .coverage.docs
+          include-hidden-files: true
+          if-no-files-found: error
+
   coverage:
     name: Coverage gate
     runs-on: ubuntu-latest
-    needs: [unit, integration]
+    needs: [unit, integration, docs-examples]
     steps:
       - uses: actions/checkout@v5
 
