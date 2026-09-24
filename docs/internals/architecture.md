@@ -52,6 +52,7 @@ flowchart LR
 | `DynamicModelFactory` | `models.py` | Builds Pydantic classes at runtime from discovered schema. |
 | `LazyObject`, `LazyList` | `lazy.py` | Stand in for references until something touches them. |
 | `F` expressions | `expressions.py` | A backend-neutral filter AST. |
+| `ExtensionRegistry` | `extensions.py` | User methods attached to collections by element class (`repo.extend`). |
 | `GraphBackendModel` | `backend.py` | The Protocol a store satisfies. |
 
 Supporting modules: `sparql.py` (escaping, the single chokepoint), `stats.py`
