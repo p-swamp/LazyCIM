@@ -46,6 +46,9 @@ class ExtensionRegistry:
         #: Every registered name, whatever the class: the cheap first check that
         #: keeps attribute lookup free when nothing is registered.
         self.names: set[str] = set()
+        #: `(target_class, name) -> extension`, misses included, since every
+        #: call walks the inheritance chain otherwise.
+        self._resolved: dict[tuple[str, str], _Extension | None] = {}
 
     def register(
         self,
@@ -72,10 +75,34 @@ class ExtensionRegistry:
                 name, fn, cim_class.class_name, accepts_filters
             )
             self.names.add(name)
+        self.clear_cache()
+
+    def clear_cache(self) -> None:
+        """Forget resolved lookups, e.g. after the ontology was re-read."""
+        self._resolved.clear()
 
     def lookup(self, target_class: str, name: str) -> _Extension | None:
-        """The method `name` registered for `target_class`, if any."""
-        return self._by_class.get(target_class, {}).get(name)
+        """The method `name` for `target_class`, or its nearest ancestor that has one."""
+        key = (target_class, name)
+        if key not in self._resolved:
+            self._resolved[key] = self._find(target_class, name)
+        return self._resolved[key]
+
+    def _find(self, target_class: str, name: str) -> _Extension | None:
+        found = self._by_class.get(target_class, {}).get(name)
+        namespace = self._repo.default_namespace
+        if found is not None or namespace is None:
+            return found
+
+        # Leaf first, so the most specific registration wins.
+        for ancestor in self._repo._inheritance_chain(f"{namespace}{target_class}"):
+            local = (
+                ancestor.split("#")[-1] if "#" in ancestor else ancestor.split("/")[-1]
+            )
+            found = self._by_class.get(local, {}).get(name)
+            if found is not None:
+                return found
+        return None
 
     def missing(self, name: str, target_class: str) -> AttributeError:
         """The error for a registered name used on a collection it does not apply to."""

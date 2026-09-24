@@ -378,3 +378,56 @@ def test_methods_that_accept_filters_receive_them(repo) -> None:
     assert len(historic.ctx.filters) == 1
     assert historic.ctx.filters[0] is above
     assert [a.mRID for a in historic.ctx.owners()] == ["P-1"]
+
+
+# ======================================================
+# Inheritance and re-registration
+# ======================================================
+
+
+def test_method_on_a_superclass_applies_to_its_subclasses(repo) -> None:
+    """Registering on MeasurementValue covers AnalogValue, via the ontology."""
+    historic = _Recorder()
+    repo.extend(L.MeasurementValues, historic=historic)
+
+    repo.from_mRID("P-1").AnalogValues.historic()
+    assert historic.ctx.target_class == "AnalogValue"
+
+    repo.query(L.Analogs).AnalogValues.historic()
+    assert len(historic.calls) == 2
+
+
+def test_the_most_specific_registration_wins(repo) -> None:
+    general, specific = _Recorder(["general"]), _Recorder(["specific"])
+    repo.extend(L.MeasurementValues, historic=general)
+    repo.extend(L.AnalogValues, historic=specific)
+
+    assert repo.from_mRID("P-1").AnalogValues.historic() == ["specific"]
+
+
+def test_registering_again_replaces_the_method(repo) -> None:
+    repo.extend(L.AnalogValues, historic=_Recorder(["old"]))
+    repo.extend(L.AnalogValues, historic=_Recorder(["new"]))
+
+    assert repo.from_mRID("P-1").AnalogValues.historic() == ["new"]
+
+
+def test_a_later_registration_is_seen_after_a_failed_lookup(repo) -> None:
+    repo.extend(L.Terminals, historic=_Recorder())
+    values = repo.from_mRID("P-1").AnalogValues
+    with pytest.raises(AttributeError):
+        values.historic
+
+    repo.extend(L.MeasurementValues, historic=_Recorder(["found"]))
+
+    assert values.historic() == ["found"]
+
+
+def test_invalidating_the_ontology_forgets_resolved_methods(repo) -> None:
+    repo.extend(L.MeasurementValues, historic=_Recorder())
+    repo.from_mRID("P-1").AnalogValues.historic()
+    assert repo._extensions._resolved
+
+    repo.invalidate_caches(ontology=True)
+
+    assert not repo._extensions._resolved

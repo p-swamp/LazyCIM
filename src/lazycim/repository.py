@@ -125,6 +125,7 @@ class CIMRepository:
             self._ontology.clear()
             self._empty_collection_cache.clear()
             self._predicates.clear()
+            self._extensions.clear_cache()
 
         if instances:
             # Anything with uncommitted work stays, or committing it later
