@@ -344,3 +344,37 @@ def test_query_built_from_a_collection_explains_itself(telemetry) -> None:
 
     with pytest.raises(AttributeError, match="arguments"):
         filtered.historic
+
+
+# ======================================================
+# Filters on the collection itself
+# ======================================================
+
+
+def test_filters_the_graph_cannot_run_are_never_dropped(telemetry) -> None:
+    query = telemetry.query(L.Analogs).AnalogValues.where(F.value > 3)
+
+    with pytest.raises(ValueError, match="accepts_filters"):
+        query.historic(T0, T0 + timedelta(minutes=1))
+
+
+def test_filters_on_a_rooted_query_are_never_dropped(telemetry) -> None:
+    with pytest.raises(ValueError, match="accepts_filters"):
+        telemetry.query(L.AnalogValues).where(F.value > 3).historic
+
+
+def test_methods_that_accept_filters_receive_them(repo) -> None:
+    historic = _Recorder()
+    repo.extend(L.AnalogValues, accepts_filters=True, historic=historic)
+    above = F.value > 3
+
+    (
+        repo.query(L.Analogs)
+        .where(F.name == "Line 1 P")
+        .AnalogValues.where(above)
+        .historic()
+    )
+
+    assert len(historic.ctx.filters) == 1
+    assert historic.ctx.filters[0] is above
+    assert [a.mRID for a in historic.ctx.owners()] == ["P-1"]

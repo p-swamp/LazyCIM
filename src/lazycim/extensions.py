@@ -202,6 +202,14 @@ def _bind(
     extension = repo._extensions.lookup(target_class, name)
     if extension is None:
         raise repo._extensions.missing(name, target_class)
+    if filters and not extension.accepts_filters:
+        # The graph cannot evaluate them over data kept outside it, and
+        # dropping them would return more than was asked for.
+        raise ValueError(
+            f"{name!r} was given filters on the {target_class} collection "
+            "itself. Register it with accepts_filters=True to receive them in "
+            "ctx.filters, or pass them as arguments."
+        )
     ctx = CollectionContext(repo, target_class, association, owners, filters)
     return partial(extension.fn, ctx)
 
@@ -253,7 +261,7 @@ def bind_query(query: CIMQuery, name: str) -> Callable[..., Any]:
     parent = replace(
         query,
         traversal=traversal[:-1],
-        expressions=tuple(s for s in query.expressions if s not in own),
+        expressions=tuple(s for s in query.expressions if s.traversal != traversal),
     )
     return _bind(repo, name, target_class, traversal[-1], parent.all, filters)
 
