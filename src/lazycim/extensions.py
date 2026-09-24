@@ -136,6 +136,58 @@ class CollectionContext:
             self._owners = list(self._load_owners())
         return self._owners
 
+    def new(
+        self, owner: DynamicCIMObject | None = None, /, **fields: Any
+    ) -> DynamicCIMObject:
+        """Build a CIM object of `target_class` that is not part of the graph.
+
+        Fields are checked against the ontology, as for ``repo.L.X(...)``, but
+        the object is never cached, tracked or committed: it stands for a
+        reading kept elsewhere.
+
+        Parameters
+        ----------
+        owner : DynamicCIMObject | None
+            The object it belongs to, e.g. the Analog of an AnalogValue. The
+            ontology field pointing back to it (``AnalogValue.Analog``) is set.
+        **fields : Any
+            Ontology fields of `target_class`, e.g. ``timeStamp`` and ``value``.
+
+        Returns
+        -------
+        DynamicCIMObject
+            The new, detached object.
+
+        Raises
+        ------
+        TypeError
+            If a field is not declared on `target_class` by the ontology.
+        """
+        repo = self.repo
+        namespace = repo.default_namespace
+        if namespace is None:
+            raise ValueError("Repository has no default_namespace to build objects.")
+
+        ontology = repo._get_ontology_schema(self.target_class, namespace)
+        unknown = set(fields) - set(ontology)
+        if unknown:
+            raise TypeError(
+                f"{self.target_class} has no ontology field(s): "
+                f"{', '.join(sorted(unknown))}"
+            )
+
+        if owner is not None:
+            link = repo._resolve_child_predicate(
+                self.target_class, self.association or "", owner
+            )
+            fields[link] = owner
+
+        model = repo.models.get_or_create_ontology_only(
+            self.target_class,
+            {name: field_type for name, (field_type, _predicate) in ontology.items()},
+        )
+        return model.model_validate(fields)
+
 
 def _bind(
     repo: CIMRepository,

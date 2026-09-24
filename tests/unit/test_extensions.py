@@ -8,6 +8,8 @@ drive the hook with a dict-backed fake historian over the toy model.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from lazycim import CIMRepository, F, L, LazyList
@@ -160,3 +162,48 @@ def test_method_registered_for_another_class_is_not_found(repo) -> None:
 
     with pytest.raises(AttributeError, match=r"AnalogValue.*Measurement"):
         terminal.Measurements.historic()
+
+
+# ======================================================
+# ctx.new: CIM objects that are not in the graph
+# ======================================================
+
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _one_value(ctx):
+    (owner,) = ctx.owners()
+    return ctx.new(owner, timeStamp=T0, value=401.5)
+
+
+def test_new_builds_the_target_class_linked_to_its_owner(repo) -> None:
+    repo.extend(L.AnalogValues, latest=_one_value)
+    analog = repo.from_mRID("V-1")
+
+    value = analog.AnalogValues.latest()
+
+    assert type(value).__name__ == "AnalogValue"
+    assert value.Analog is analog
+    assert value.value == 401.5
+    assert value.timeStamp == T0
+
+
+def test_new_refuses_fields_the_ontology_does_not_declare(repo) -> None:
+    repo.extend(L.AnalogValues, bad=lambda ctx: ctx.new(None, colour="red"))
+
+    with pytest.raises(TypeError, match="colour"):
+        repo.from_mRID("V-1").AnalogValues.bad()
+
+
+def test_new_objects_are_never_tracked_or_committed(repo) -> None:
+    repo.extend(L.AnalogValues, latest=_one_value)
+
+    value = repo.from_mRID("V-1").AnalogValues.latest()
+
+    assert value.repo is None
+    assert value.uri is None
+    assert value not in repo.object_cache.values()
+    assert not repo.status().has_changes
+    repo.commit()
+    assert repo.query(L.AnalogValues).count() == 0
