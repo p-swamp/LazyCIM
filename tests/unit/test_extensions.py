@@ -339,11 +339,20 @@ def test_query_method_for_another_class_is_not_found(telemetry) -> None:
         telemetry.query(L.Terminals).historic
 
 
-def test_query_built_from_a_collection_explains_itself(telemetry) -> None:
-    filtered = telemetry.from_mRID("P-1").AnalogValues.where(F.value > 3)
+def test_filtered_ownerless_collection_explains_itself(telemetry) -> None:
+    """Without an owner, the class of the filtered elements is unknown."""
+    analog = telemetry.from_mRID("P-1")
+    filtered = LazyList(telemetry, [analog.uri]).where(F.value > 3)
 
-    with pytest.raises(AttributeError, match="arguments"):
+    with pytest.raises(AttributeError, match="no owner"):
         filtered.historic
+
+
+def test_navigating_after_where_explains_itself(telemetry) -> None:
+    navigated = telemetry.from_mRID("P-1").AnalogValues.where(F.value > 3).Analog
+
+    with pytest.raises(AttributeError, match="navigated"):
+        navigated.historic
 
 
 # ======================================================
@@ -378,6 +387,53 @@ def test_methods_that_accept_filters_receive_them(repo) -> None:
     assert len(historic.ctx.filters) == 1
     assert historic.ctx.filters[0] is above
     assert [a.mRID for a in historic.ctx.owners()] == ["P-1"]
+
+
+# ======================================================
+# On a filtered collection
+# ======================================================
+
+BOTH_GRAPHS = pytest.mark.parametrize("fixture", ["repo", "repo_with_snapshot"])
+
+
+@BOTH_GRAPHS
+def test_filtered_collection_keeps_its_owner(request, fixture) -> None:
+    """`analog.AnalogValues.where(...).stream()`, stored AnalogValues or not."""
+    repo = request.getfixturevalue(fixture)
+    stream = _Recorder()
+    repo.extend(L.AnalogValues, accepts_filters=True, stream=stream)
+    analog = repo.from_mRID("P-1")
+    above = F.value > 3
+
+    analog.AnalogValues.where(above).stream()
+
+    assert stream.ctx.owners() == [analog]
+    assert stream.ctx.target_class == "AnalogValue"
+    assert stream.ctx.association == "AnalogValues"
+    assert len(stream.ctx.filters) == 1
+    assert stream.ctx.filters[0] is above
+
+
+@BOTH_GRAPHS
+def test_filtered_collection_still_never_drops_filters(request, fixture) -> None:
+    repo = request.getfixturevalue(fixture)
+    repo.extend(L.AnalogValues, stream=_Recorder())
+
+    with pytest.raises(ValueError, match="accepts_filters"):
+        repo.from_mRID("P-1").AnalogValues.where(F.value > 3).stream()
+
+
+def test_chained_filters_on_a_collection_all_arrive(repo) -> None:
+    stream = _Recorder()
+    repo.extend(L.AnalogValues, accepts_filters=True, stream=stream)
+    above, below = F.value > 3, F.value < 500
+
+    repo.from_mRID("P-1").AnalogValues.where(above).where(below).stream()
+
+    first, second = stream.ctx.filters
+    assert first is above
+    assert second is below
+    assert stream.ctx.owners() == [repo.from_mRID("P-1")]
 
 
 # ======================================================

@@ -178,9 +178,16 @@ class LazyList:
 
     def where(self, expression):
         """Create a lazy query over this collection without loading its elements."""
-        from lazycim.query import CIMQuery
+        from lazycim.query import CIMQuery, _CollectionOrigin
 
-        return CIMQuery(self._repo, tuple(self._uris)).where(expression)
+        origin = None
+        if self._owner_uri is not None and self._field_name is not None:
+            # Remembered so user methods (`repo.extend`) still resolve on the
+            # filtered query; the query itself runs over `_uris` as before.
+            origin = _CollectionOrigin(
+                self._owner_uri, self._field_name, self._owner_class
+            )
+        return CIMQuery(self._repo, tuple(self._uris), _origin=origin).where(expression)
 
     def __call__(self) -> list[DynamicCIMObject]:
         """Convert the entire lazy sequence into a fully resolved Python list."""

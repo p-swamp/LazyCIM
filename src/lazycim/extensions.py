@@ -245,12 +245,7 @@ def bind_lazy_list(collection: LazyList, name: str) -> Callable[..., Any]:
     field_name = collection._field_name
 
     if owner_uri is not None and field_name is not None:
-        owner = repo.object_cache.get(owner_uri) or repo.from_uri(owner_uri)
-        # Reverse collections read from the graph do not record their owner's
-        # class, only its URI.
-        owner_class = collection._owner_class or type(owner).__name__
-        target_class = _traversal_class(repo, owner_class, (field_name,))
-        return _bind(repo, name, target_class, field_name, lambda: [owner])
+        return _bind_owned(repo, name, owner_uri, field_name, collection._owner_class)
 
     if len(collection) == 0:
         raise AttributeError(
@@ -260,23 +255,54 @@ def bind_lazy_list(collection: LazyList, name: str) -> Callable[..., Any]:
     return _bind(repo, name, type(collection[0]).__name__, None, None)
 
 
+def _bind_owned(
+    repo: CIMRepository,
+    name: str,
+    owner_uri: str,
+    field_name: str,
+    owner_class: str | None,
+    filters: tuple[Expression, ...] = (),
+) -> Callable[..., Any]:
+    """Resolve a method on the collection `field_name` of the object at `owner_uri`."""
+    owner = repo.object_cache.get(owner_uri) or repo.from_uri(owner_uri)
+    # Reverse collections read from the graph do not record their owner's
+    # class, only its URI.
+    owner_class = owner_class or type(owner).__name__
+    target_class = _traversal_class(repo, owner_class, (field_name,))
+    return _bind(repo, name, target_class, field_name, lambda: [owner], filters)
+
+
 def bind_query(query: CIMQuery, name: str) -> Callable[..., Any]:
     """Resolve a registered method on a query, e.g. ``query(L.Analogs).AnalogValues``.
 
     The owners are the query minus its last association, with the filters
     placed before it, so they are selected in the graph. Filters placed on the
     collection itself are handed to the method instead.
+
+    A query filtered from an owned collection, ``analog.AnalogValues.where(...)``,
+    resolves as that collection does.
     """
     repo = query.repository
-    if query.root_class is None:
-        raise AttributeError(
-            f"Cannot resolve {name!r} on a query over a collection's elements: "
-            "call it on the collection itself and pass any filter as arguments."
-        )
-
     traversal = query.traversal
     own = tuple(s for s in query.expressions if s.traversal == traversal)
     filters = tuple(scoped.expression for scoped in own)
+
+    if query.root_class is None:
+        origin = query._origin
+        if origin is None or traversal:
+            raise AttributeError(
+                f"Cannot resolve {name!r}: this query runs over a collection's "
+                "elements, and the collection has no owner or was navigated "
+                "further after where(), so the class of its elements is unknown."
+            )
+        return _bind_owned(
+            repo,
+            name,
+            origin.owner_uri,
+            origin.field_name,
+            origin.owner_class,
+            filters,
+        )
 
     if not traversal:
         return _bind(repo, name, query.root_class, None, None, filters)
