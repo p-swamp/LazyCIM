@@ -157,7 +157,41 @@ else:
 ```
 
 A method registered with `accepts_filters=True` receives them in
-`ctx.filters`, as `F` expressions, and is responsible for applying them.
+`ctx.filters`, as `F` expressions, and applies them itself: pushed down to the
+source, or checked in Python. This one understands `F.value > x` and refuses
+anything else:
+
+```python
+import operator
+
+from lazycim.expressions import ComparisonExpression
+
+COMPARE = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le}
+
+
+def above(ctx, start, end):
+    checks = []
+    for f in ctx.filters:
+        if not (isinstance(f, ComparisonExpression) and f.path.segments == ("value",)):
+            raise ValueError(f"unsupported filter: {f}")
+        checks.append(lambda v, f=f: COMPARE[f.operator](v, f.value))
+    return [v for v in historic(ctx, start, end) if all(c(v.value) for c in checks)]
+
+
+repo.extend(L.AnalogValues, accepts_filters=True, readings=above)
+```
+
+It works on a query and on the collection of a single object alike:
+
+```python
+end = t0 + timedelta(minutes=3)
+
+high = repo.query(L.Analogs).AnalogValues.where(F.value > 401).readings(t0, end)
+assert [v.value for v in high] == [402.0]
+
+p1 = repo.from_mRID("P-1").AnalogValues.where(F.value >= 101).readings(t0, end)
+assert [v.value for v in p1] == [101.0, 102.0]
+```
 
 ## Class hierarchy
 
@@ -223,10 +257,11 @@ for batch in repo.query(L.Analogs).AnalogValues.stream():
 
 - **Methods live on collections only**, not on single objects:
   `analog.AnalogValues.historic()`, not `analog.historic()`.
-- **A filtered collection loses its owner.** `analog.AnalogValues.where(...)`
-  becomes a query over the collection's elements, which no longer knows which
-  Analog it came from, so a method cannot be called on it. Pass the filter as
-  an argument to your function instead.
+- **A filtered collection needs an owner.** `analog.AnalogValues.where(...)`
+  remembers the Analog it came from. A collection with no owner does not, and
+  neither does a filtered collection navigated further
+  (`analog.AnalogValues.where(...).Analog`), so a method cannot be called on
+  either. Pass the filter as an argument to your function instead.
 - **Query traversal matches the exact class.** `repo.query(L.Terminals).Measurements`
   finds no Analogs, because the graph types them `Analog`, not `Measurement`.
   Navigating from an object, `terminal.Measurements`, is not affected.
