@@ -69,6 +69,7 @@ Add two methods:
 ```py
 def add_triple(self, subject: str, predicate: str, obj: object) -> None: ...
 
+
 def remove_triple(self, subject, predicate=None, obj=None) -> None: ...
 ```
 
@@ -88,6 +89,7 @@ Optional, and the reason a remote backend is usable at all:
 
 ```py
 def add_triples(self, triples) -> None: ...
+
 
 def remove_triples(self, patterns) -> None: ...
 ```

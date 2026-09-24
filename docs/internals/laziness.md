@@ -15,8 +15,8 @@ from lazycim.demo import load_toy
 repo = load_toy()
 terminal = repo.query(L.Terminals).first()
 
-node = terminal.ConnectivityNode   # still a proxy here
-assert node.name is not None       # this is what resolved it
+node = terminal.ConnectivityNode  # still a proxy here
+assert node.name is not None  # this is what resolved it
 ```
 
 `__getattr__` forwards to the loaded object, and so does `__setattr__` — a

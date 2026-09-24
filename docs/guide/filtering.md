@@ -120,9 +120,7 @@ This compiles to a `GROUP BY` with a `HAVING`, so nothing is loaded to count it.
 `.any()` takes an expression evaluated against the members of a collection:
 
 ```python
-matching = repo.query(L.ACLineSegments).where(
-    F.Terminals.any(F.sequenceNumber == 1)
-)
+matching = repo.query(L.ACLineSegments).where(F.Terminals.any(F.sequenceNumber == 1))
 
 assert matching.count() == 68
 ```
@@ -156,10 +154,8 @@ After a traversal, a filter defaults to the scope it was added at. `F.Path(i)`
 reaches an earlier one:
 
 ```python
-levels = (
-    repo.query(L.Substations)
-    .VoltageLevels
-    .where(F.Path(0).name.contains("HJALTA"))
+levels = repo.query(L.Substations).VoltageLevels.where(
+    F.Path(0).name.contains("HJALTA")
 )
 
 assert levels.count() == 1

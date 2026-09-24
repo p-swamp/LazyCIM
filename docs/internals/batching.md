@@ -46,7 +46,7 @@ repo = load_nordic44()
 line = repo.query(L.ACLineSegments).first()
 
 for terminal in line.Terminals:
-    break       # costs one chunk, not the whole collection
+    break  # costs one chunk, not the whole collection
 ```
 
 ### DataFrame projection

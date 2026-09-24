@@ -78,8 +78,8 @@ two belong in different files even though they touch the same object.
 ```python
 line = repo.query(L.ACLineSegments).where(F.name.contains("ARENDAL")).first()
 
-line.r = 0.06                      # an EQ attribute
-line.normallyInService = False     # an SSH attribute
+line.r = 0.06  # an EQ attribute
+line.normallyInService = False  # an SSH attribute
 
 assert repo.status().has_changes
 repo.commit()

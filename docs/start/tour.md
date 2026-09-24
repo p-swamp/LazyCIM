@@ -75,9 +75,10 @@ assert repo.query(L.ACLineSegments).where(F.Terminals.has()).count() == 68
 assert repo.query(L.ACLineSegments).where(~F.Terminals.has()).count() == 0
 assert repo.query(L.ACLineSegments).where(F.Terminals.count == 2).count() == 68
 assert repo.query(L.ConnectivityNodes).where(F.Terminals.count >= 2).count() == 89
-assert repo.query(L.ACLineSegments).where(
-    F.Terminals.any(F.sequenceNumber == 1)
-).count() == 68
+assert (
+    repo.query(L.ACLineSegments).where(F.Terminals.any(F.sequenceNumber == 1)).count()
+    == 68
+)
 ```
 
 Filters can follow a chain of relationships:
@@ -131,10 +132,8 @@ Filters apply at the scope where you add them; `F.Path(0)` reaches back to the
 root of the traversal:
 
 ```python
-hjalta_terminals = (
-    repo.query(L.Substations)
-    .VoltageLevels
-    .where(F.Path(0).name.contains("HJALTA"))
+hjalta_terminals = repo.query(L.Substations).VoltageLevels.where(
+    F.Path(0).name.contains("HJALTA")
 )
 
 assert hjalta_terminals.count() == 1

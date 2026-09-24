@@ -47,7 +47,13 @@ frame = repo.query(L.ACLineSegments).to_dataframe()
 
 assert len(frame) == 3
 assert set(frame.columns) == {
-    "mRID", "name", "length", "r", "x", "Terminals", "BaseVoltage",
+    "mRID",
+    "name",
+    "length",
+    "r",
+    "x",
+    "Terminals",
+    "BaseVoltage",
 }
 ```
 

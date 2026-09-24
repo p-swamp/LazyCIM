@@ -155,11 +155,7 @@ A `.where()` applies at the point in the traversal where you add it. This
 filters the *substations*, then returns their voltage levels:
 
 ```python
-levels = (
-    repo.query(L.Substations)
-    .where(F.name.contains("HJALTA"))
-    .VoltageLevels
-)
+levels = repo.query(L.Substations).where(F.name.contains("HJALTA")).VoltageLevels
 
 assert levels.count() == 1
 ```
@@ -168,11 +164,7 @@ This filters the *voltage levels* instead, because the `.where()` comes after
 the step:
 
 ```python
-levels = (
-    repo.query(L.Substations)
-    .VoltageLevels
-    .where(F.name.contains("HJALTA"))
-)
+levels = repo.query(L.Substations).VoltageLevels.where(F.name.contains("HJALTA"))
 
 assert levels.count() == 1
 ```
@@ -183,10 +175,8 @@ Once you have traversed, `F.Path(i)` addresses an earlier scope by position —
 `F.Path(0)` is the root, and `F._root` is a synonym for it:
 
 ```python
-levels = (
-    repo.query(L.Substations)
-    .VoltageLevels
-    .where(F.Path(0).name.contains("HJALTA"))
+levels = repo.query(L.Substations).VoltageLevels.where(
+    F.Path(0).name.contains("HJALTA")
 )
 
 assert levels.count() == 1

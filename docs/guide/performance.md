@@ -134,8 +134,7 @@ The classic mistake is filtering in Python:
 
 ```python
 # Loads every line, then discards most of them.
-slow = [line for line in repo.query(L.ACLineSegments).all()
-        if "ARENDAL" in line.name]
+slow = [line for line in repo.query(L.ACLineSegments).all() if "ARENDAL" in line.name]
 
 # Filters in the database; only matches come back.
 fast = repo.query(L.ACLineSegments).where(F.name.contains("ARENDAL")).all()
@@ -181,9 +180,9 @@ That means memory grows with what you touch, and a model another writer changes
 underneath you is not noticed. To drop them:
 
 ```python
-repo.invalidate_caches()                    # everything
-repo.invalidate_caches(instances=False)     # just the schema
-repo.invalidate_caches(ontology=False)      # just the objects
+repo.invalidate_caches()  # everything
+repo.invalidate_caches(instances=False)  # just the schema
+repo.invalidate_caches(ontology=False)  # just the objects
 ```
 
 Pending changes always survive — an object with unsaved edits is never evicted.

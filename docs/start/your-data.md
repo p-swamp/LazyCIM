@@ -36,7 +36,10 @@ unrelated resources.
 
 ```py
 backend = InMemoryGraphBackend("mygrid").load(
-    "MyGrid_EQ.xml", "MyGrid_TP.xml", "MyGrid_SSH.xml", "MyGrid_SV.xml",
+    "MyGrid_EQ.xml",
+    "MyGrid_TP.xml",
+    "MyGrid_SSH.xml",
+    "MyGrid_SV.xml",
 )
 ```
 
