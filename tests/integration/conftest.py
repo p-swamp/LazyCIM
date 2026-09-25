@@ -32,18 +32,18 @@ pytestmark = pytest.mark.integration
 def nordic44_backend():
     """The Nordic44 model loaded through the shipped kgraphpy backend.
 
-    This is the only fixture that exercises RdflibGraphBackend against real
+    This is the only fixture that exercises KGraphPyBackend against real
     CIM/XML; the rest of the suite drives the repository through its own store.
     """
     pytest.importorskip("kgraphpy", reason="needs the 'kgraphpy' extra")
-    from lazycim import RdflibGraphBackend
+    from lazycim import KGraphPyBackend
 
     try:
         files = nordic44_files()
     except CorpusUnavailable as error:
         pytest.skip(f"Nordic44 corpus unavailable: {error}")
 
-    return RdflibGraphBackend("nordic44", files=[str(path) for path in files])
+    return KGraphPyBackend("nordic44", files=[str(path) for path in files])
 
 
 @pytest.fixture(scope="session")
@@ -164,14 +164,14 @@ def equipment_ontology():
 def _equipment_instances():
     """The Nordic44 Equipment profile, parsed once."""
     pytest.importorskip("kgraphpy", reason="needs the 'kgraphpy' extra")
-    from lazycim import RdflibGraphBackend
+    from lazycim import KGraphPyBackend
 
     try:
         path = nordic44_profile_file("_EQ.xml")
     except CorpusUnavailable as error:
         pytest.skip(f"Nordic44 corpus unavailable: {error}")
 
-    return RdflibGraphBackend("nordic44-eq", files=[str(path)]).graph
+    return KGraphPyBackend("nordic44-eq", files=[str(path)]).graph
 
 
 @pytest.fixture

@@ -27,7 +27,7 @@ pytestmark = pytest.mark.integration
 
 
 def test_the_shipped_backend_loads_every_profile(nordic44_backend):
-    """RdflibGraphBackend merges the CIM/XML profiles into one graph."""
+    """KGraphPyBackend merges the CIM/XML profiles into one graph."""
     assert len(nordic44_backend.graph) > 20_000
 
 
