@@ -77,9 +77,9 @@ Basic auth is used only when both a username and a password are given.
 | Writes | yes, batched |
 | Persistence | the store's |
 
-## kgraphpy
+## kgraphpy { #kgraphpy }
 
-`RdflibGraphBackend` also loads CIM/XML files, through
+`KGraphPyBackend` also loads CIM/XML files, through
 [KGraphPy](https://github.com/statnett/KGraphPy). Its extra value over the
 in-memory backend is UUID canonicalisation — it rewrites resource URIs into
 `urn:uuid:` form.
@@ -91,6 +91,12 @@ pip install 'LazyCIM[kgraphpy]'
 Note that `kgraphpy` resolves from GitHub rather than PyPI, so it needs a
 VCS-capable installer. Prefer `InMemoryGraphBackend` unless you specifically
 need the canonicalisation.
+
+!!! warning "`RdflibGraphBackend` is deprecated"
+    The class used to be named `RdflibGraphBackend`, even though it always
+    loaded through KGraphPy rather than plain rdflib. The old name still works
+    as an alias but raises a `DeprecationWarning` and will be removed in a
+    future release — import `KGraphPyBackend` from `lazycim` instead.
 
 ## Configuring from the environment
 
@@ -127,7 +133,7 @@ backend = InMemoryGraphBackend.from_env("nordic44", files=["other.xml"])
 | --- | --- |
 | `InMemoryGraphBackend` | `{NAME}_FILES`, `{NAME}_FORMAT`, `{NAME}_PUBLIC_ID` |
 | `GraphDBBackend` | `{NAME}_GRAPHDB_URL` |
-| `RdflibGraphBackend` | `{NAME}_CIM_FILES` |
+| `KGraphPyBackend` | `{NAME}_CIM_FILES` |
 
 A missing required variable raises `MissingSettingError` naming the variable,
 rather than failing later with an empty model.
