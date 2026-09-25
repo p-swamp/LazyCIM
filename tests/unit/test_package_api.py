@@ -34,7 +34,7 @@ def test_backends_are_resolved_lazily_and_cached():
 
 @pytest.mark.parametrize(
     ("attribute", "extra"),
-    [("GraphDBBackend", "graphdb"), ("RdflibGraphBackend", "kgraphpy")],
+    [("GraphDBBackend", "graphdb"), ("KGraphPyBackend", "kgraphpy")],
 )
 def test_a_missing_extra_is_reported_with_its_install_hint(
     monkeypatch, attribute, extra
@@ -51,6 +51,24 @@ def test_a_missing_extra_is_reported_with_its_install_hint(
         getattr(lazycim, attribute)
 
     lazycim.__dict__.pop(attribute, None)
+
+
+def test_deprecated_alias_still_reports_the_install_hint(monkeypatch):
+    """The deprecated `RdflibGraphBackend` name delegates to the same resolver."""
+    lazycim.__dict__.pop("KGraphPyBackend", None)
+
+    def unavailable(name: str):
+        raise ImportError(f"No module named '{name}'")
+
+    monkeypatch.setattr(importlib, "import_module", unavailable)
+
+    with (
+        pytest.warns(DeprecationWarning, match="KGraphPyBackend"),
+        pytest.raises(ImportError, match=r"pip install 'LazyCIM\[kgraphpy\]'"),
+    ):
+        lazycim.RdflibGraphBackend
+
+    lazycim.__dict__.pop("KGraphPyBackend", None)
 
 
 def test_the_in_memory_backend_is_public():

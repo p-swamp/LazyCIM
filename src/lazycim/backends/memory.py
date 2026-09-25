@@ -2,7 +2,7 @@
 
 This is the backend with no optional dependencies: rdflib is already required,
 so ``pip install LazyCIM`` is enough to load CIM/XML files and start querying.
-:class:`~lazycim.backends.rdflib.RdflibGraphBackend` does the same thing through
+:class:`~lazycim.backends.kgraphpy.KGraphPyBackend` does the same thing through
 kgraphpy, which adds UUID canonicalisation and a git-sourced dependency.
 """
 
