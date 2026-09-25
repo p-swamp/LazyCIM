@@ -23,21 +23,9 @@ class KGraphPyBackend(GraphBackendModel):
             "Comma separated list of CIM files to load, such as file1.rdf,file2.rdf",
             required=True,
         ),
-        # EnvSetting(
-        #     "CIM_FORMAT",
-        #     "Format of the CIM files, such as xml or turtle",
-        #     required=False,
-        #     default="xml",
-        # ),
-        # EnvSetting(
-        #     "CIM_PUBLIC_ID",
-        #     "Public ID to use for CIM instances",
-        #     required=False,
-        #     default="urn:cim",
-        # ),
     )
 
-    def __init__(self, name: str = "CIM", files=None):  # format=None, public_id=None):
+    def __init__(self, name: str = "CIM", files=None):
         """
         Initialise a KGraphPy-backed CIM graph.
 
@@ -55,7 +43,6 @@ class KGraphPyBackend(GraphBackendModel):
         """
         self.name = name
         self.graph = CIMGraph()
-        # self.public_id = public_id.rstrip("#")|
 
         if files is None:
             files = []
@@ -140,56 +127,3 @@ class KGraphPyBackend(GraphBackendModel):
             name,
             files=overrides.get("files") or env_list(name, "CIM_FILES"),
         )
-
-    # def _normalise_instance_uris(self):
-    #     """
-    #     Normalise CIM instance URIs throughout the graph.
-
-    #     Rewrites subjects and objects representing CIM instances so that blank
-    #     instance fragments are consistently referenced using the configured
-    #     public identifier.
-    #     """
-    #     replacements = []
-    #     for subject, predicate, obj in self.graph:
-    #         new_subject = self._canonical_instance_uri(subject)
-    #         new_obj = self._canonical_instance_uri(obj)
-
-    #         if (new_subject, new_obj) != (subject, obj):
-    #             replacements.append(
-    #                 (
-    #                     (subject, predicate, obj),
-    #                     (new_subject, predicate, new_obj),
-    #                 )
-    #             )
-
-    #     for old_triple, new_triple in replacements:
-    #         self.graph.remove(old_triple)
-    #         self.graph.add(new_triple)
-
-    # def _canonical_instance_uri(self, term):
-    #     """
-    #     Convert a URI reference to its canonical CIM instance URI.
-
-    #     URI fragments beginning with ``_`` are rewritten to use the configured
-    #     public identifier. Non-URI terms are returned unchanged.
-
-    #     Args:
-    #         term: RDF term to normalise.
-
-    #     Returns:
-    #         The canonicalised RDF term.
-    #     """
-    #     if not isinstance(term, URIRef):
-    #         return term
-
-    #     value = str(term)
-    #     fragment = None
-    #     if value.startswith("#"):
-    #         fragment = value[1:]
-    #     elif "#" in value:
-    #         fragment = value.rsplit("#", 1)[-1]
-
-    #     if fragment and fragment.startswith("_"):
-    #         return URIRef(f"{self.public_id}#{fragment}")
-
-    #     return term
