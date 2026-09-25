@@ -20,12 +20,23 @@ class KGraphPyBackend(GraphBackendModel):
     env_settings: ClassVar[tuple[EnvSetting]] = (
         EnvSetting(
             "CIM_FILES",
-            "Comma separated list of CIM files to load, such as file1.rdf,file2.rdf",
+            "Comma separated list of CIM files to load, such as file1.xml,file2.xml",
             required=True,
+        ),
+        EnvSetting(
+            "ONTOLOGY_FILES",
+            "Comma separated list of ontology files to load, such as file1.rdf,file2.rdf",
+            required=False,
+            default=None,
         ),
     )
 
-    def __init__(self, name: str = "CIM", files=None):
+    def __init__(
+        self,
+        name: str = "CIM",
+        files: list[str] | None = None,
+        ontology: str | None = None,
+    ):
         """
         Initialise a KGraphPy-backed CIM graph.
 
@@ -36,6 +47,7 @@ class KGraphPyBackend(GraphBackendModel):
         Args:
             name: Name of the backend instance.
             files: Iterable of RDF files to load into the graph.
+            ontology: Optional ontology file to load into the graph.
             # format: RDF serialization format understood by RDFLib (for example
             #     ``xml`` or ``turtle``). If ``None``, RDFLib attempts to infer it.
             # public_id: Base URI used when parsing files and normalising instance
@@ -47,6 +59,10 @@ class KGraphPyBackend(GraphBackendModel):
         if files is None:
             files = []
 
+        if ontology is not None:
+            for rdf_file in ontology:
+                self.graph.parse(rdf_file, format="xml")
+
         processors = load_graphs_from_cimxml(files)
 
         for processor in processors:
@@ -56,8 +72,6 @@ class KGraphPyBackend(GraphBackendModel):
 
             # Add all triples from each graph
             self.graph += processor.graph
-
-        # self._normalise_instance_uris()
 
     def execute(self, query: str) -> SparqlJsonResult:
         """
@@ -116,7 +130,7 @@ class KGraphPyBackend(GraphBackendModel):
                 environment. Currently only ``files`` is supported.
 
         Returns:
-            The configured client.
+            The configured client, with both CIM files and ontology files loaded if provided.
 
         Raises:
             MissingSettingError: When a required setting is absent or malformed.
@@ -126,4 +140,5 @@ class KGraphPyBackend(GraphBackendModel):
         return cls(
             name,
             files=overrides.get("files") or env_list(name, "CIM_FILES"),
+            ontology=overrides.get("ontology") or env_list(name, "ONTOLOGY_FILES"),
         )
