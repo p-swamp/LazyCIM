@@ -151,9 +151,10 @@ jobs:
           python-version: "3.12"
 
       # The tier executes Markdown through pytest; it does not build the site,
-      # so the docs extra is not needed here.
+      # so the docs extra is not needed here. The export pages load their model
+      # through kgraphpy.
       - name: Install
-        run: uv sync --extra tests
+        run: uv sync --extra tests --extra kgraphpy
 
       # The same cache the integration tier uses, keyed the same way, so a run
       # downloads the corpora once between them.

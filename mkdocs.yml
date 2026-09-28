@@ -139,6 +139,7 @@ nav:
       - Laziness and caching: internals/laziness.md
       - Batching: internals/batching.md
       - The write path: internals/write-path.md
+      - Profile export: internals/profile-export.md
       - Writing a backend: internals/backend-protocol.md
   - API reference:
       - Overview: api/index.md
@@ -151,6 +152,7 @@ nav:
       - Backends: api/backends.md
       - Demo data: api/demo.md
       - Changes and stats: api/changes.md
+      - Export: api/export.md
   - Project:
       - Contributing: project/contributing.md
       - Testing: project/testing.md

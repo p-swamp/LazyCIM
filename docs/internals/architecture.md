@@ -106,8 +106,9 @@ coalesced commits, and caches that never expire.
   [The write path](write-path.md).
 - **No cache expiry.** Caches are a snapshot from when they were first needed;
   see [Laziness and caching](laziness.md).
-- **No profile awareness.** Reads and writes go to one merged graph; see
-  [CGMES profiles](../guide/profiles.md).
+- **No profile awareness while working.** Reads and writes go to one merged
+  graph; the profile files are only reconstructed on export, see
+  [Profile export](profile-export.md).
 - **No schema of its own.** If the ontology is absent, it infers what it can
   from the data and loses typed fields and object creation.
 

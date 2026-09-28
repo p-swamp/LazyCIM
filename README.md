@@ -14,6 +14,7 @@ Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven
 - 📊 Direct export to pandas DataFrames
 - ✏️ Creation and modification of CIM objects
 - 🔄 Change tracking and commits
+- 📤 Write back to the original CGMES profile files, changing only the edited lines
 - 🌐 Multiple backends with SPARQL support (RDFLib, GraphDB, ...)
 
 ## Install

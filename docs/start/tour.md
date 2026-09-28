@@ -281,8 +281,9 @@ assert "ARENDAL" in turtle
 
 !!! warning "This is not a CGMES export"
 
-    `serialize()` writes the whole merged graph as one file. CGMES requires an
-    object's attributes to be split across EQ/SSH/TP/SV/OP files by profile,
-    and this does no such splitting. See [CGMES profiles](../guide/profiles.md).
+    `serialize()` writes the whole merged graph as one file. To write a model
+    back as the EQ/SSH/TP/SV/GL files it was loaded from, load it with
+    `KGraphPyBackend` and call `repo.export()`, which changes only what you
+    edited. See [CGMES profiles](../guide/profiles.md).
 
 → [Exporting](../guide/exporting.md)

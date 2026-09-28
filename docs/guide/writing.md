@@ -176,13 +176,15 @@ attribute belongs to determines which file it must end up in:
 | --- | --- |
 | `ACLineSegment.r`, `.x`, `.length` | EQ |
 | `Substation.name` and every `IdentifiedObject.name` | EQ |
-| `Terminal.ConnectivityNode` | TP |
-| `Equipment.normallyInService` | SSH |
+| `Terminal.ConnectivityNode`, `Equipment.normallyInService` | EQ |
+| `Terminal.TopologicalNode` | TP |
+| `Equipment.inService` | SSH |
 | `SvPowerFlow.p` | SV |
 | `Analog.name` and the Measurement classes | OP |
 
-LazyCIM reads and writes a single merged graph and does not yet split writes
-back into conformant per-profile files. See [CGMES profiles](profiles.md).
+LazyCIM reads and writes a single merged graph; `CIMRepository.export()` puts
+each edit back in the profile file it belongs to. See
+[CGMES profiles](profiles.md) and [Exporting](exporting.md).
 
 ## A committed change is not reloaded
 

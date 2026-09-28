@@ -1,126 +1,209 @@
-<!--
-  REVISE WITH PROFILE-AWARE EXPORT.
-  This page and guide/profiles.md both document the same limitation. When
-  `serialize_profiles()` lands, both must be updated together, along with
-  the export rows in project/related-tools.md.
--->
-
 # Exporting
 
-`InMemoryGraphBackend.serialize()` writes the graph out.
+A CGMES model arrives as several files — EQ, TP, SSH, SV, GL — and LazyCIM
+merges them into one graph so you can query and edit it as one model.
+`CIMRepository.export()` undoes the merge: it writes the model back out as the
+files it was loaded from, and changes only what you edited.
 
-```python
-from lazycim import F, L
-from lazycim.demo import load_toy
+## Load with KGraphPyBackend
 
-repo = load_toy()
-```
-
-## As text
-
-```python
-turtle = repo.db.serialize(format="turtle")
-
-assert "NORTH-SOUTH-1" in turtle
-```
-
-## To a file
+Export needs to know which file every statement came from, so the model has to
+be loaded through `KGraphPyBackend`, which records that as it loads. Pass the
+RDFS vocabularies too: they say which profile a new statement belongs to.
 
 ```python
 import tempfile
 from pathlib import Path
 
-with tempfile.TemporaryDirectory() as directory:
-    target = Path(directory) / "model.xml"
+from lazycim import CIMRepository, F, KGraphPyBackend, L
+from lazycim.demo import CIM100, cgmes_profile_files, nordic44_files
 
-    assert repo.db.serialize(target) is None
-    assert target.stat().st_size > 0
+def load():
+    backend = KGraphPyBackend(
+        "nordic44",
+        files=[str(path) for path in nordic44_files()],
+        ontology=[str(path) for path in cgmes_profile_files()],
+    )
+    return CIMRepository(backend, default_namespace=CIM100)
+
+repo = load()
+out = Path(tempfile.mkdtemp())
 ```
 
-Any rdflib serialiser name works — `pretty-xml` (the default), `xml`,
-`turtle`, `nt`, `json-ld`.
+## Nothing edited, nothing changed
 
-## Round-tripping
-
-What you write can be read back:
+Exported without edits, every file comes back byte for byte:
 
 ```python
-import tempfile
-from pathlib import Path
+report = repo.export(out / "unedited")
 
-from lazycim import CIMRepository, InMemoryGraphBackend
-from lazycim.demo import CIM100
+for source in nordic44_files():
+    assert (out / "unedited" / source.name).read_bytes() == source.read_bytes()
 
-repo = load_toy()
-repo.query(L.ACLineSegments).first().name = "EDITED"
+assert report.changed == []
+```
+
+## An edit changes its own lines
+
+Edit, commit, export. An EQ attribute changes in the EQ file and an SSH
+attribute in the SSH file; every other line, and every other file, is left
+exactly as it was:
+
+```python
+line = repo.query(L.ACLineSegments).where(F.name.contains("ARENDAL")).first()
+line.r = 0.123
+line.inService = False
 repo.commit()
 
-with tempfile.TemporaryDirectory() as directory:
-    target = Path(directory) / "model.ttl"
-    repo.db.serialize(target, format="turtle")
+report = repo.export(out / "edited")
 
-    reloaded = CIMRepository(
-        InMemoryGraphBackend("reloaded", files=[str(target)]),
-        default_namespace=CIM100,
-    )
-
-    assert reloaded.query(L.ACLineSegments).where(F.name == "EDITED").count() == 1
+assert [file.source.name for file in report.changed] == [
+    "Nordic44-HV_EQ.xml",
+    "Nordic44-HV_SSH.xml",
+]
+eq = report.changed[0]
+assert len(eq.added) == len(eq.removed) == 1
 ```
 
-That is the useful case today: take a model, change it, write it back in a
-format you control.
+The report lists, per file, the statements added and removed. In the file
+itself that is one line rewritten in place:
 
-## What this is not
+```diff
+-		<cim:ACLineSegment.r>0</cim:ACLineSegment.r>
++		<cim:ACLineSegment.r>0.123</cim:ACLineSegment.r>
+```
 
-!!! warning "`serialize()` does not produce a CGMES profile set"
-
-    It writes **one merged graph**, including any ontology you loaded into it.
-    CGMES requires an object's attributes to be split across EQ, TP, SSH, SV
-    and OP files according to the profile each attribute belongs to, each with
-    its own model header. `serialize()` does none of that.
-
-    A tool expecting conformant CGMES will not accept the output.
-
-    Profile-aware export is planned — the profile of every predicate is already
-    stated in the RDFS you load, so the information is there. See
-    [CGMES profiles](profiles.md).
-
-    Until then, [Related tools](../project/related-tools.md#object-apis) lists
-    the tools that do write CGMES profile sets.
-
-Two consequences worth being explicit about:
-
-- **The ontology comes too.** If you loaded RDFS profiles into the backend,
-  they are in the output. Keep the ontology in a separate backend if that
-  matters, or subtract it afterwards.
-- **Nothing is split.** An EQ attribute and an SSH attribute of the same object
-  land in the same file.
-
-## Working around it for now
-
-If you need conformant CGMES out the other end, the practical options are:
-
-**Keep the store as the system of record.** Point LazyCIM at GraphDB and let
-whatever consumes CGMES read from there, rather than round-tripping files.
-
-**Edit the profile files with a CGMES-aware tool.** Use LazyCIM to find what
-needs changing — it is very good at that — and apply the change with something
-that understands profiles.
-
-**Export the instance data only.** If you kept the ontology out of the backend,
-a merged instance graph is at least a faithful dump of the model, even if it is
-not a profile set.
+Export refuses to run with uncommitted changes, so the files always reflect
+what the store holds:
 
 ```python
-from lazycim.demo import nordic44_backend
+from lazycim.export import PendingChangesError
 
-instances_only = nordic44_backend(ontology=False)
-
-assert len(instances_only) > 0
+line.name = "NOT YET COMMITTED"
+try:
+    repo.export(out / "pending")
+except PendingChangesError:
+    repo.rollback()
+else:
+    raise AssertionError("expected PendingChangesError")
 ```
 
-## Other backends
+## Where new statements go
 
-`serialize()` is specific to `InMemoryGraphBackend` — it is not part of the
-backend Protocol. A remote store already persists your writes, and exporting
-from it is the store's own job (GraphDB has an export endpoint, for instance).
+A statement that was already in a file stays in that file, and an edited value
+goes back where the old one was. Only genuinely new statements — a created
+object, a field that was never set — need a home, and they go to the file whose
+profile *declares* them:
+
+- the file whose RDFS vocabulary declares the predicate and can type the
+  subject;
+- among several, a file that already describes the subject;
+- then the profile ranked first in `precedence` — EQ, TP, SSH, SV, GL, OP by
+  default.
+
+A created object is therefore split across profiles just as CGMES splits one:
+
+```python
+breaker = repo.L.Breaker(name="BRK-NEW", normalOpen=False, open=True)
+repo.commit()
+
+report = repo.export(out / "created")
+
+added = {file.source.name: len(file.added) for file in report.changed}
+assert set(added) == {"Nordic44-HV_EQ.xml", "Nordic44-HV_SSH.xml"}
+```
+
+`normalOpen` is an EQ attribute and `open` an SSH one, so the breaker gets a
+block in each file, typed the way that file's profile types it.
+
+### When no file can take a statement
+
+A statement whose profile has no file loaded — an `Analog` belongs to the
+Operation profile, which Nordic44 does not include — is never dropped silently:
+
+```python
+from lazycim.export import UnroutableTriplesError
+
+repo = load()
+repo.L.Analog(name="PMU", PowerSystemResource=repo.query(L.ACLineSegments).first())
+repo.commit()
+
+try:
+    repo.export(out / "refused")
+except UnroutableTriplesError as error:
+    assert "Analog" in str(error)
+else:
+    raise AssertionError("expected UnroutableTriplesError")
+```
+
+Pass `route` to decide instead. It receives the statement and the files it tied
+between, and returns the path of a loaded file — or `None` to drop it:
+
+```python
+eq_file = next(path for path in nordic44_files() if path.name.endswith("_EQ.xml"))
+
+report = repo.export(out / "routed", route=lambda triple, candidates: eq_file)
+
+assert [file.source.name for file in report.changed] == ["Nordic44-HV_EQ.xml"]
+```
+
+## Model headers
+
+Each file's `md:FullModel` header is written back as it was read. To publish the
+export as new model versions instead, bump the headers: every file gets a new
+identity that `md:Model.Supersedes` the old one, a fresh `md:Model.created`, an
+incremented `md:Model.version`, and `md:Model.DependentOn` pointing at the new
+identities of the other files:
+
+```python
+repo = load()
+report = repo.export(out / "bumped", bump_header=True)
+
+text = (out / "bumped" / "Nordic44-HV_SSH.xml").read_text(encoding="utf-8")
+assert "<md:Model.Supersedes" in text
+assert "<md:Model.version>2</md:Model.version>" in text
+```
+
+## Patch or rewrite
+
+By default export **patches** each file: it edits the file's own text, so every
+line an edit does not touch stays byte-identical. That relies on the flat layout
+CGMES files have — one property per line — and export checks each file actually
+reads back to what was loaded before patching it.
+
+A file that is not laid out that way is written whole instead, through
+kgraphpy's CIM/XML serializer, with a warning; its entry in the report has
+`rewritten=True`. Pass `strict=True` to refuse such a file rather than rewrite
+it, or `mode="rewrite"` to write every file whole:
+
+```python
+report = repo.export(out / "rewritten", mode="rewrite")
+
+assert all(file.rewritten for file in report.files.values())
+```
+
+A rewritten file holds the same statements, but kgraphpy lays it out its own
+way — subjects grouped by type, properties sorted — so a text diff against the
+original touches nearly every line.
+
+## Safety
+
+- Existing files in the target directory are never overwritten unless you pass
+  `overwrite=True`, and export checks all of them before writing any.
+- A source file that changed on disk since it was loaded raises
+  `SourceChangedError`: reload the model, or the export could write over the
+  change.
+
+## Dumping one merged graph
+
+`InMemoryGraphBackend.serialize()` still writes the whole merged graph as a
+single file, ontology included. That is useful for inspection or a round trip
+through a format you control, but it is not a CGMES file set:
+
+```python
+from lazycim.demo import load_toy
+
+toy = load_toy()
+
+assert "NORTH-SOUTH-1" in toy.db.serialize(format="turtle")
+```
