@@ -317,7 +317,8 @@ def plan_export(
 
     ``rdf:type`` is not routed: a file that receives statements about a subject
     it did not describe also receives the type its own profile would state for
-    it (:meth:`ProfileIndex.most_specific`).
+    it (:meth:`ProfileIndex.most_specific`). Only a subject that lands nowhere
+    else -- an object created with nothing but its type -- is routed by class.
 
     Parameters
     ----------
@@ -350,7 +351,8 @@ def plan_export(
 
     rdf_type = URIRef(RDF_TYPE)
     introduced: dict[SourceFile, set[Node]] = defaultdict(set)
-    for subject, predicate, obj in _new_statements(live, sources):
+    new = _new_statements(live, sources)
+    for subject, predicate, obj in new:
         if predicate == rdf_type:
             continue
         targets = origin.get((subject, predicate))
@@ -369,6 +371,17 @@ def plan_export(
             stated = _stated_type(source, _types(live, subject), index)
             if stated is not None:
                 planned[source].add((subject, rdf_type, stated))
+
+    typed_only = {s for s, p, _o in new if p == rdf_type} - {
+        subject for graph in planned.values() for subject in graph.subjects()
+    }
+    for subject in sorted(typed_only):
+        classes = _types(live, subject)
+        typable = [s for s in instances if _stated_type(s, classes, index) is not None]
+        for source in _break_tie(typable, subject, described, index, precedence):
+            planned[source].add(
+                (subject, rdf_type, _stated_type(source, classes, index))
+            )
 
     return planned
 

@@ -19,6 +19,7 @@ from ..fixtures.cgmes_mini import (
     NODE_1,
     NODE_2,
     TERMINAL_2,
+    TOPOLOGICAL_NODE,
     mini_backend,
 )
 
@@ -230,3 +231,56 @@ def test_a_custom_precedence_is_honoured(exchange):
 
 def test_the_default_precedence_puts_equipment_first():
     assert DEFAULT_PRECEDENCE == ("EQ", "TP", "SSH", "SV", "GL", "OP")
+
+
+NEW_TERMINAL = URIRef("urn:uuid:2a000000-0000-4000-8000-000000000003")
+
+
+def test_a_created_object_is_spread_across_the_profiles_declaring_it(exchange):
+    created = {
+        (NEW_TERMINAL, RDF_TYPE, cim("Terminal")),
+        (NEW_TERMINAL, cim("IdentifiedObject.mRID"), Literal(str(NEW_TERMINAL)[9:])),
+        (NEW_TERMINAL, cim("IdentifiedObject.name"), Literal("LINE-1 T3")),
+        (NEW_TERMINAL, cim("Terminal.ConductingEquipment"), URIRef(LINE)),
+        (NEW_TERMINAL, cim("ACDCTerminal.connected"), Literal(True)),
+        (NEW_TERMINAL, cim("Terminal.TopologicalNode"), URIRef(TOPOLOGICAL_NODE)),
+    }
+    for triple in created:
+        exchange.live.add(triple)
+
+    planned = exchange.plan()
+
+    added = {
+        name: changes(exchange.original(name), planned[name])[0] for name in planned
+    }
+    typed = (NEW_TERMINAL, RDF_TYPE, cim("Terminal"))
+    assert added["mini_EQ.xml"] == {
+        typed,
+        (NEW_TERMINAL, cim("IdentifiedObject.mRID"), Literal(str(NEW_TERMINAL)[9:])),
+        (NEW_TERMINAL, cim("IdentifiedObject.name"), Literal("LINE-1 T3")),
+        (NEW_TERMINAL, cim("Terminal.ConductingEquipment"), URIRef(LINE)),
+    }
+    assert added["mini_SSH.xml"] == {
+        typed,
+        (NEW_TERMINAL, cim("ACDCTerminal.connected"), Literal(True)),
+    }
+    assert added["mini_TP.xml"] == {
+        typed,
+        (NEW_TERMINAL, cim("Terminal.TopologicalNode"), URIRef(TOPOLOGICAL_NODE)),
+    }
+
+
+def test_an_object_created_with_nothing_but_its_type_still_lands(exchange):
+    typed = (NEW_TERMINAL, RDF_TYPE, cim("Terminal"))
+    exchange.live.add(typed)
+
+    planned = exchange.plan()
+
+    added = {
+        name: changes(exchange.original(name), planned[name])[0] for name in planned
+    }
+    assert added == {
+        "mini_EQ.xml": {typed},
+        "mini_SSH.xml": set(),
+        "mini_TP.xml": set(),
+    }
