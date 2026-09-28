@@ -542,17 +542,23 @@ def _kept(source: SourceFile, live: Graph) -> Graph:
 
 
 def _new_statements(live: Graph, sources: Sequence[SourceFile]) -> list[Triple]:
-    """What the live graph holds that no source file did, headers aside.
+    """What the live graph holds that no source file did, as instance data.
+
+    Statements about a model header or about anything a vocabulary describes
+    -- a class, a property, the ontology itself -- are not instance data, and
+    no instance file is the place for them even when they are new.
 
     Sorted, so routing -- and any error listing what could not be routed -- is
     the same from one run to the next.
     """
-    headers = {s.header_subject for s in sources if s.header_subject is not None}
+    excluded = {s.header_subject for s in sources if s.header_subject is not None}
     known: set[Triple] = set()
     for source in sources:
         known.update(source.triples)
         known.update(source.header)
+        if source.kind == "vocabulary":
+            excluded.update(source.triples.subjects())
 
     return sorted(
-        triple for triple in live if triple not in known and triple[0] not in headers
+        triple for triple in live if triple not in known and triple[0] not in excluded
     )

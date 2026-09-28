@@ -21,7 +21,9 @@ from ..fixtures.cgmes_mini import (
     BREAKER,
     CIM,
     EQ_FILE,
+    EQ_HEADER,
     LINE,
+    MD,
     NODE_1,
     NODE_2,
     SSH_FILE,
@@ -402,3 +404,23 @@ def test_a_route_hook_settles_a_tie(two_equipment_files):
         two_equipment_files.original("second_EQ.xml"), planned["second_EQ.xml"]
     )
     assert added == {named, (created, RDF_TYPE, cim("ConnectivityNode"))}
+
+
+# ======================================================
+# What is not instance data
+# ======================================================
+
+
+def test_header_and_vocabulary_statements_never_reach_a_file(exchange):
+    header = URIRef(EQ_HEADER)
+    exchange.live.remove((header, URIRef(f"{MD}Model.version"), None))
+    exchange.live.add((header, URIRef(f"{MD}Model.version"), Literal("2")))
+    comment = URIRef("http://www.w3.org/2000/01/rdf-schema#comment")
+    exchange.live.add((cim("ACLineSegment"), comment, Literal("edited schema")))
+
+    planned = exchange.plan()
+
+    for name, graph in planned.items():
+        assert isomorphic(graph, exchange.original(name)), name
+        assert (header, None, None) not in graph
+        assert (cim("ACLineSegment"), None, None) not in graph
