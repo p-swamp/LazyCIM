@@ -11,7 +11,7 @@ uv sync --extra tests --extra kgraphpy --extra validation --extra docs
 | --- | --- | --- |
 | unit | `uv run pytest` | Everything, against in-memory fixtures. The default. |
 | performance | included above | Query-count slopes. |
-| integration | `uv run pytest -m integration` | Real Nordic44 and CGMES corpora, plus SHACL. |
+| integration | `uv run pytest -m integration` | Real Nordic44, MicroGrid and CGMES corpora, plus SHACL. |
 | docs | `uv run pytest -m docs` | Every example in `docs/` and `README.md`. |
 | mutation | `uv run mutmut run` | Whether the unit tier notices when the code is wrong. |
 
@@ -71,6 +71,34 @@ The SHACL tier validates Nordic44 through KGVerifyPy before and after LazyCIM
 has read, modified, created and committed to it: **a model that arrives valid
 must still be valid afterwards.** It takes a few minutes and needs the
 `validation` extra.
+
+The MicroGrid tier is the same promise made about **export**, on a model
+another tool wrote. `tests/integration/test_microgrid_export.py` loads ENTSO-E's
+Belgian MicroGrid through `KGraphPyBackend`, then, through LazyCIM alone:
+
+- changes EQ values and SSH operating state;
+- deletes a load with the terminal, flow and status that point at it;
+- builds a new 110 kV substation with a voltage level, busbar, line, load,
+  topology and location.
+
+It exports with bumped headers and hands the written files to KGVerifyPy, loaded
+from disk as a KGVerifyPy user would, against ENTSO-E's per-profile,
+cross-profile and header shapes.
+
+Real models arrive with a few violations — MicroGrid's SSH file states no
+`mRID`, as Nordic44's does not either — so conformity is judged against the
+source's own validation: every shape set the source passes must still pass, and
+the others may gain no new *kind* of violation. A negative control clears a
+required attribute and checks KGVerifyPy catches it, so the check is known to
+be able to fail.
+
+```bash
+uv run pytest -m integration -k microgrid
+```
+
+It needs the `kgraphpy` and `validation` extras, and the network on a cold
+cache: the CIM JSON-LD context KGVerifyPy types literals with is fetched
+online.
 
 Tests skip rather than fail when a corpus cannot be obtained, so the tier
 degrades gracefully offline.

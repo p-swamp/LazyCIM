@@ -188,6 +188,40 @@ A rewritten file holds the same statements, but kgraphpy lays it out its own
 way — subjects grouped by type, properties sorted — so a text diff against the
 original touches nearly every line.
 
+## Checking the result with KGVerifyPy
+
+The written files are ordinary CIM/XML, so any CGMES validator can check them.
+With [KGVerifyPy](https://github.com/statnett/KGVerifyPy) (the `validation`
+extra) and ENTSO-E's SHACL shapes, a check looks like this:
+
+```py
+from kgraphpy.jsonld_utilities import DEFAULT_CONTEXT_LINK, load_json_from_url
+from kgverifypy.data_handler import DataHandler
+from kgverifypy.validation_service import ShaclValidationService
+from rdflib import Graph
+
+handler = DataHandler()
+handler.set_data_files([str(out / "EQ.xml"), str(out / "EQ_BD.xml")], "cimxml")
+handler.load_data_files()
+
+service = ShaclValidationService()
+service.prepare_data_for_validation(
+    handler.data_graph,
+    None,
+    add_datatypes=True,  # CIM/XML literals carry no datatype
+    context_data=load_json_from_url(DEFAULT_CONTEXT_LINK),
+)
+shapes = Graph().parse("61970-600-2_Equipment-AP-Con-Simple-SHACL.ttl")
+result = service.validate_graphs(handler.data_graph, shapes, None)
+```
+
+Compare the result with the same validation of the **source** files rather
+than expecting `result.conforms`: real models, ENTSO-E's own test models
+included, often arrive with a few violations, and an export can only be held to
+not adding any. `tests/integration/test_microgrid_export.py` does exactly this
+for an edited MicroGrid; this block is illustrative because it needs the
+`validation` extra and the online JSON-LD context.
+
 ## Safety
 
 - Existing files in the target directory are never overwritten unless you pass

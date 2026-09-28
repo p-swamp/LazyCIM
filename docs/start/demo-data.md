@@ -1,7 +1,7 @@
 # The demo models
 
 `lazycim.demo` exists so you can try LazyCIM, and so every example in this
-documentation can be executed by the test suite. It offers two models.
+documentation can be executed by the test suite. It offers three models.
 
 ## The toy model
 
@@ -92,6 +92,53 @@ existing members — which is exactly what makes it a good illustration of
 creating an object the model does not yet contain. See
 [Creating and editing](../guide/writing.md).
 
+## The MicroGrid model
+
+```python
+from lazycim.demo import load_microgrid
+
+micro = load_microgrid()
+
+assert micro.query(L.ACLineSegments).count() == 7
+assert micro.query(L.Substations).count() == 2
+assert micro.query(L.ConformLoads).count() == 3
+assert micro.query(L.Terminals).count() == 43
+```
+
+The Belgian model of ENTSO-E's CGMES 3.0 conformity test configuration
+*MicroGrid*, with the boundary set it depends on. It is small, but it is not
+Nordic44 twice over: another tool wrote it, so its files are laid out
+differently — one-line root tag, two-space indentation, an EQ file that also
+carries ShortCircuit data — and ENTSO-E publishes SHACL shapes it is checked
+against. The test suite uses it to prove an edited, exported model is still as
+conformant as the one that came in; see [Testing](../project/testing.md).
+
+| Part | Source | Terms |
+| --- | --- | --- |
+| Instance data: Belgian EQ, SSH, TP, SV, GL, and the EQ boundary set | ENTSO-E, via its mirror in [powsybl/powsybl-core](https://github.com/powsybl/powsybl-core) | **Owned by ENTSO-E**, provided "as is"; reference ENTSO-E |
+| Ontology, 7 CGMES RDFS profiles | [entsoe/application-profiles-library](https://github.com/entsoe/application-profiles-library) | Apache-2.0 |
+
+The model's diagram (DL) and dynamics (DY) files are left out: their
+vocabularies are not among the profiles LazyCIM loads, so nothing in them
+could be typed.
+
+Like `load_nordic44()`, it loads through the in-memory backend. To edit
+MicroGrid and write it back as its own files, load `microgrid_files()` through
+`KGraphPyBackend` instead — see [Exporting](../guide/exporting.md):
+
+```python
+from lazycim.demo import microgrid_files
+
+assert [path.name.split("_")[-2] for path in microgrid_files()] == [
+    "EQ",
+    "SSH",
+    "TP",
+    "SV",
+    "GL",
+    "BD",
+]
+```
+
 ## Licensing
 
 !!! warning "Nordic44 is non-commercial"
@@ -102,7 +149,13 @@ creating an object the model does not yet contain. See
 
     Attribution: *Nordic44 test model, Statnett SF*.
 
-The first download logs a warning naming the licence and where the files
+!!! note "MicroGrid belongs to ENTSO-E"
+
+    The test configuration is owned by ENTSO-E and provided "as is"; any use of
+    it must include a reference to ENTSO-E, whose web site is its only official
+    source. LazyCIM does not redistribute it either.
+
+The first download of each logs a warning naming its terms and where the files
 landed, so this cannot happen silently. See
 [Data licensing](../project/data-licensing.md).
 
@@ -131,9 +184,10 @@ Fill the cache while you have a network:
 python -m lazycim.demo
 ```
 
-That downloads both corpora and prints the provenance. Afterwards, or on a
-machine with `LAZYCIM_DOWNLOAD=0`, `load_nordic44()` works from the cache and
-raises `CorpusUnavailable` if something is missing:
+That downloads every corpus — Nordic44, MicroGrid and the CGMES profiles —
+and prints the provenance. Afterwards, or on a machine with
+`LAZYCIM_DOWNLOAD=0`, `load_nordic44()` and `load_microgrid()` work from the
+cache and raise `CorpusUnavailable` if something is missing:
 
 ```python
 from lazycim.demo import CorpusUnavailable
@@ -145,8 +199,8 @@ assert issubclass(CorpusUnavailable, RuntimeError)
 
 ## Reading without copying
 
-Every `load_nordic44()` hands back its own copy of the graph, so one example
-cannot disturb another. The parse itself happens once per process. If you are
+Every `load_nordic44()` and `load_microgrid()` hands back its own copy of the
+graph, so one example cannot disturb another. The parse itself happens once per process. If you are
 only reading and want to skip even the copy:
 
 ```python

@@ -46,6 +46,24 @@ backend = InMemoryGraphBackend("mygrid").load("EQ.xml", "TP.xml", "SSH.xml")
 rather than parsing each into its own graph and merging. See
 [Bring your own model](../start/your-data.md#load-every-profile-into-one-graph).
 
+## Every object in a file became one object
+
+A query returns one object where there should be hundreds, or objects carry
+each other's attributes. If the file was parsed by kgraphpy directly — its
+`load_cimxml_graph()`, or `format="cimxml"` in rdflib — look at the file's
+**path**: if it contains a UUID, kgraphpy took that UUID for every identifier in
+the file.
+
+`KGraphPyBackend` is not affected: it parses under a fixed base URI, so where
+the file lives makes no difference. When calling kgraphpy yourself, keep UUIDs
+out of the paths, or parse with an explicit base:
+
+```py
+graph.parse(
+    data=path.read_bytes(), format="cimxml", publicID="http://example.org/model"
+)
+```
+
 ## A field I expect is `None`
 
 CGMES models are partial by design. Check, in order:

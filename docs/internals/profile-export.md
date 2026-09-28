@@ -121,3 +121,17 @@ exports it:
 - a bumped export touches only header lines;
 - and each file still reads back as its source plus and minus exactly the
   reported statements.
+
+`tests/integration/test_microgrid_export.py` holds it to CGMES conformity on a
+model another tool wrote. ENTSO-E's MicroGrid is edited, extended and pruned
+across EQ, SSH, TP, SV and GL, exported with bumped headers, and validated by
+KGVerifyPy against ENTSO-E's SHACL shapes:
+
+- every file is patched in place, not rewritten;
+- a fresh load of the export finds every edit;
+- shape sets the source passes still pass, and no other gains a new kind of
+  violation.
+
+That test is also where a created `PositionPoint` was found stating an `mRID`
+its class does not have — creation now states one only for an
+`IdentifiedObject`.

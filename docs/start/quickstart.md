@@ -5,7 +5,7 @@ a DataFrame. It takes a few minutes and needs no CIM files of your own.
 
 ## 1. A model to work with
 
-`lazycim.demo` carries two ready-made models. Start with the toy one — it is
+`lazycim.demo` carries three ready-made models. Start with the toy one — it is
 built in memory, so there is nothing to download:
 
 ```python

@@ -16,11 +16,12 @@ carries no conditions.
 | Corpus | Source | Licence |
 | --- | --- | --- |
 | Nordic44 instance model | [statnett/Nordic44](https://github.com/statnett/Nordic44) | **CC BY-NC-SA 4.0** |
+| MicroGrid test model (CGMES 3.0 conformity test configuration) | ENTSO-E, via its mirror in [powsybl/powsybl-core](https://github.com/powsybl/powsybl-core) | **ENTSO-E's terms**, below |
 | ENTSO-E CGMES RDFS profiles | [entsoe/application-profiles-library](https://github.com/entsoe/application-profiles-library) | Apache-2.0 |
 | ENTSO-E CGMES SHACL shapes | same repository | Apache-2.0 |
 
-Both are pinned to a commit SHA, fetched into a cache on your machine the first
-time you ask for them, and never redistributed by this project.
+Each is pinned to a commit SHA, fetched into a cache on your machine the first
+time you ask for it, and never redistributed by this project.
 
 ## Nordic44 is non-commercial
 
@@ -41,6 +42,22 @@ If you are evaluating LazyCIM for commercial work, use `load_toy()` or your own
 model. The Nordic44 demo model is for trying the library out and for testing
 it.
 
+## MicroGrid belongs to ENTSO-E
+
+!!! note "ENTSO-E's terms, as each MicroGrid file states them"
+
+    The test configuration is **owned by ENTSO-E** and provided by ENTSO-E
+    "as it is". ENTSO-E is not liable for any damages arising from its use,
+    including its modifications, and does not warrant that its use infringes no
+    third party's rights. **Any use of the model shall include a reference to
+    ENTSO-E**, whose web site is the only official source of information
+    related to it.
+
+LazyCIM fetches the files from PowSyBl's copy, pinned to a commit, because
+ENTSO-E publishes the test configurations as archives rather than in a
+repository. The mirroring repository's MPL-2.0 licence covers PowSyBl's own
+work, not ENTSO-E's data: the terms above are the ones that apply.
+
 ## Nothing downloads silently
 
 The first fetch logs a warning naming the dataset, its licence, the licence URL
@@ -53,6 +70,7 @@ text = describe()
 
 assert "CC BY-NC-SA" in text
 assert "Statnett" in text
+assert "ENTSO-E" in text
 ```
 
 To prevent downloads entirely, set `LAZYCIM_DOWNLOAD=0`. `load_toy()` is
@@ -63,7 +81,8 @@ unaffected — it never touches the network.
 The pages on this site print output derived from Nordic44 — names, counts,
 DataFrames — so the attribution and ShareAlike terms apply to those excerpts.
 They are reproduced here for documentation purposes, with attribution to
-Statnett SF.
+Statnett SF. Excerpts derived from MicroGrid — names and counts on
+[The demo models](../start/demo-data.md) — reference ENTSO-E, its owner.
 
 ## In CI
 
