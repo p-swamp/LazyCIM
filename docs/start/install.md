@@ -23,7 +23,7 @@ Extras exist for the backends and tooling that need more than the core.
 | Extra | Install | What it adds |
 | --- | --- | --- |
 | `graphdb` | `pip install 'LazyCIM[graphdb]'` | [`GraphDBBackend`](../guide/backends.md#graphdb), for a remote SPARQL endpoint. Pulls in `requests`. |
-| `kgraphpy` | `pip install 'LazyCIM[kgraphpy]'` | `RdflibGraphBackend`, an alternative file loader that also canonicalises CIM UUIDs. |
+| `kgraphpy` | `pip install 'LazyCIM[kgraphpy]'` | [`KGraphPyBackend`](../guide/backends.md#kgraphpy), an alternative file loader that also canonicalises CIM UUIDs. |
 | `validation` | `pip install 'LazyCIM[validation]'` | SHACL validation through KGVerifyPy. |
 | `docs` | `pip install 'LazyCIM[docs]'` | Builds this site. |
 

@@ -20,8 +20,8 @@ from .backend import GraphBackendModel, SparqlJsonResult
 
 if TYPE_CHECKING:
     from .backends.graphdb import GraphDBBackend
+    from .backends.kgraphpy import KGraphPyBackend
     from .backends.memory import InMemoryGraphBackend
-    from .backends.rdflib import RdflibGraphBackend
 
 L = LazyGraphClasses()
 
@@ -32,12 +32,29 @@ L = LazyGraphClasses()
 _LAZY_BACKENDS: dict[str, tuple[str, str | None]] = {
     "GraphDBBackend": ("lazycim.backends.graphdb", "graphdb"),
     "InMemoryGraphBackend": ("lazycim.backends.memory", None),
-    "RdflibGraphBackend": ("lazycim.backends.rdflib", "kgraphpy"),
+    "KGraphPyBackend": ("lazycim.backends.kgraphpy", "kgraphpy"),
+}
+
+# Renamed backends: old name -> new name. Kept working but not cached, so every
+# access re-emits the DeprecationWarning instead of only warning once.
+_DEPRECATED_BACKEND_ALIASES: dict[str, str] = {
+    "RdflibGraphBackend": "KGraphPyBackend",
 }
 
 
 def __getattr__(name: str) -> Any:
     """Resolve backend classes on demand (PEP 562)."""
+    if name in _DEPRECATED_BACKEND_ALIASES:
+        real_name = _DEPRECATED_BACKEND_ALIASES[name]
+        import warnings
+
+        warnings.warn(
+            f"{name} is deprecated, use {real_name} instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return __getattr__(real_name)
+
     try:
         module_name, extra = _LAZY_BACKENDS[name]
     except KeyError:
@@ -82,11 +99,11 @@ __all__ = [
     "GraphBackendModel",
     "GraphDBBackend",
     "InMemoryGraphBackend",
+    "KGraphPyBackend",
     "L",
     "LazyGraphClasses",
     "LazyList",
     "LazyObject",
-    "RdflibGraphBackend",
     "SparqlJsonResult",
     "debug_object",
 ]

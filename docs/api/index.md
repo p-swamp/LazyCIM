@@ -23,7 +23,7 @@ for name in ("CIMRepository", "CIMQuery", "F", "L", "InMemoryGraphBackend"):
 | `DynamicModelFactory` | Builds those classes | [Models](models.md) |
 | `InMemoryGraphBackend` | File and in-memory store | [Backends](backends.md) |
 | `GraphDBBackend` | Remote SPARQL endpoint | [Backends](backends.md) |
-| `RdflibGraphBackend` | kgraphpy file loader | [Backends](backends.md) |
+| `KGraphPyBackend` | kgraphpy file loader | [Backends](backends.md) |
 | `GraphBackendModel` | The backend Protocol | [Backends](backends.md) |
 | `ChangeStatus` | A snapshot of pending changes | [Changes and stats](changes.md) |
 | `debug_object` | Inspect an object's fields | [Repository](repository.md) |

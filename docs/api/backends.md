@@ -15,6 +15,10 @@ See [Backends](../guide/backends.md) for choosing one, and
 
 ::: lazycim.backends.graphdb.GraphDBBackend
 
+## kgraphpy
+
+::: lazycim.backends.kgraphpy.KGraphPyBackend
+
 ## Configuration helpers
 
 ::: lazycim.config

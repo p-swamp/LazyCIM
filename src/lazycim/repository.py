@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import groupby
@@ -77,6 +78,7 @@ class CIMRepository:
             str, dict[str, tuple[str, ...]]
         ] = {}
         self.default_namespace = self._normalize_namespace(default_namespace)
+        self._namespace_warning_emitted = False
         self._ontology_schema_cache: dict[str, dict[str, tuple[type, str]]] = {}
         self._chain_cache: dict[str, tuple[str, ...]] = {}
         self._range_cache: dict[str, str | None] = {}
@@ -275,6 +277,24 @@ class CIMRepository:
         # must never be retyped once known (unlike discovered fields, which may
         # be safely widened from int to float).
         ontology_field_names = frozenset(schema)
+
+        # Ontology info was resolvable (more than the always-present mRID), yet
+        # there is no namespace to stamp `_ontology_fields` with below -- warn
+        # once so debug_object()'s UNKNOWN provenance isn't a silent surprise.
+        if (
+            not self._namespace_warning_emitted
+            and not self.default_namespace
+            and ontology_field_names - {"mRID"}
+        ):
+            self._namespace_warning_emitted = True
+            warnings.warn(
+                f"Ontology definitions were found for {class_name!r} but this "
+                "CIMRepository has no default_namespace set; debug_object() "
+                "provenance and strict field validation will be unavailable. "
+                "Pass default_namespace=<namespace> to CIMRepository to enable them.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         # 2. Augment schema based on discovered attributes if ontology is missing or incomplete
         new_fields = []

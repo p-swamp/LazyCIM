@@ -45,11 +45,11 @@ def test_nordic44_topology_conforms(validate_against_shapes):
     datatype enrichment, shape parsing and pySHACL execution.
     """
     pytest.importorskip("kgraphpy")
-    from lazycim import RdflibGraphBackend
+    from lazycim import KGraphPyBackend
 
     from ..fixtures.corpora import nordic44_profile_file
 
-    graph = RdflibGraphBackend(
+    graph = KGraphPyBackend(
         "nordic44-tp", files=[str(nordic44_profile_file("_TP.xml"))]
     ).graph
 
@@ -90,13 +90,13 @@ def test_shapes_have_focus_nodes_in_the_model(validate_against_shapes):
     pytest.importorskip("kgverifypy")
     from kgverifypy.validation_service import ShaclValidationService
 
-    from lazycim import RdflibGraphBackend
+    from lazycim import KGraphPyBackend
 
     from ..fixtures.corpora import cgmes_shacl_file, nordic44_profile_file
     from .conftest import _copy_with_namespaces
 
     data = _copy_with_namespaces(
-        RdflibGraphBackend(
+        KGraphPyBackend(
             "nordic44-eq", files=[str(nordic44_profile_file("_EQ.xml"))]
         ).graph
     )
