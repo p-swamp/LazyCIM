@@ -15,17 +15,28 @@ records and on graphs, so it can be tested without any file format involved.
 
 from __future__ import annotations
 
+import hashlib
+from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from rdflib import Graph
+from rdflib import Graph, URIRef
+
+from lazycim.constants import (
+    DCAT_KEYWORD,
+    OWL_ONTOLOGY,
+    OWL_VERSION_IRI,
+    RDF_PROPERTY,
+    RDF_TYPE,
+    RDFS_CLASS,
+    RDFS_DOMAIN,
+)
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Iterable
 
-    from rdflib import URIRef
-
-__all__ = ["Qualifier", "SourceFile"]
+__all__ = ["ProfileIndex", "Qualifier", "SourceFile", "vocabulary_source"]
 
 #: How a CIM/XML file writes identifiers: ``_x``/``#_x``, or ``urn:uuid:x``.
 type Qualifier = Literal["underscore", "urn"]
@@ -76,3 +87,115 @@ class SourceFile:
     keyword: str | None = None
     qualifier: Qualifier = "underscore"
     sha256: str = ""
+
+
+def vocabulary_source(path: str | Path) -> SourceFile:
+    """Read one RDFS vocabulary file, named by its ``owl:Ontology`` node.
+
+    A CGMES vocabulary states its short name (``dcat:keyword``) and the
+    versioned IRI instance headers conform to (``owl:versionIRI``). A file
+    without them is still recorded; it simply cannot claim any data.
+
+    Parameters
+    ----------
+    path : str | Path
+        An RDF/XML vocabulary, such as an ENTSO-E ``*-AP-Voc-RDFS2020.rdf``.
+
+    Returns
+    -------
+    SourceFile
+        A ``"vocabulary"`` source holding every statement in the file.
+    """
+    path = Path(path)
+    data = path.read_bytes()
+    graph = Graph().parse(data=data, format="xml", publicID=path.as_uri())
+
+    keyword = None
+    profiles: set[str] = set()
+    for ontology in graph.subjects(URIRef(RDF_TYPE), URIRef(OWL_ONTOLOGY)):
+        keyword = keyword or graph.value(ontology, URIRef(DCAT_KEYWORD))
+        profiles.update(
+            str(iri) for iri in graph.objects(ontology, URIRef(OWL_VERSION_IRI))
+        )
+
+    return SourceFile(
+        path=path,
+        kind="vocabulary",
+        triples=graph,
+        profiles=frozenset(profiles),
+        keyword=None if keyword is None else str(keyword),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
+
+
+class ProfileIndex:
+    """Which profiles declare each predicate and class.
+
+    Built from vocabulary sources, each read on its own: once vocabularies are
+    merged, a shared class such as ``Terminal`` is declared by all of them and
+    nothing records which document said what.
+
+    Parameters
+    ----------
+    predicates : dict[URIRef, frozenset[str]]
+        Profile IRIs declaring each property.
+    classes : dict[URIRef, frozenset[str]]
+        Profile IRIs declaring each class.
+    keywords : dict[str, str]
+        Short name of each profile IRI, such as ``"EQ"``.
+    """
+
+    def __init__(
+        self,
+        predicates: dict[URIRef, frozenset[str]],
+        classes: dict[URIRef, frozenset[str]],
+        keywords: dict[str, str],
+    ) -> None:
+        self._predicates = predicates
+        self._classes = classes
+        self._keywords = keywords
+
+    @classmethod
+    def from_sources(cls, sources: Iterable[SourceFile]) -> ProfileIndex:
+        """Index every vocabulary among ``sources``; instance files are ignored.
+
+        A property is what a vocabulary types ``rdf:Property`` or gives an
+        ``rdfs:domain``; a class is what it types ``rdfs:Class``.
+        """
+        predicates: dict[URIRef, set[str]] = defaultdict(set)
+        classes: dict[URIRef, set[str]] = defaultdict(set)
+        keywords: dict[str, str] = {}
+
+        rdf_type = URIRef(RDF_TYPE)
+        for source in sources:
+            if source.kind != "vocabulary":
+                continue
+            graph = source.triples
+            declared_properties = set(graph.subjects(rdf_type, URIRef(RDF_PROPERTY)))
+            declared_properties.update(graph.subjects(URIRef(RDFS_DOMAIN), None))
+            declared_classes = set(graph.subjects(rdf_type, URIRef(RDFS_CLASS)))
+            for profile in source.profiles:
+                for predicate in declared_properties:
+                    predicates[predicate].add(profile)
+                for declared in declared_classes:
+                    classes[declared].add(profile)
+                if source.keyword is not None:
+                    keywords[profile] = source.keyword
+
+        return cls(
+            {key: frozenset(value) for key, value in predicates.items()},
+            {key: frozenset(value) for key, value in classes.items()},
+            keywords,
+        )
+
+    def profiles_of_predicate(self, predicate: str | URIRef) -> frozenset[str]:
+        """The profile IRIs whose vocabulary declares ``predicate``."""
+        return self._predicates.get(URIRef(predicate), frozenset())
+
+    def profiles_of_class(self, cls: str | URIRef) -> frozenset[str]:
+        """The profile IRIs whose vocabulary declares the class ``cls``."""
+        return self._classes.get(URIRef(cls), frozenset())
+
+    def keyword(self, profile: str) -> str | None:
+        """The short name of a profile IRI, or ``None`` if no vocabulary names it."""
+        return self._keywords.get(str(profile))
