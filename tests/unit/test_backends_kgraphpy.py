@@ -271,7 +271,8 @@ def test_from_env_requires_the_files_setting(monkeypatch):
 
 def test_env_settings_are_declared():
     assert [setting.setting for setting in KGraphPyBackend.env_settings] == [
-        "CIM_FILES"
+        "CIM_FILES",
+        "ONTOLOGY_FILES",
     ]
     assert KGraphPyBackend.env_settings[0].required is True
 
