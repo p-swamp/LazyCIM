@@ -3,19 +3,121 @@ name = "LazyCIM"
 version = "0.1.0"
 description = "LazyCIM is a Python library for querying, navigating, and editing CIM/CGMES models using a dynamic, ontology-driven API. Think SQLAlchemy for power system knowledge graphs."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
+
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 
 authors = [
     { name = "Louis Pauchet", email = "louis.pauchet@sintef.no" },
     { name = "Hallvar Haugdal", email = "hallvar.haugdal@sintef.no" },
 ]
 
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
+]
+
 dependencies = ["loguru>=0.7.3", "pandas>=2.0", "pydantic>=2.0", "rdflib>=7.0"]
 
+
+[project.optional-dependencies]
+
+kgraphpy = ["kgraphpy"]
+
+graphdb = ["requests>=2.31.0"]
+
+# SHACL validation of CIM/CGMES models, used by the integration tier.
+validation = ["kgverifypy"]
+
+# Pinned so CI and local runs cannot disagree about what a lint error is.
+lint = ["ruff==0.16.8"]
+
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.27",
+]
+
+tests = [
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "requests-mock>=1.12.0",
+    "LazyCIM[graphdb]",
+]
+
+dev = [
+    "ipykernel>=7.3.0",
+    "jupyter>=1.1.1",
+    "dotenv>=0.9.9",
+    "LazyCIM[tests]",
+    "LazyCIM[kgraphpy]",
+    "LazyCIM[validation]",
+    "LazyCIM[lint]",
+    "LazyCIM[docs]",
+]
+
+
+[tool.uv.sources]
+kgraphpy = { git = "https://github.com/statnett/KGraphPy.git" }
+kgverifypy = { git = "https://github.com/statnett/KGVerifyPy.git" }
+
+
 [project.urls]
-Homepage = "https://github.com/<org>/LazyCIM"
-Repository = "https://github.com/<org>/LazyCIM"
+Homepage = "https://github.com/LouisPauchet/LazyCIM"
+Repository = "https://github.com/LouisPauchet/LazyCIM"
+Issues = "https://github.com/LouisPauchet/LazyCIM/issues"
+# Documentation = "..."
+# Set once the documentation site has an address. The checklist of everything
+# that has to change at the same time is in docs/project/deploying-docs.md.
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
 build-backend = "uv_build"
+
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# E712: `F.field == True` builds a filter expression rather than testing
+#       truthiness, so the usual "use `if x:`" advice does not apply here.
+# B018: a bare attribute access inside `pytest.raises` is the assertion.
+"tests/**" = ["E712", "B018"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers -m 'not integration and not docs'"
+markers = [
+    "integration: end-to-end tests against real CGMES corpora (deselected by default)",
+    "slow: tests that take more than a few seconds",
+    "graphdb: requires a live GraphDB endpoint via LAZYCIM_GRAPHDB_URL",
+    "docs: executes the code examples in docs/ and README.md (deselected by default)",
+]
+filterwarnings = ["error::DeprecationWarning:lazycim.*"]
+
+
+[tool.coverage.run]
+source = ["src/lazycim"]
+branch = true
+parallel = true
+
+[tool.coverage.paths]
+source = ["src/lazycim", "*/site-packages/lazycim"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+skip_covered = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+    "@(abc\\.)?abstractmethod",
+]

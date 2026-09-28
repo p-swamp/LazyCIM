@@ -1,0 +1,165 @@
+# Transactions
+
+Changes accumulate on the repository until you apply or discard them.
+
+```python
+from lazycim import F, L
+from lazycim.demo import load_toy
+
+repo = load_toy()
+```
+
+## Seeing what is pending
+
+```python
+line = repo.query(L.ACLineSegments).first()
+line.name = "RENAMED"
+
+status = repo.status()
+
+assert status.has_changes
+print(status)
+```
+
+`status()` returns a snapshot with three groups — created, modified and
+deleted:
+
+```python
+repo = load_toy()
+
+repo.L.VoltageLevel(name="NEW VL")
+repo.query(L.ACLineSegments).first().name = "RENAMED"
+repo.query(L.Terminals).first().delete()
+
+status = repo.status()
+
+assert len(status.created) == 1
+assert len(status.modified) == 1
+assert len(status.deleted) == 1
+```
+
+It is a snapshot, not a live view — take it again after further edits.
+
+## Applying
+
+```python
+repo.commit()
+
+assert repo.status().has_changes is False
+```
+
+`commit()` writes everything pending and clears the pending state.
+
+### What a commit actually sends
+
+Not one call per triple. Operations are collected, kept in order, and
+coalesced into contiguous runs of additions and removals, so a mixed commit is
+roughly four backend calls:
+
+1. triples for created objects
+2. removals of the old values of modified fields
+3. additions of the new values
+4. removals for deleted objects
+
+Order is preserved rather than grouped by kind, because a removal can match a
+triple added earlier in the same commit.
+
+```python
+repo = load_toy()
+
+for index in range(20):
+    repo.L.VoltageLevel(name=f"VL-{index}")
+
+with repo.measure() as work:
+    repo.commit()
+
+assert work.write_calls > 0
+assert repo.query(L.VoltageLevels).count() == 22
+```
+
+On a remote store this is the difference between a second and a minute — see
+[Performance](performance.md).
+
+## Discarding
+
+```python
+repo = load_toy()
+line = repo.query(L.ACLineSegments).first()
+original = line.name
+
+line.name = "MISTAKE"
+assert repo.status().has_changes
+
+repo.rollback()
+
+assert line.name == original
+assert repo.status().has_changes is False
+```
+
+`rollback()` restores modified fields in memory and drops created objects from
+the cache. It touches the store only in the sense that it never reached it.
+
+## What this is not
+
+!!! warning "`commit()` is not an atomic transaction"
+
+    It is a batched flush. There is no backend-side transaction and no
+    rollback after the fact: if the store fails partway through, some triples
+    are written and some are not, and the pending state is cleared regardless.
+
+    For a store that supports real transactions, drive them at the store and
+    treat `commit()` as the thing that fills one.
+
+Likewise, LazyCIM's caches are a snapshot taken when it first needed them. A
+model another writer changes underneath you is not noticed until you call
+`invalidate_caches()`.
+
+## Cancelling a change by reverting it
+
+Setting a field back to its original value removes the pending change rather
+than recording a second one:
+
+```python
+repo = load_toy()
+line = repo.query(L.ACLineSegments).first()
+original = line.name
+
+line.name = "A"
+line.name = "B"
+line.name = original
+
+assert repo.status().has_changes is False
+```
+
+The original value is remembered from the first edit, so a field modified
+several times still commits as one write.
+
+## Objects built elsewhere
+
+An object created outside the repository can be handed to it:
+
+```python
+repo = load_toy()
+level = repo.L.VoltageLevel(name="TRACKED")
+
+assert repo.status().has_changes
+```
+
+`repo.L` already tracks what it builds. `repo.add(obj)` is there for an object
+assembled some other way.
+
+## Cost
+
+```python
+repo = load_toy()
+repo.query(L.ACLineSegments).first().name = "RENAMED"
+
+with repo.measure() as work:
+    repo.commit()
+
+print(work)
+assert work.write_calls >= 1
+```
+
+`QueryStats` counts reads, rows, writes and elapsed time. See
+[Performance](performance.md).

@@ -1,0 +1,172 @@
+"""Shared fixtures for the LazyCIM test suite.
+
+Every test drives the repository through :class:`RecordingRDFStore`, a single
+rdflib-backed double that speaks the SPARQL-JSON contract and records how much
+work the repository asked of it. Counting queries here rather than in the
+library keeps the performance assertions independent of any instrumentation the
+library itself grows.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from rdflib import Graph
+
+from lazycim import CIMRepository
+from lazycim.backends.memory import InMemoryGraphBackend
+
+from .fixtures.graphs import (
+    CIM,
+    add_sample_ontology,
+    add_write_instances,
+    sample_cim_graph,
+    synthetic_cim_graph,
+    topology_graph,
+    write_ontology_graph,
+)
+
+
+class RecordingRDFStore(InMemoryGraphBackend):
+    """The shipped in-memory backend, plus counters for what was asked of it.
+
+    Subclassing rather than reimplementing means every test in this suite is
+    also a conformance test for InMemoryGraphBackend. Counting here rather than
+    inside the library keeps the performance assertions independent of any
+    instrumentation the library itself grows.
+    """
+
+    def __init__(self, graph: Graph | None = None) -> None:
+        super().__init__("recording", graph=graph if graph is not None else Graph())
+        self.query_count = 0
+        self.queries: list[str] = []
+        self.write_calls = 0
+        self.triples_written = 0
+        self.triples_removed = 0
+
+    # ------------------------------------------------------------------
+    # Reads
+    # ------------------------------------------------------------------
+
+    def execute(self, query: str) -> dict[str, Any]:
+        self.query_count += 1
+        self.queries.append(query)
+        return super().execute(query)
+
+    # ------------------------------------------------------------------
+    # Writes
+    #
+    # Only the counters live here; the writing itself is the backend's. The
+    # batch methods count one call regardless of size, which is what the
+    # repository's round-trip assertions are about, so they must not delegate
+    # to the single-triple methods and count twice.
+    # ------------------------------------------------------------------
+
+    def add_triple(self, subject: str, predicate: str, obj: Any) -> None:
+        self.write_calls += 1
+        self.triples_written += 1
+        super().add_triple(subject, predicate, obj)
+
+    def remove_triple(
+        self,
+        subject: str | None,
+        predicate: str | None = None,
+        obj: Any = None,
+    ) -> None:
+        self.write_calls += 1
+        self.triples_removed += 1
+        super().remove_triple(subject, predicate, obj)
+
+    def add_triples(self, triples) -> None:
+        """Batch insert. Counts as one write call regardless of triple count."""
+        self.write_calls += 1
+        for subject, predicate, obj in triples:
+            self.triples_written += 1
+            super().add_triple(subject, predicate, obj)
+
+    def remove_triples(self, patterns) -> None:
+        """Batch removal. Counts as one write call regardless of pattern count."""
+        self.write_calls += 1
+        for subject, predicate, obj in patterns:
+            self.triples_removed += 1
+            super().remove_triple(subject, predicate, obj)
+
+    # ------------------------------------------------------------------
+    # Test helpers
+    # ------------------------------------------------------------------
+
+    def reset_counts(self) -> None:
+        """Zero every counter, so a test can measure one operation in isolation."""
+        self.query_count = 0
+        self.queries.clear()
+        self.write_calls = 0
+        self.triples_written = 0
+        self.triples_removed = 0
+
+
+# ======================================================
+# Store fixtures
+# ======================================================
+
+
+@pytest.fixture
+def make_store():
+    """Factory building a :class:`RecordingRDFStore` over an arbitrary graph."""
+
+    def _make(graph: Graph | None = None) -> RecordingRDFStore:
+        return RecordingRDFStore(graph)
+
+    return _make
+
+
+@pytest.fixture
+def sample_repository() -> tuple[CIMRepository, RecordingRDFStore]:
+    """Repository over the sample line/terminal/location model, no ontology."""
+    store = RecordingRDFStore(sample_cim_graph())
+    return CIMRepository(store), store
+
+
+@pytest.fixture
+def sample_repository_with_ontology() -> tuple[CIMRepository, RecordingRDFStore]:
+    """Repository over the sample model with its RDFS ontology declared."""
+    graph = sample_cim_graph()
+    add_sample_ontology(graph)
+    store = RecordingRDFStore(graph)
+    return CIMRepository(store), store
+
+
+@pytest.fixture
+def topology_repository() -> tuple[CIMRepository, RecordingRDFStore]:
+    """Repository containing a topology with three connectivity nodes."""
+    store = RecordingRDFStore(topology_graph())
+    return CIMRepository(store), store
+
+
+@pytest.fixture
+def write_repository() -> tuple[CIMRepository, RecordingRDFStore]:
+    """Repository with a declared ontology and a default namespace, ready to write."""
+    graph = write_ontology_graph()
+    add_write_instances(graph)
+    store = RecordingRDFStore(graph)
+    return CIMRepository(store, default_namespace=CIM), store
+
+
+@pytest.fixture
+def synthetic_repository():
+    """Factory for a repository over a synthetic model of a chosen size.
+
+    Used by the performance tier, which asserts the same operation costs the
+    same number of queries at two very different graph sizes.
+    """
+
+    def _make(
+        n_lines: int, *, with_ontology: bool = True, **repo_kwargs: Any
+    ) -> tuple[CIMRepository, RecordingRDFStore]:
+        store = RecordingRDFStore(
+            synthetic_cim_graph(n_lines, with_ontology=with_ontology)
+        )
+        repo = CIMRepository(store, **repo_kwargs)
+        return repo, store
+
+    return _make

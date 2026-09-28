@@ -1,0 +1,198 @@
+"""Fixtures for the integration tier, which runs against real CGMES corpora.
+
+The corpora are downloaded on demand (see ``tests/fixtures/corpora.py``) and
+parsed once per session, because parsing ~4 MB of RDF costs a few seconds.
+Every fixture here skips rather than fails when a corpus cannot be obtained,
+so the tier degrades gracefully offline.
+"""
+
+from __future__ import annotations
+
+import pytest
+from rdflib import Graph
+
+from lazycim import CIMRepository
+
+from ..conftest import RecordingRDFStore
+from ..fixtures.corpora import (
+    CorpusUnavailable,
+    cgmes_rdfs_files,
+    cgmes_shacl_file,
+    nordic44_files,
+    nordic44_profile_file,
+)
+
+CIM = "http://iec.ch/TC57/CIM100#"
+
+#: Marks the whole tier, so `pytest -m "not integration"` skips it.
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="session")
+def nordic44_backend():
+    """The Nordic44 model loaded through the shipped kgraphpy backend.
+
+    This is the only fixture that exercises RdflibGraphBackend against real
+    CIM/XML; the rest of the suite drives the repository through its own store.
+    """
+    pytest.importorskip("kgraphpy", reason="needs the 'kgraphpy' extra")
+    from lazycim import RdflibGraphBackend
+
+    try:
+        files = nordic44_files()
+    except CorpusUnavailable as error:
+        pytest.skip(f"Nordic44 corpus unavailable: {error}")
+
+    return RdflibGraphBackend("nordic44", files=[str(path) for path in files])
+
+
+@pytest.fixture(scope="session")
+def nordic44_graph(nordic44_backend):
+    """The Nordic44 instance data with the CGMES RDFS profiles merged in."""
+    try:
+        profiles = cgmes_rdfs_files()
+    except CorpusUnavailable as error:
+        pytest.skip(f"CGMES RDFS profiles unavailable: {error}")
+
+    graph = nordic44_backend.graph
+    for path in profiles:
+        graph.parse(str(path), format="xml")
+
+    return graph
+
+
+@pytest.fixture
+def nordic44_repository(nordic44_graph):
+    """A fresh repository over the shared graph, with counting instrumentation.
+
+    The repository is per-test so caches never leak between tests, while the
+    expensive graph parse stays session-scoped.
+    """
+    store = RecordingRDFStore(nordic44_graph)
+    return CIMRepository(store, default_namespace=CIM), store
+
+
+# ======================================================
+# SHACL validation (KGVerifyPy)
+# ======================================================
+
+
+def _copy_with_namespaces(source: Graph) -> Graph:
+    """Copy a graph, preserving its prefix bindings.
+
+    KGVerifyPy decides whether a model uses the CGMES exception namespaces by
+    looking up the ``cim`` prefix, so a copy that drops the bindings silently
+    loses its datatype enrichment.
+    """
+    copy = Graph()
+    for prefix, uri in source.namespace_manager.namespaces():
+        copy.namespace_manager.bind(prefix, uri, override=True)
+    copy += source
+    return copy
+
+
+@pytest.fixture(scope="session")
+def shacl_context():
+    """The CIM JSON-LD context used to type CIM/XML literals.
+
+    CIM/XML carries no datatypes, so every literal parses as a plain string.
+    SHACL constraints that do arithmetic then fail with a SPARQL type error,
+    which is what this context exists to prevent.
+    """
+    pytest.importorskip("kgverifypy", reason="needs the 'validation' extra")
+    from kgraphpy.jsonld_utilities import DEFAULT_CONTEXT_LINK, load_json_from_url
+
+    try:
+        # urlopen raises OSError subclasses (URLError included); a truncated or
+        # non-JSON body surfaces as a ValueError from json/codecs.
+        context = load_json_from_url(DEFAULT_CONTEXT_LINK)
+    except (OSError, ValueError) as error:
+        pytest.skip(f"CIM JSON-LD context unavailable: {error}")
+
+    if not isinstance(context, dict) or "@context" not in context:
+        pytest.skip("CIM JSON-LD context has an unexpected shape")
+
+    return context
+
+
+@pytest.fixture(scope="session")
+def validate_against_shapes(shacl_context):
+    """Return ``validate(data_graph, profile)`` running the KGVerifyPy pipeline."""
+    pytest.importorskip("kgverifypy", reason="needs the 'validation' extra")
+    from kgverifypy.validation_service import ShaclValidationService
+
+    service = ShaclValidationService()
+    shape_cache: dict[str, Graph] = {}
+
+    def _shapes(profile: str) -> Graph:
+        if profile not in shape_cache:
+            try:
+                path = cgmes_shacl_file(profile)
+            except CorpusUnavailable as error:
+                pytest.skip(f"CGMES SHACL shapes unavailable: {error}")
+            graph = Graph()
+            graph.parse(str(path), format="turtle")
+            shape_cache[profile] = graph
+        return shape_cache[profile]
+
+    def _validate(data_graph: Graph, profile: str):
+        prepared = _copy_with_namespaces(data_graph)
+        service.prepare_data_for_validation(
+            prepared, None, add_datatypes=True, context_data=shacl_context
+        )
+        return service.validate_graphs(prepared, _shapes(profile), None)
+
+    return _validate
+
+
+@pytest.fixture(scope="session")
+def equipment_ontology():
+    """The CGMES Equipment RDFS profile, kept separate from the instance data."""
+    try:
+        profiles = cgmes_rdfs_files()
+    except CorpusUnavailable as error:
+        pytest.skip(f"CGMES RDFS profiles unavailable: {error}")
+
+    graph = Graph()
+    for path in profiles:
+        if "Equipment-AP" in path.name and "Boundary" not in path.name:
+            graph.parse(str(path), format="xml")
+    return graph
+
+
+@pytest.fixture(scope="session")
+def _equipment_instances():
+    """The Nordic44 Equipment profile, parsed once."""
+    pytest.importorskip("kgraphpy", reason="needs the 'kgraphpy' extra")
+    from lazycim import RdflibGraphBackend
+
+    try:
+        path = nordic44_profile_file("_EQ.xml")
+    except CorpusUnavailable as error:
+        pytest.skip(f"Nordic44 corpus unavailable: {error}")
+
+    return RdflibGraphBackend("nordic44-eq", files=[str(path)]).graph
+
+
+@pytest.fixture
+def equipment_model(_equipment_instances, equipment_ontology):
+    """A writable Equipment model, plus a way to extract just its instance data.
+
+    LazyCIM needs the ontology in the same graph to resolve and validate
+    writes, but only the instance data should be handed to SHACL. Returns
+    ``(repository, store, instance_data)`` where ``instance_data()`` yields a
+    copy of the graph with the ontology triples subtracted -- so anything
+    LazyCIM wrote is still there.
+    """
+    graph = _copy_with_namespaces(_equipment_instances)
+    graph += equipment_ontology
+
+    store = RecordingRDFStore(graph)
+    repository = CIMRepository(store, default_namespace=CIM)
+
+    def instance_data() -> Graph:
+        data = _copy_with_namespaces(graph)
+        data -= equipment_ontology
+        return data
+
+    return repository, store, instance_data

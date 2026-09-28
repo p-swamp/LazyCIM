@@ -4,8 +4,6 @@
 
 Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven API that lets users work with power system models without writing SPARQL or generating Python classes from CIM schemas.
 
-Inspired by SQLAlchemy, LazyCIM combines expressive queries, lazy object navigation, and DataFrame integration to make CIM data easier to explore, analyse, and modify.
-
 ## Features
 
 - 🔍 Expressive query API
@@ -16,52 +14,94 @@ Inspired by SQLAlchemy, LazyCIM combines expressive queries, lazy object navigat
 - 🔄 Change tracking and commits
 - 🌐 Multiple backends with SPARQL support (RDFLib, GraphDB, ...)
 
-## Example
+## Install
+
+```bash
+pip install LazyCIM
+```
+
+## Try it
+
+`lazycim.demo` ships two ready-made models, so there is nothing to set up. The
+Nordic44 grid model is downloaded on first use; `load_toy()` needs no network
+at all.
+
+```python
+from lazycim import F, L
+from lazycim.demo import load_nordic44
+
+repo = load_nordic44()
+
+assert repo.query(L.ACLineSegments).count() == 68
+assert repo.query(L.Substations).count() == 44
+```
 
 Query CIM objects using Python expressions:
 
 ```python
 lines = (
-    repo_test.query(L.ACLineSegment)
+    repo.query(L.ACLineSegments)
     .where(F.name.contains("ARENDAL") & (F.normallyInService == True))
     .all()
 )
+
+assert len(lines) == 3
 ```
 
-Navigate the model naturally:
+Nordic44 has four ARENDAL lines, but one carries no `normallyInService` value
+at all. CGMES models are routinely partial like this, and a filter matches only
+what is actually stated.
+
+Navigate the model naturally. Relationships resolve only when you touch them:
 
 ```python
-line = repo.query(L.ACLineSegment).first()
+line = repo.query(L.ACLineSegments).where(F.name.contains("ARENDAL")).first()
 
 for terminal in line.Terminals:
     print(terminal.ConnectivityNode.name)
+
+assert len(line.Terminals) == 2
 ```
 
 Export results directly to pandas:
 
 ```python
-df = repo_test.query(L.ACLineSegment).to_dataframe(
+df = repo.query(L.ACLineSegments).to_dataframe(
     line_name=F.name,
-    line_length=F.length,
-    line_terminal1=F.Terminals[0],
-    line_terminal2=F.Terminals[1],
-    line_terminal_nb=F.Terminals,
+    line_terminal1=F.Terminals[0].mRID,
+    line_terminal2=F.Terminals[1].mRID,
+    line_terminals=F.Terminals,
 )
-df["line_terminal_nb"] = df["line_terminal_nb"].apply(len)
+df["line_terminals"] = df["line_terminals"].apply(len)
+
+assert len(df) == 68
+assert set(df["line_terminals"]) == {2}
 ```
 
-Create and edit CIM objects:
+Create and edit CIM objects, then commit:
 
 ```python
-analog = L.Analog()
-analog.name = "PMU_ARENDAL_CurrentMagnitude"
+analog = repo.L.Analog(name="PMU_ARENDAL_CurrentMagnitude")
 
-voltage_level = repo.query(L.VoltageLevel).where(F.name.contains("ARENDAL")).first()
-voltage_level.add(analog)
+substation = repo.query(L.Substations).where(F.name == "ARENDAL").first()
+substation.name = "ARENDAL (renamed)"
 
-repo.status()
+assert repo.status().has_changes
 repo.commit()
+
+assert repo.query(L.Analogs).count() == 1
 ```
+
+## Documentation
+
+The full documentation covers a guided tour of the API, a technical account of
+how the laziness, schema discovery and query compilation work, and a generated
+API reference.
+
+> **Note**
+> The documentation site is not published yet. Build it locally with
+> `uv run mkdocs serve`, and see `docs/project/deploying-docs.md` for the
+> checklist to publish it.
 
 ## Philosophy
 
@@ -71,19 +111,18 @@ LazyCIM is designed around a simple idea:
 
 The library uses the CIM ontology to discover classes and relationships dynamically, allowing it to adapt to different CIM and CGMES profiles without code generation.
 
-## Vision
-
-LazyCIM aims to be the most intuitive way to work with CIM/CGMES data in Python, from network analysis and data science workflows to model validation and editing.
-
 ## Development
 
-This library was developed within the **p-SWAMP** project under the **Linux Foundation Energy** umbrella and is funded by **Statnett** and supported by the community.
+This library was developed for the **p-SWAMP** project under the **Linux Foundation Energy** umbrella and is funded by **Statnett** and supported by the community.
 
-Contributions are welcome from the community. To contribute, please:
+Contributions are welcome. To contribute, please:
 
 - Open a Pull Request (PR)
 - Include appropriate tests for any new feature or bug fix
 - Ensure that existing tests pass
+
+Every example above is executed by the test suite (`uv run pytest -m docs`), so
+they cannot drift from the code.
 
 All contributors are expected to follow the Linux Foundation Code of Conduct:
 
@@ -92,7 +131,7 @@ All contributors are expected to follow the Linux Foundation Code of Conduct:
 <p align="center">
 <img
 src="https://lfenergy.org/wp-content/uploads/sites/5/2025/12/pswamp-horizontal-color.png"
-alt="PSWAMP"
+alt="p-SWAMP"
 width="500"
 />
 </p>

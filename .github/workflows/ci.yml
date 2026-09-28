@@ -1,0 +1,193 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "0"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install the pinned linter
+        run: uv sync --extra lint
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
+
+  unit:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install
+        run: uv sync --extra tests --extra kgraphpy
+
+      # The 95% gate is applied once, on the combined report, so a partial run
+      # here must not fail on coverage alone.
+      - name: Run the default (non-integration) suite
+        run: >
+          uv run pytest -m "not integration"
+          --cov --cov-report= --cov-fail-under=0
+
+      # pytest-cov writes a single combined `.coverage`; rename it so the
+      # artifacts stay distinct and `coverage combine` picks them all up.
+      - name: Name the coverage data
+        run: mv .coverage .coverage.unit-${{ matrix.python-version }}
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage-unit-${{ matrix.python-version }}
+          path: .coverage.unit-${{ matrix.python-version }}
+          include-hidden-files: true
+          if-no-files-found: error
+
+  integration:
+    name: Integration (real CGMES corpora)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install
+        run: uv sync --extra tests --extra kgraphpy --extra validation
+
+      # Nordic44 is CC BY-NC-SA 4.0 and the ENTSO-E profiles are large, so
+      # neither is committed. Both are pinned by commit SHA in
+      # src/lazycim/_corpora.py, which is what this key has to follow; the test
+      # fixture only chooses the cache location and the profile set.
+      - name: Cache CGMES corpora
+        uses: actions/cache@v4
+        with:
+          path: tests/data
+          key: >-
+            corpora-${{ hashFiles('src/lazycim/_corpora.py',
+            'tests/fixtures/corpora.py') }}
+
+      # Includes the SHACL tier, which validates Nordic44 through KGVerifyPy
+      # before and after LazyCIM edits. pySHACL over the Equipment profile
+      # takes a few minutes, hence the raised timeout.
+      - name: Run integration tests
+        timeout-minutes: 30
+        run: >
+          uv run pytest -m integration
+          --cov --cov-report= --cov-fail-under=0
+
+      - name: Name the coverage data
+        run: mv .coverage .coverage.integration
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage-integration
+          path: .coverage.integration
+          include-hidden-files: true
+          if-no-files-found: error
+
+  docs-examples:
+    name: Documentation examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      # The tier executes Markdown through pytest; it does not build the site,
+      # so the docs extra is not needed here.
+      - name: Install
+        run: uv sync --extra tests
+
+      # The same cache the integration tier uses, keyed the same way, so a run
+      # downloads the corpora once between them.
+      - name: Cache CGMES corpora
+        uses: actions/cache@v4
+        with:
+          path: tests/data
+          key: >-
+            corpora-${{ hashFiles('src/lazycim/_corpora.py',
+            'tests/fixtures/corpora.py') }}
+
+      # Every Python block in docs/ and README.md, executed. This tier is the
+      # main coverage source for lazycim/demo.py, so its data joins the
+      # combined report below.
+      - name: Run the documentation examples
+        run: >
+          uv run pytest -m docs
+          --cov --cov-report= --cov-fail-under=0
+
+      - name: Name the coverage data
+        run: mv .coverage .coverage.docs
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage-docs
+          path: .coverage.docs
+          include-hidden-files: true
+          if-no-files-found: error
+
+  coverage:
+    name: Coverage gate
+    runs-on: ubuntu-latest
+    needs: [unit, integration, docs-examples]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install
+        run: uv sync --extra tests
+
+      - name: Download every coverage artifact
+        uses: actions/download-artifact@v6
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+
+      - name: Combine and enforce the gate
+        run: |
+          uv run coverage combine
+          uv run coverage report --fail-under=95
+          uv run coverage xml
+
+      - name: Upload the combined report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage-report
+          path: coverage.xml
+          if-no-files-found: warn

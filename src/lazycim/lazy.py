@@ -1,0 +1,263 @@
+"""Lazy proxy evaluation containers for linked CIM resources."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from lazycim.models import DynamicCIMObject
+    from lazycim.repository import CIMRepository
+
+
+@dataclass(frozen=True)
+class CIMClass:
+    """A queryable CIM class token used as a repository query entrypoint."""
+
+    requested_name: str
+    class_name: str
+
+
+class LazyGraphClasses:
+    """Dynamic namespace for CIM graph classes, for example ``L.ACLineSegments``."""
+
+    def __getattr__(self, name: str) -> CIMClass:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return CIMClass(requested_name=name, class_name=self._singular(name))
+
+    @staticmethod
+    def _singular(name: str) -> str:
+        if name.endswith("ies"):
+            return f"{name[:-3]}y"
+        if name.endswith("ses"):
+            return name[:-2]
+        if name.endswith("s") and not name.endswith("ss"):
+            return name[:-1]
+        return name
+
+
+class LazyObject:
+    """A lazy proxy that loads the linked CIM object from repository on attribute access.
+
+    This avoids upfront traversal of graph links and circular query recursion.
+    The linked object is retrieved via SPARQL only when an attribute is accessed or
+    when the proxy is explicitly loaded via :meth:`load` or `()`.
+
+    Parameters
+    ----------
+    repo : CIMRepository
+        The repository used to fetch the target object when requested.
+    target_uri : str
+        The full RDF URI of the target CIM entity.
+    """
+
+    def __init__(self, repo: CIMRepository, target_uri: str) -> None:
+        self._repo = repo
+        self._target_uri = target_uri
+        self._cached: DynamicCIMObject | None = None
+
+    def load(self) -> DynamicCIMObject:
+        """Resolve and return the underlying CIM object from the repository.
+
+        Returns
+        -------
+        DynamicCIMObject
+            The loaded CIM object instance.
+        """
+        if self._cached is None:
+            self._cached = self._repo.from_uri(self._target_uri)
+        return self._cached
+
+    def __getattr__(self, item: str) -> Any:
+        if item.startswith("_"):
+            raise AttributeError(item)
+        return getattr(self.load(), item)
+
+    def __setattr__(self, key: str, value: Any) -> None:
+        if key.startswith("_"):
+            super().__setattr__(key, value)
+        else:
+            setattr(self.load(), key, value)
+
+    def __call__(self) -> DynamicCIMObject:
+        return self.load()
+
+    def __repr__(self) -> str:
+        if self._cached is not None:
+            return repr(self._cached)
+        return f"<LazyObject uri={self._target_uri}>"
+
+    def __str__(self) -> str:
+        if self._cached is not None:
+            return str(self._cached)
+        return f"<LazyObject uri={self._target_uri}>"
+
+    def __dir__(self) -> list[str]:
+        return dir(self.load())
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, LazyObject):
+            return self._target_uri == other._target_uri
+        if self._cached is not None:
+            return self._cached == other
+        if hasattr(other, "uri"):
+            return self._target_uri == other.uri
+        return False
+
+
+class LazyList:
+    """A lazy collection of CIM objects that resolves elements on demand.
+
+    Elements are indexed and fetched individually on request, preventing bulk
+    SPARQL loading of linked lists (such as terminals or position points) until needed.
+
+    Parameters
+    ----------
+    repo : CIMRepository
+        The repository used to fetch entities when elements are accessed.
+    uris : list[str]
+        Ordered list of target RDF URIs.
+    """
+
+    def __init__(
+        self,
+        repo: CIMRepository,
+        uris: list[str],
+        owner_uri: str | None = None,
+        field_name: str | None = None,
+        owner_class: str | None = None,
+    ) -> None:
+        self._repo = repo
+        self._uris = list(uris)
+        self._cached: list[DynamicCIMObject | None] = [None] * len(self._uris)
+        self._owner_uri = owner_uri
+        self._field_name = field_name
+        self._owner_class = owner_class
+
+    def __getitem__(self, item: int | slice) -> Any:
+        if isinstance(item, slice):
+            indices = range(*item.indices(len(self._uris)))
+            self._prefetch(indices)
+            return [self[i] for i in indices]
+        if self._cached[item] is None:
+            self._cached[item] = self._repo.from_uri(self._uris[item])
+        return self._cached[item]
+
+    def __iter__(self):
+        # Prefetched a chunk at a time rather than all at once, so a caller who
+        # breaks out early pays for at most one chunk instead of the whole
+        # collection, while a full pass is still fully batched.
+        batch = max(1, getattr(self._repo, "batch_size", 1))
+        for i in range(len(self._uris)):
+            if i % batch == 0:
+                self._prefetch(range(i, min(i + batch, len(self._uris))))
+            yield self[i]
+
+    def _prefetch(self, indices) -> None:
+        """Load every not-yet-resolved element at `indices` in one batch."""
+        pending = [self._uris[i] for i in indices if self._cached[i] is None]
+        if pending:
+            self._repo.prefetch(pending)
+
+    def __len__(self) -> int:
+        return len(self._uris)
+
+    def where(self, expression):
+        """Create a lazy query over this collection without loading its elements."""
+        from lazycim.query import CIMQuery
+
+        return CIMQuery(self._repo, tuple(self._uris)).where(expression)
+
+    def __call__(self) -> list[DynamicCIMObject]:
+        """Convert the entire lazy sequence into a fully resolved Python list."""
+        return list(self)
+
+    def __repr__(self) -> str:
+        return f"<LazyList count={len(self._uris)}>"
+
+    def __str__(self) -> str:
+        return f"<LazyList count={len(self._uris)}>"
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, LazyList):
+            return self._uris == other._uris
+        if isinstance(other, list):
+            return list(self) == other
+        return False
+
+    @property
+    def is_loaded(self) -> bool:
+        """Return True once every element has been resolved from the repository."""
+        return len(self._uris) > 0 and all(item is not None for item in self._cached)
+
+    @property
+    def loaded_count(self) -> int:
+        """Return the number of elements already resolved."""
+        return sum(1 for item in self._cached if item is not None)
+
+    def load(self) -> list[DynamicCIMObject]:
+        """Force loading of all elements in the lazy list, in one batch."""
+        self._prefetch(range(len(self._uris)))
+        for i in range(len(self._uris)):
+            if self._cached[i] is None:
+                self._cached[i] = self._repo.from_uri(self._uris[i])
+        return self._cached
+
+    def add(self, obj: DynamicCIMObject) -> DynamicCIMObject:
+        """Attach an existing object to this reverse-relationship collection."""
+        if self._owner_uri is None or self._field_name is None:
+            raise ValueError("This collection cannot accept new relationships.")
+        owner = self._repo.object_cache.get(self._owner_uri) or self._repo.from_uri(
+            self._owner_uri
+        )
+        predicate_field = self._repo._resolve_child_predicate(
+            type(obj).__name__, self._field_name, owner, self._owner_class
+        )
+        setattr(obj, predicate_field, owner)
+        uri = obj.uri
+        if uri not in self._uris:
+            self._uris.append(uri)
+            self._cached.append(obj)
+        return obj
+
+    def create(
+        self, bound_cim_class: _BoundCIMClass, **fields: Any
+    ) -> DynamicCIMObject:
+        """Create a new related object via `bound_cim_class(**fields)` and attach it."""
+        obj = bound_cim_class(**fields)
+        return self.add(obj)
+
+
+class _BoundCIMClass:
+    """A repository-bound CIM class factory, e.g. ``repo.L.Analog(name=...)``."""
+
+    def __init__(self, repo: CIMRepository, class_name: str) -> None:
+        self._repo = repo
+        self.class_name = class_name
+
+    def __call__(self, namespace: str | None = None, **fields: Any) -> DynamicCIMObject:
+        return self._repo._create_object(self.class_name, namespace, fields)
+
+    def __repr__(self) -> str:
+        return f"<BoundCIMClass {self.class_name}>"
+
+
+class _RepoBoundClasses:
+    """Repository-scoped CIM class catalog, e.g. ``repo.L.Analog``."""
+
+    def __init__(self, repo: CIMRepository) -> None:
+        self._repo = repo
+
+    def __getattr__(self, name: str) -> _BoundCIMClass:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return _BoundCIMClass(self._repo, LazyGraphClasses._singular(name))
+
+
+__all__ = [
+    "CIMClass",
+    "LazyGraphClasses",
+    "LazyList",
+    "LazyObject",
+]

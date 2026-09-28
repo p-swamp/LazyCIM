@@ -1,0 +1,87 @@
+# LazyCIM
+
+**Query, navigate and edit CIM/CGMES power system models as native Python objects.**
+
+LazyCIM sits on top of an RDF knowledge graph and gives you an ontology-driven
+API, so you work with a grid model without writing SPARQL and without
+generating Python classes from a CIM schema. Think SQLAlchemy, for CIM.
+
+```python
+from lazycim import F, L
+from lazycim.demo import load_nordic44
+
+repo = load_nordic44()
+
+lines = repo.query(L.ACLineSegments).where(F.name.contains("ARENDAL")).all()
+for line in lines:
+    print(line.name, "->", line.Terminals[0].ConnectivityNode.name)
+
+assert len(lines) == 4
+```
+
+That example runs as written. Every Python block in this documentation is
+executed by the test suite, against the same demo model you can load yourself.
+
+---
+
+## Start here
+
+<div class="grid cards" markdown>
+
+-   :material-download: **[Install](start/install.md)**
+
+    One `pip install`, no extras needed to get going.
+
+-   :material-rocket-launch: **[Quickstart](start/quickstart.md)**
+
+    From nothing to your first query and DataFrame.
+
+-   :material-compass: **[Tour of the API](start/tour.md)**
+
+    Everything LazyCIM can do, in one scroll.
+
+-   :material-cog: **[How it works](internals/architecture.md)**
+
+    The laziness, the schema discovery, the query compiler.
+
+</div>
+
+---
+
+## What it does
+
+**Discovers classes from the ontology.** There is no generated code and no
+hard-coded CIM class list. LazyCIM reads `rdfs:subClassOf`, `rdfs:domain` and
+`rdfs:range` out of the graph and builds Pydantic models at runtime, so it
+adapts to whichever CIM or CGMES profile you loaded.
+
+**Loads as little as possible.** A relationship is a proxy until you touch it.
+Counting a collection costs no query; iterating one costs a batch rather than
+one query per element.
+
+**Filters in the database.** `F` expressions compile to SPARQL, including
+`EXISTS`, `UNION` and `COUNT` subqueries, so filtering happens in the store
+rather than in Python.
+
+**Projects to pandas.** Any query becomes a DataFrame, flattening relationships
+to identifiers along the way.
+
+**Tracks changes.** Edits, creations and deletions accumulate until you
+`commit()`, which writes them in a handful of batched calls, or `rollback()`.
+
+**Talks to several stores.** An in-memory rdflib graph for files and tests, a
+GraphDB endpoint for production, and a small Protocol if you need another.
+
+---
+
+## Where it comes from
+
+LazyCIM is developed for the **p-SWAMP** project, hosted by
+[LF Energy](https://lfenergy.org/) and funded by
+[Statnett](https://www.statnett.no/en/). It is Apache-2.0 licensed, and
+contributions are welcome — see [Contributing](project/contributing.md).
+
+!!! note "The demo data is licensed separately"
+
+    The Nordic44 model these pages query is CC BY-NC-SA 4.0 and is downloaded
+    on demand rather than shipped. See [Data licensing](project/data-licensing.md).

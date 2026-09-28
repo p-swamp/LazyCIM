@@ -1,0 +1,68 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install
+        run: uv sync --extra docs
+
+      # --strict turns a broken internal link or an unresolved mkdocstrings
+      # reference into a failure. It is the only thing keeping a site this size
+      # honest, so it runs on every pull request, not just on main.
+      - name: Build
+        run: uv run mkdocs build --strict
+
+      - name: Upload the Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      # Real per-PR preview URLs would need the gh-pages subdirectory model or
+      # an external host. A downloadable build is enough for review at this
+      # stage; see docs/project/deploying-docs.md.
+      - name: Upload a reviewable copy
+        uses: actions/upload-artifact@v5
+        with:
+          name: site-preview
+          path: site
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to GitHub Pages
+    # Only a merge publishes. The github-pages environment should also be
+    # restricted to main; see docs/project/deploying-docs.md.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
