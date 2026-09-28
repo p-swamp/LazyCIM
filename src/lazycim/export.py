@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Literal
 from rdflib import Graph, URIRef
 
 from lazycim.constants import (
+    CIMS_STEREOTYPE,
     DCAT_KEYWORD,
     OWL_ONTOLOGY,
     OWL_VERSION_IRI,
@@ -31,6 +32,8 @@ from lazycim.constants import (
     RDF_TYPE,
     RDFS_CLASS,
     RDFS_DOMAIN,
+    RDFS_SUBCLASS_OF,
+    UML_CONCRETE,
 )
 
 if TYPE_CHECKING:
@@ -108,7 +111,7 @@ def vocabulary_source(path: str | Path) -> SourceFile:
     """
     path = Path(path)
     data = path.read_bytes()
-    graph = Graph().parse(data=data, format="xml", publicID=path.as_uri())
+    graph = Graph().parse(data=data, format="xml", publicID=path.resolve().as_uri())
 
     keyword = None
     profiles: set[str] = set()
@@ -143,6 +146,11 @@ class ProfileIndex:
         Profile IRIs declaring each class.
     keywords : dict[str, str]
         Short name of each profile IRI, such as ``"EQ"``.
+    parents : dict[URIRef, frozenset[URIRef]]
+        Direct superclasses of each class, across every vocabulary.
+    concrete : dict[str, frozenset[URIRef]]
+        Classes each profile stereotypes concrete. A profile absent here states
+        no stereotypes, and every class it declares counts as instantiable.
     """
 
     def __init__(
@@ -150,10 +158,14 @@ class ProfileIndex:
         predicates: dict[URIRef, frozenset[str]],
         classes: dict[URIRef, frozenset[str]],
         keywords: dict[str, str],
+        parents: dict[URIRef, frozenset[URIRef]] | None = None,
+        concrete: dict[str, frozenset[URIRef]] | None = None,
     ) -> None:
         self._predicates = predicates
         self._classes = classes
         self._keywords = keywords
+        self._parents = parents or {}
+        self._concrete = concrete or {}
 
     @classmethod
     def from_sources(cls, sources: Iterable[SourceFile]) -> ProfileIndex:
@@ -165,6 +177,8 @@ class ProfileIndex:
         predicates: dict[URIRef, set[str]] = defaultdict(set)
         classes: dict[URIRef, set[str]] = defaultdict(set)
         keywords: dict[str, str] = {}
+        parents: dict[URIRef, set[URIRef]] = defaultdict(set)
+        concrete: dict[str, set[URIRef]] = defaultdict(set)
 
         rdf_type = URIRef(RDF_TYPE)
         for source in sources:
@@ -174,7 +188,14 @@ class ProfileIndex:
             declared_properties = set(graph.subjects(rdf_type, URIRef(RDF_PROPERTY)))
             declared_properties.update(graph.subjects(URIRef(RDFS_DOMAIN), None))
             declared_classes = set(graph.subjects(rdf_type, URIRef(RDFS_CLASS)))
+            concrete_classes = set(
+                graph.subjects(URIRef(CIMS_STEREOTYPE), URIRef(UML_CONCRETE))
+            )
+            for child, parent in graph.subject_objects(URIRef(RDFS_SUBCLASS_OF)):
+                parents[child].add(parent)
             for profile in source.profiles:
+                if concrete_classes:
+                    concrete[profile].update(concrete_classes)
                 for predicate in declared_properties:
                     predicates[predicate].add(profile)
                 for declared in declared_classes:
@@ -186,6 +207,8 @@ class ProfileIndex:
             {key: frozenset(value) for key, value in predicates.items()},
             {key: frozenset(value) for key, value in classes.items()},
             keywords,
+            {key: frozenset(value) for key, value in parents.items()},
+            {key: frozenset(value) for key, value in concrete.items()},
         )
 
     def profiles_of_predicate(self, predicate: str | URIRef) -> frozenset[str]:
@@ -199,3 +222,57 @@ class ProfileIndex:
     def keyword(self, profile: str) -> str | None:
         """The short name of a profile IRI, or ``None`` if no vocabulary names it."""
         return self._keywords.get(str(profile))
+
+    def most_specific(
+        self, classes: Iterable[str | URIRef], profile: str
+    ) -> URIRef | None:
+        """The type a file of ``profile`` would state for a subject of ``classes``.
+
+        Walks each class and its ancestors nearest first, and returns the
+        first one the profile declares and may instantiate. Nordic44's SSH
+        file types a line ``cim:Equipment`` for exactly this reason.
+
+        Parameters
+        ----------
+        classes : Iterable[str | URIRef]
+            Every type the subject has.
+        profile : str
+            The profile IRI of the file being written.
+
+        Returns
+        -------
+        URIRef | None
+            The class to state, or ``None`` if the profile declares no class
+            the subject could be. Ties at the same distance break on the IRI,
+            so the answer is stable.
+        """
+        concrete = self._concrete.get(str(profile))
+        best: tuple[int, str] | None = None
+        for start in classes:
+            for depth, candidate in self._ancestry(URIRef(start)):
+                if profile not in self.profiles_of_class(candidate):
+                    continue
+                if concrete is not None and candidate not in concrete:
+                    continue
+                if best is None or (depth, str(candidate)) < best:
+                    best = (depth, str(candidate))
+                break
+        return None if best is None else URIRef(best[1])
+
+    def _ancestry(self, start: URIRef) -> list[tuple[int, URIRef]]:
+        """``start`` and its superclasses, nearest first, each once."""
+        seen = {start}
+        order = [(0, start)]
+        frontier = [start]
+        depth = 0
+        while frontier:
+            depth += 1
+            following = []
+            for cls in frontier:
+                for parent in sorted(self._parents.get(cls, ()), key=str):
+                    if parent not in seen:
+                        seen.add(parent)
+                        order.append((depth, parent))
+                        following.append(parent)
+            frontier = following
+        return order

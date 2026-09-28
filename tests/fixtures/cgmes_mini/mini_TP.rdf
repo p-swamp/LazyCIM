@@ -46,7 +46,6 @@ xml:base ="http://iec.ch/TC57/CIM100"
 	 <rdf:Description rdf:about="#IdentifiedObject">
 	<rdfs:label xml:lang="en">IdentifiedObject</rdfs:label>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/Topology-EU#Package_TopologyProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#TopologicalNode">
@@ -67,7 +66,6 @@ xml:base ="http://iec.ch/TC57/CIM100"
 	<rdfs:label xml:lang="en">ACDCTerminal</rdfs:label>
 	<rdfs:subClassOf rdf:resource="#IdentifiedObject"/>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/Topology-EU#Package_TopologyProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#Terminal">

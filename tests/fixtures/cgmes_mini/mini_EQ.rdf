@@ -46,35 +46,30 @@ xml:base ="http://iec.ch/TC57/CIM100"
 	 <rdf:Description rdf:about="#IdentifiedObject">
 	<rdfs:label xml:lang="en">IdentifiedObject</rdfs:label>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Package_CoreEquipmentProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#PowerSystemResource">
 	<rdfs:label xml:lang="en">PowerSystemResource</rdfs:label>
 	<rdfs:subClassOf rdf:resource="#IdentifiedObject"/>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Package_CoreEquipmentProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#Equipment">
 	<rdfs:label xml:lang="en">Equipment</rdfs:label>
 	<rdfs:subClassOf rdf:resource="#PowerSystemResource"/>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Package_CoreEquipmentProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#ConductingEquipment">
 	<rdfs:label xml:lang="en">ConductingEquipment</rdfs:label>
 	<rdfs:subClassOf rdf:resource="#Equipment"/>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Package_CoreEquipmentProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#Conductor">
 	<rdfs:label xml:lang="en">Conductor</rdfs:label>
 	<rdfs:subClassOf rdf:resource="#ConductingEquipment"/>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Package_CoreEquipmentProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#ACLineSegment">
@@ -88,7 +83,6 @@ xml:base ="http://iec.ch/TC57/CIM100"
 	<rdfs:label xml:lang="en">ACDCTerminal</rdfs:label>
 	<rdfs:subClassOf rdf:resource="#IdentifiedObject"/>
 	<cims:belongsToCategory rdf:resource="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Package_CoreEquipmentProfile"/>
-	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
 	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
 	 </rdf:Description>
 	 <rdf:Description rdf:about="#Terminal">

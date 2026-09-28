@@ -20,6 +20,13 @@ OWL_ONTOLOGY: Final[str] = "http://www.w3.org/2002/07/owl#Ontology"
 OWL_VERSION_IRI: Final[str] = "http://www.w3.org/2002/07/owl#versionIRI"
 DCAT_KEYWORD: Final[str] = "http://www.w3.org/ns/dcat#keyword"
 
+# A CGMES class is instantiable in a profile only if that profile's vocabulary
+# stereotypes it concrete; the same class may be abstract in another profile.
+CIMS_STEREOTYPE: Final[str] = (
+    "http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#stereotype"
+)
+UML_CONCRETE: Final[str] = "http://iec.ch/TC57/NonStandard/UML#concrete"
+
 XSD_TYPE_MAP: Final[dict[str, type]] = {
     "http://www.w3.org/2001/XMLSchema#string": str,
     "http://www.w3.org/2001/XMLSchema#boolean": bool,
