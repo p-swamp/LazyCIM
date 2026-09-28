@@ -100,3 +100,37 @@ def test_a_deleted_object_leaves_every_file_with_its_references(exchange):
     assert (URIRef(TERMINAL_2), cim("Terminal.ConnectivityNode"), node) in eq_removed
     assert {s for s, _p, _o in tp_removed} == {node}
     assert isomorphic(planned["mini_SSH.xml"], exchange.original("mini_SSH.xml"))
+
+
+def replace(graph: Graph, subject: str, predicate: URIRef, value) -> None:
+    """What a commit does for obj.field = value: remove every value, add one."""
+    graph.remove((URIRef(subject), predicate, None))
+    graph.add((URIRef(subject), predicate, value))
+
+
+def test_a_changed_value_goes_back_to_the_file_that_stated_it(exchange):
+    resistance = cim("ACLineSegment.r")
+    replace(exchange.live, LINE, resistance, Literal(0.123))
+
+    planned = exchange.plan()
+
+    added, removed = changes(exchange.original("mini_EQ.xml"), planned["mini_EQ.xml"])
+    assert added == {(URIRef(LINE), resistance, Literal(0.123))}
+    assert removed == {(URIRef(LINE), resistance, Literal("7.056"))}
+    for name in ("mini_SSH.xml", "mini_TP.xml"):
+        assert isomorphic(planned[name], exchange.original(name)), name
+
+
+def test_a_value_stated_in_two_files_changes_in_both(exchange):
+    name = cim("IdentifiedObject.name")
+    stated_twice = (URIRef(LINE), name, Literal("LINE-1"))
+    exchange.files["mini_TP.xml"].triples.add(stated_twice)
+    replace(exchange.live, LINE, name, Literal("RENAMED"))
+
+    planned = exchange.plan()
+
+    for file in ("mini_EQ.xml", "mini_TP.xml"):
+        added, removed = changes(exchange.original(file), planned[file])
+        assert added == {(URIRef(LINE), name, Literal("RENAMED"))}, file
+        assert removed == {stated_twice}, file
+    assert isomorphic(planned["mini_SSH.xml"], exchange.original("mini_SSH.xml"))

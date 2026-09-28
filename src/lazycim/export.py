@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from rdflib import Graph, URIRef
+from rdflib.term import Node
 
 from lazycim.constants import (
     CIMS_STEREOTYPE,
@@ -49,6 +50,8 @@ __all__ = [
 
 #: How a CIM/XML file writes identifiers: ``_x``/``#_x``, or ``urn:uuid:x``.
 type Qualifier = Literal["underscore", "urn"]
+
+type Triple = tuple[Node, Node, Node]
 
 
 @dataclass(frozen=True, eq=False)
@@ -296,6 +299,11 @@ def plan_export(
     fields and deletions -- including the references a deletion cascades to --
     without knowing anything about the edits themselves.
 
+    A statement no file held is new, and is routed:
+
+    1. A new value for a ``(subject, predicate)`` some file already stated --
+       an edited field -- goes to every file that stated it.
+
     Parameters
     ----------
     live : Graph
@@ -310,10 +318,20 @@ def plan_export(
     dict[SourceFile, Graph]
         Each instance file's statements, without its header, in load order.
     """
-    del index  # Needed once new statements are routed.
-    return {
-        source: _kept(source, live) for source in sources if source.kind == "instance"
-    }
+    del index  # Needed once new statements are routed by profile.
+    instances = [source for source in sources if source.kind == "instance"]
+    planned = {source: _kept(source, live) for source in instances}
+
+    origin: dict[tuple[Node, Node], list[SourceFile]] = defaultdict(list)
+    for source in instances:
+        for subject, predicate in set(source.triples.subject_predicates()):
+            origin[(subject, predicate)].append(source)
+
+    for subject, predicate, obj in _new_statements(live, sources):
+        for source in origin.get((subject, predicate), ()):
+            planned[source].add((subject, predicate, obj))
+
+    return planned
 
 
 def _kept(source: SourceFile, live: Graph) -> Graph:
@@ -323,3 +341,20 @@ def _kept(source: SourceFile, live: Graph) -> Graph:
         if triple in live:
             kept.add(triple)
     return kept
+
+
+def _new_statements(live: Graph, sources: Sequence[SourceFile]) -> list[Triple]:
+    """What the live graph holds that no source file did, headers aside.
+
+    Sorted, so routing -- and any error listing what could not be routed -- is
+    the same from one run to the next.
+    """
+    headers = {s.header_subject for s in sources if s.header_subject is not None}
+    known: set[Triple] = set()
+    for source in sources:
+        known.update(source.triples)
+        known.update(source.header)
+
+    return sorted(
+        triple for triple in live if triple not in known and triple[0] not in headers
+    )
