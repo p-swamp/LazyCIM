@@ -29,7 +29,14 @@ def _instance_source(path: Path, graph: Graph) -> SourceFile:
         if triple[0] not in header.reachable_nodes:
             triples.add(triple)
 
-    return SourceFile(path=path, kind="instance", triples=triples)
+    return SourceFile(
+        path=path,
+        kind="instance",
+        triples=triples,
+        header_subject=header.subject,
+        header=header.graph,
+        profiles=frozenset(header.profiles or ()),
+    )
 
 
 class KGraphPyBackend(GraphBackendModel):

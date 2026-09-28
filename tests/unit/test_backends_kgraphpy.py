@@ -20,13 +20,18 @@ from lazycim.backends.kgraphpy import KGraphPyBackend
 
 from ..fixtures.cgmes_mini import (
     EQ_HEADER,
+    EQ_PROFILE,
     INSTANCE_FILES,
+    MD,
     SSH_HEADER,
+    SSH_PROFILE,
     TP_HEADER,
+    TP_PROFILE,
     mini_backend,
 )
 
 HEADERS = (EQ_HEADER, SSH_HEADER, TP_HEADER)
+PROFILES = (EQ_PROFILE, SSH_PROFILE, TP_PROFILE)
 
 CIM = "http://iec.ch/TC57/CIM100#"
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -144,6 +149,20 @@ def test_each_instance_file_becomes_a_source():
     for source, header in zip(instances, HEADERS, strict=True):
         alone = _without_header(load_cimxml_graph(source.path), header)
         assert isomorphic(source.triples, alone), source.path.name
+
+
+def test_an_instance_source_keeps_its_header_apart():
+    backend = mini_backend()
+
+    instances = [source for source in backend.sources if source.kind == "instance"]
+
+    for source, header, profile in zip(instances, HEADERS, PROFILES, strict=True):
+        assert source.header_subject == URIRef(header)
+        assert set(source.header.subjects()) == {URIRef(header)}
+        assert (URIRef(header), URIRef(f"{MD}Model.version"), Literal("1")) in (
+            source.header
+        )
+        assert source.profiles == frozenset({profile})
 
 
 # ======================================================

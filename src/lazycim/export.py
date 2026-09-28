@@ -15,13 +15,15 @@ records and on graphs, so it can be tested without any file format involved.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
+
+from rdflib import Graph
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from rdflib import Graph
+    from rdflib import URIRef
 
 __all__ = ["SourceFile"]
 
@@ -42,8 +44,20 @@ class SourceFile:
         says which profile declares what.
     triples : Graph
         The file's own statements, without its model header.
+    header_subject : URIRef | None
+        The model's identity -- the ``md:FullModel`` subject -- if it has one.
+    header : Graph
+        The model header statements, kept apart because the header describes
+        the file rather than the grid.
+    profiles : frozenset[str]
+        The profile IRIs the file conforms to: its ``md:Model.profile`` values
+        for an instance file, its ``owl:versionIRI`` for a vocabulary. This is
+        what ties data to the vocabulary that declares it.
     """
 
     path: Path
     kind: Literal["instance", "vocabulary"]
     triples: Graph
+    header_subject: URIRef | None = None
+    header: Graph = field(default_factory=Graph)
+    profiles: frozenset[str] = frozenset()
