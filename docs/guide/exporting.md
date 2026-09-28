@@ -18,6 +18,7 @@ from pathlib import Path
 from lazycim import CIMRepository, F, KGraphPyBackend, L
 from lazycim.demo import CIM100, cgmes_profile_files, nordic44_files
 
+
 def load():
     backend = KGraphPyBackend(
         "nordic44",
@@ -25,6 +26,7 @@ def load():
         ontology=[str(path) for path in cgmes_profile_files()],
     )
     return CIMRepository(backend, default_namespace=CIM100)
+
 
 repo = load()
 out = Path(tempfile.mkdtemp())
