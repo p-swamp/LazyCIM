@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import ClassVar, Self
 
@@ -15,14 +16,37 @@ from lazycim.config import (
     env_required,
 )
 from lazycim.constants import DCAT_KEYWORD, OWL_ONTOLOGY, OWL_VERSION_IRI, RDF_TYPE
-from lazycim.export import SourceFile
+from lazycim.export import Qualifier, SourceFile
 
 from ..backend import GraphBackendModel, SparqlJsonResult
+
+#: The identifier on a subject element: ``rdf:ID="_x"`` or ``rdf:about="..."``.
+_SUBJECT_ID = re.compile(r'rdf:(?:ID|about)\s*=\s*"([^"]*)"')
+
+
+def _qualifier(text: str, header_subject: object) -> Qualifier:
+    """Tell from a file's text which identifier form its subjects use.
+
+    The model header is always ``urn:uuid`` and says nothing about the body, so
+    it is left out. Mixed files follow the majority; a file with no subjects
+    gets the CGMES default.
+    """
+    header = str(header_subject)
+    urn = underscore = 0
+    for identifier in _SUBJECT_ID.findall(text):
+        if identifier == header:
+            continue
+        if identifier.startswith("urn:uuid:"):
+            urn += 1
+        elif identifier.startswith(("_", "#_")):
+            underscore += 1
+    return "urn" if urn > underscore else "underscore"
 
 
 def _instance_source(path: Path, graph: Graph) -> SourceFile:
     """Record one parsed CIM/XML file, with its model header set apart."""
     header = create_header_attribute(graph)
+    text = path.read_text(encoding="utf-8", errors="replace")
 
     triples = Graph()
     for triple in graph:
@@ -37,6 +61,7 @@ def _instance_source(path: Path, graph: Graph) -> SourceFile:
         header_subject=header.subject,
         header=header.graph,
         profiles=frozenset(header.profiles or ()),
+        qualifier=_qualifier(text, header.subject),
     )
 
 

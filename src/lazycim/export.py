@@ -25,7 +25,10 @@ if TYPE_CHECKING:
 
     from rdflib import URIRef
 
-__all__ = ["SourceFile"]
+__all__ = ["Qualifier", "SourceFile"]
+
+#: How a CIM/XML file writes identifiers: ``_x``/``#_x``, or ``urn:uuid:x``.
+type Qualifier = Literal["underscore", "urn"]
 
 
 @dataclass(frozen=True, eq=False)
@@ -55,6 +58,10 @@ class SourceFile:
         what ties data to the vocabulary that declares it.
     keyword : str | None
         A vocabulary's short profile name (``dcat:keyword``), such as ``"EQ"``.
+    qualifier : {"underscore", "urn"}
+        How the file wrote identifiers: ``_x``/``#_x`` or ``urn:uuid:x``. The
+        parser normalises both to ``urn:uuid:x``, so this is the only record of
+        which form to write back.
     """
 
     path: Path
@@ -64,3 +71,4 @@ class SourceFile:
     header: Graph = field(default_factory=Graph)
     profiles: frozenset[str] = frozenset()
     keyword: str | None = None
+    qualifier: Qualifier = "underscore"

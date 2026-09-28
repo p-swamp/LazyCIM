@@ -19,16 +19,19 @@ from kgraphpy.utilities import load_cimxml_graph
 from lazycim.backends.kgraphpy import KGraphPyBackend
 
 from ..fixtures.cgmes_mini import (
+    EQ_FILE,
     EQ_HEADER,
     EQ_PROFILE,
     INSTANCE_FILES,
     MD,
+    SSH_FILE,
     SSH_HEADER,
     SSH_PROFILE,
     TP_HEADER,
     TP_PROFILE,
     VOCABULARY_FILES,
     mini_backend,
+    urn_variant,
 )
 
 HEADERS = (EQ_HEADER, SSH_HEADER, TP_HEADER)
@@ -187,6 +190,21 @@ def test_the_merged_graph_still_holds_the_ontology():
     declared = URIRef(f"{CIM}Equipment.inService")
 
     assert (declared, None, None) in backend.graph
+
+
+def test_a_source_remembers_the_identifier_style_of_its_file(tmp_path):
+    # kgraphpy rewrites every identifier to urn:uuid on parse, so the style a
+    # file was written in survives only if it is read off the text.
+    urn_file = urn_variant(EQ_FILE, tmp_path / "mini_urn_EQ.xml")
+
+    backend = mini_backend(files=[EQ_FILE, SSH_FILE, urn_file])
+
+    styles = {s.path.name: s.qualifier for s in backend.sources if s.kind == "instance"}
+    assert styles == {
+        "mini_EQ.xml": "underscore",
+        "mini_SSH.xml": "underscore",
+        "mini_urn_EQ.xml": "urn",
+    }
 
 
 # ======================================================
