@@ -10,12 +10,13 @@ from rdflib.compare import isomorphic
 
 pytest.importorskip("kgraphpy", reason="the mini exchange loads through kgraphpy")
 
-from lazycim.export import ProfileIndex, plan_export
+from lazycim.export import DEFAULT_PRECEDENCE, ProfileIndex, plan_export
 
 from ..fixtures.cgmes_mini import (
     BREAKER,
     CIM,
     LINE,
+    NODE_1,
     NODE_2,
     TERMINAL_2,
     mini_backend,
@@ -178,3 +179,54 @@ def test_the_type_a_file_gains_is_the_one_its_profile_can_state(exchange):
         exchange.original("mini_SSH.xml"), planned["mini_SSH.xml"]
     )
     assert added == {in_service, (URIRef(LINE), RDF_TYPE, cim("Equipment"))}
+
+
+def drop(exchange: Exchange, file: str, triple) -> None:
+    """Make ``file`` never have stated ``triple``, as if loaded that way."""
+    exchange.files[file].triples.remove(triple)
+    exchange.live.remove(triple)
+
+
+def test_a_file_already_describing_the_subject_wins_a_tie(exchange):
+    # IdentifiedObject.name is declared by EQ and TP, and both can type a
+    # ConnectivityNode; only TP still describes this one.
+    absent_from(exchange, "mini_EQ.xml", NODE_1)
+    named = (URIRef(NODE_1), cim("IdentifiedObject.name"), Literal("NEW"))
+    exchange.live.add(named)
+
+    planned = exchange.plan()
+
+    tp_added, _ = changes(exchange.original("mini_TP.xml"), planned["mini_TP.xml"])
+    eq_added, _ = changes(exchange.original("mini_EQ.xml"), planned["mini_EQ.xml"])
+    assert tp_added == {named}
+    assert eq_added == set()
+
+
+def test_precedence_breaks_a_tie_between_files_describing_the_subject(exchange):
+    name = cim("IdentifiedObject.name")
+    drop(exchange, "mini_EQ.xml", (URIRef(NODE_1), name, Literal("CN-1")))
+    named = (URIRef(NODE_1), name, Literal("NEW"))
+    exchange.live.add(named)
+
+    planned = exchange.plan()
+
+    eq_added, _ = changes(exchange.original("mini_EQ.xml"), planned["mini_EQ.xml"])
+    tp_added, _ = changes(exchange.original("mini_TP.xml"), planned["mini_TP.xml"])
+    assert eq_added == {named}
+    assert tp_added == set()
+
+
+def test_a_custom_precedence_is_honoured(exchange):
+    name = cim("IdentifiedObject.name")
+    drop(exchange, "mini_EQ.xml", (URIRef(NODE_1), name, Literal("CN-1")))
+    named = (URIRef(NODE_1), name, Literal("NEW"))
+    exchange.live.add(named)
+
+    planned = exchange.plan(precedence=("TP", "EQ"))
+
+    tp_added, _ = changes(exchange.original("mini_TP.xml"), planned["mini_TP.xml"])
+    assert tp_added == {named}
+
+
+def test_the_default_precedence_puts_equipment_first():
+    assert DEFAULT_PRECEDENCE == ("EQ", "TP", "SSH", "SV", "GL", "OP")

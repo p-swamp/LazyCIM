@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 __all__ = [
+    "DEFAULT_PRECEDENCE",
     "ProfileIndex",
     "Qualifier",
     "SourceFile",
@@ -52,6 +53,11 @@ __all__ = [
 type Qualifier = Literal["underscore", "urn"]
 
 type Triple = tuple[Node, Node, Node]
+
+#: Which profile wins when a new statement could go in several files. Equipment
+#: first, because that is where CGMES establishes what an object is; the other
+#: profiles only add to it.
+DEFAULT_PRECEDENCE: tuple[str, ...] = ("EQ", "TP", "SSH", "SV", "GL", "OP")
 
 
 @dataclass(frozen=True, eq=False)
@@ -291,6 +297,8 @@ def plan_export(
     live: Graph,
     sources: Sequence[SourceFile],
     index: ProfileIndex,
+    *,
+    precedence: Sequence[str] = DEFAULT_PRECEDENCE,
 ) -> dict[SourceFile, Graph]:
     """Decide what every instance file should contain for the graph as it is now.
 
@@ -304,7 +312,8 @@ def plan_export(
     1. A new value for a ``(subject, predicate)`` some file already stated --
        an edited field -- goes to every file that stated it.
     2. Otherwise it goes to the file whose profile declares the predicate,
-       among those whose profile can type the subject at all.
+       among those whose profile can type the subject at all. Between several,
+       a file that already describes the subject wins, then ``precedence``.
 
     ``rdf:type`` is not routed: a file that receives statements about a subject
     it did not describe also receives the type its own profile would state for
@@ -318,6 +327,9 @@ def plan_export(
         Everything the backend loaded. Only instance files are planned.
     index : ProfileIndex
         Which profile declares what, from the vocabulary sources.
+    precedence : Sequence[str]
+        Profile keywords, most preferred first, for breaking a tie between
+        files. A profile not listed ranks after every listed one.
 
     Returns
     -------
@@ -332,6 +344,10 @@ def plan_export(
         for subject, predicate in set(source.triples.subject_predicates()):
             origin[(subject, predicate)].append(source)
 
+    # Who describes what before anything new is added, so the tie-break does
+    # not depend on the order new statements happen to be routed in.
+    described = {source: set(graph.subjects()) for source, graph in planned.items()}
+
     rdf_type = URIRef(RDF_TYPE)
     introduced: dict[SourceFile, set[Node]] = defaultdict(set)
     for subject, predicate, obj in _new_statements(live, sources):
@@ -339,7 +355,8 @@ def plan_export(
             continue
         targets = origin.get((subject, predicate))
         if not targets:
-            targets = _by_profile(predicate, _types(live, subject), instances, index)
+            candidates = _by_profile(predicate, _types(live, subject), instances, index)
+            targets = _break_tie(candidates, subject, described, index, precedence)
             for source in targets:
                 introduced[source].add(subject)
         for source in targets:
@@ -389,8 +406,30 @@ def _by_profile(
         for source in candidates
         if _stated_type(source, classes, index) is not None
     ]
-    candidates = typable or candidates
-    return candidates if len(candidates) == 1 else []
+    return typable or candidates
+
+
+def _break_tie(
+    candidates: list[SourceFile],
+    subject: Node,
+    described: dict[SourceFile, set[Node]],
+    index: ProfileIndex,
+    precedence: Sequence[str],
+) -> list[SourceFile]:
+    """Narrow ``candidates`` to one file, or to none if they stay tied."""
+    describing = [source for source in candidates if subject in described[source]]
+    candidates = describing or candidates
+    if len(candidates) <= 1:
+        return candidates
+
+    def rank(source: SourceFile) -> int:
+        keywords = {index.keyword(profile) for profile in source.profiles}
+        ranks = [i for i, keyword in enumerate(precedence) if keyword in keywords]
+        return min(ranks, default=len(precedence))
+
+    best = min(rank(source) for source in candidates)
+    first = [source for source in candidates if rank(source) == best]
+    return first if len(first) == 1 else []
 
 
 def _kept(source: SourceFile, live: Graph) -> Graph:
