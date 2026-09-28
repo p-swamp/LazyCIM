@@ -1,6 +1,6 @@
 """Ready-made CIM models for trying LazyCIM out.
 
-Two models, for two situations:
+Three models, for three situations:
 
 :func:`load_toy`
     A handful of triples built in Python. No network, no cache, instant. Enough
@@ -10,12 +10,18 @@ Two models, for two situations:
     The real Nordic44 grid model with the ENTSO-E CGMES profiles merged in --
     44 substations, 68 lines and a genuine ontology.
 
+:func:`load_microgrid`
+    ENTSO-E's CGMES 3.0 conformity test model MicroGrid: the Belgian grid and
+    the boundary set it depends on. Small, written by a different tool than
+    Nordic44, and checked by ENTSO-E's own SHACL shapes.
+
 Licensing
 ---------
 Nothing is bundled in the wheel. Nordic44 is downloaded on first use into a
 per-user cache (see :func:`cache_dir`) and is licensed **CC BY-NC-SA 4.0** by
-Statnett SF: non-commercial use only, with attribution and share-alike. The
-ENTSO-E CGMES RDFS profiles are Apache-2.0. :func:`describe` prints the full
+Statnett SF: non-commercial use only, with attribution and share-alike.
+MicroGrid is owned by ENTSO-E and provided "as is"; any use must reference
+ENTSO-E. The ENTSO-E CGMES RDFS profiles are Apache-2.0. :func:`describe` prints the full
 provenance, and the first download logs a warning naming the licence.
 
 Run ``python -m lazycim.demo`` to populate the cache ahead of time, which is
@@ -58,8 +64,12 @@ __all__ = [
     "cache_dir",
     "cgmes_profile_files",
     "describe",
+    "load_microgrid",
     "load_nordic44",
     "load_toy",
+    "microgrid_backend",
+    "microgrid_files",
+    "microgrid_graph",
     "nordic44_backend",
     "nordic44_files",
     "nordic44_graph",
@@ -101,6 +111,19 @@ def nordic44_files() -> list[Path]:
         When the files are neither cached nor downloadable.
     """
     return _with_hint(_corpora.nordic44_files)
+
+
+def microgrid_files() -> list[Path]:
+    """The MicroGrid CIM/XML files, downloading them if needed.
+
+    The Belgian model's EQ, SSH, TP, SV and GL files, then the boundary set.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the files are neither cached nor downloadable.
+    """
+    return _with_hint(_corpora.microgrid_files)
 
 
 def cgmes_profile_files() -> list[Path]:
@@ -185,17 +208,20 @@ def nordic44_backend(
         Copy the memoised graph, so writes cannot leak into another caller's
         model. ``False`` shares it, which is faster but only safe for reading.
     """
-    source = nordic44_graph(ontology)
+    return _backend_over("nordic44", nordic44_graph(ontology), fresh=fresh)
 
+
+def _backend_over(name: str, source: Graph, *, fresh: bool) -> InMemoryGraphBackend:
+    """A backend over ``source`` itself, or over a copy of it when ``fresh``."""
     if not fresh:
-        return InMemoryGraphBackend("nordic44", graph=source)
+        return InMemoryGraphBackend(name, graph=source)
 
     copy = Graph()
     for prefix, uri in source.namespace_manager.namespaces():
         copy.namespace_manager.bind(prefix, uri, override=True)
     copy += source
 
-    return InMemoryGraphBackend("nordic44", graph=copy)
+    return InMemoryGraphBackend(name, graph=copy)
 
 
 def load_nordic44(
@@ -236,6 +262,104 @@ def load_nordic44(
     """
     repository_kwargs.setdefault("default_namespace", CIM100)
     backend = nordic44_backend(ontology=ontology, fresh=fresh)
+
+    return CIMRepository(backend, **repository_kwargs)
+
+
+# ======================================================
+# MicroGrid
+# ======================================================
+
+
+@cache
+def _parse_microgrid(ontology: bool) -> Graph:
+    backend = InMemoryGraphBackend("microgrid")
+    backend.load(*microgrid_files(), format="xml")
+
+    if ontology:
+        backend.load(*cgmes_profile_files(), format="xml")
+
+    return backend.graph
+
+
+def microgrid_graph(ontology: bool = True) -> Graph:
+    """The parsed MicroGrid graph, with the CGMES profiles merged in.
+
+    Memoised like :func:`nordic44_graph`, and read-only for the same reason:
+    callers who intend to write should go through :func:`microgrid_backend`.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES RDFS profiles in.
+    """
+    return _parse_microgrid(bool(ontology))
+
+
+microgrid_graph.cache_clear = _parse_microgrid.cache_clear
+microgrid_graph.cache_info = _parse_microgrid.cache_info
+
+
+def microgrid_backend(
+    *,
+    ontology: bool = True,
+    fresh: bool = True,
+) -> InMemoryGraphBackend:
+    """A backend over the MicroGrid demo model.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES RDFS profiles in.
+    fresh : bool
+        Copy the memoised graph, so writes cannot leak into another caller's
+        model. ``False`` shares it, which is faster but only safe for reading.
+    """
+    return _backend_over("microgrid", microgrid_graph(ontology), fresh=fresh)
+
+
+def load_microgrid(
+    *,
+    ontology: bool = True,
+    fresh: bool = True,
+    **repository_kwargs: Any,
+) -> CIMRepository:
+    """A repository over ENTSO-E's MicroGrid test model, ready to query.
+
+    The Belgian model of the CGMES 3.0 conformity test configuration, with the
+    boundary set it depends on. To export it back as its own files, load
+    :func:`microgrid_files` through
+    :class:`~lazycim.backends.kgraphpy.KGraphPyBackend` instead.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES RDFS profiles in.
+    fresh : bool
+        Give this repository its own copy of the graph, so edits stay local to
+        it.
+    **repository_kwargs : Any
+        Passed to :class:`~lazycim.repository.CIMRepository`.
+
+    Returns
+    -------
+    CIMRepository
+        A repository whose default namespace is :data:`CIM100`.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the corpus is neither cached nor downloadable. The message names
+        the command that fills the cache.
+
+    Examples
+    --------
+    >>> repo = load_microgrid()                         # doctest: +SKIP
+    >>> repo.query(L.ACLineSegments).count()            # doctest: +SKIP
+    7
+    """
+    repository_kwargs.setdefault("default_namespace", CIM100)
+    backend = microgrid_backend(ontology=ontology, fresh=fresh)
 
     return CIMRepository(backend, **repository_kwargs)
 
@@ -492,6 +616,13 @@ def describe() -> str:
         "  Note:        non-commercial use only, share-alike. Not redistributed",
         "               with LazyCIM; downloaded on first use.",
         "",
+        "MicroGrid test model (lazycim.demo.load_microgrid)",
+        f"  Source:      github.com/{_corpora.MICROGRID_REPO}",
+        f"  Revision:    {_corpora.MICROGRID_REF[:12]}",
+        f"  Attribution: {_corpora.MICROGRID_ATTRIBUTION}",
+        f"  Terms:       {_corpora.MICROGRID_TERMS}.",
+        "  Note:        not redistributed with LazyCIM; downloaded on first use.",
+        "",
         "ENTSO-E CGMES RDFS profiles",
         f"  Source:      github.com/{_corpora.CGMES_REPO}",
         f"  Revision:    {_corpora.CGMES_REF[:12]}",
@@ -508,6 +639,7 @@ def describe() -> str:
 def _main() -> None:
     """Fill the cache and report what landed, for CI and offline preparation."""
     nordic44_files()
+    microgrid_files()
     cgmes_profile_files()
     print(describe())
 
