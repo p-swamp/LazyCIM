@@ -37,9 +37,15 @@ from lazycim.constants import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
-__all__ = ["ProfileIndex", "Qualifier", "SourceFile", "vocabulary_source"]
+__all__ = [
+    "ProfileIndex",
+    "Qualifier",
+    "SourceFile",
+    "plan_export",
+    "vocabulary_source",
+]
 
 #: How a CIM/XML file writes identifiers: ``_x``/``#_x``, or ``urn:uuid:x``.
 type Qualifier = Literal["underscore", "urn"]
@@ -276,3 +282,44 @@ class ProfileIndex:
                         following.append(parent)
             frontier = following
         return order
+
+
+def plan_export(
+    live: Graph,
+    sources: Sequence[SourceFile],
+    index: ProfileIndex,
+) -> dict[SourceFile, Graph]:
+    """Decide what every instance file should contain for the graph as it is now.
+
+    A statement a file held when loaded stays in that file for as long as the
+    live graph still holds it. That one rule covers edits' removals, cleared
+    fields and deletions -- including the references a deletion cascades to --
+    without knowing anything about the edits themselves.
+
+    Parameters
+    ----------
+    live : Graph
+        The merged graph after the edits, vocabularies and headers included.
+    sources : Sequence[SourceFile]
+        Everything the backend loaded. Only instance files are planned.
+    index : ProfileIndex
+        Which profile declares what, from the vocabulary sources.
+
+    Returns
+    -------
+    dict[SourceFile, Graph]
+        Each instance file's statements, without its header, in load order.
+    """
+    del index  # Needed once new statements are routed.
+    return {
+        source: _kept(source, live) for source in sources if source.kind == "instance"
+    }
+
+
+def _kept(source: SourceFile, live: Graph) -> Graph:
+    """The statements of ``source`` the live graph still holds."""
+    kept = Graph()
+    for triple in source.triples:
+        if triple in live:
+            kept.add(triple)
+    return kept
