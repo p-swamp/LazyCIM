@@ -456,3 +456,19 @@ def test_a_statement_about_an_object_no_loaded_file_can_type_is_refused():
         exchange.plan()
 
     assert named in [triple for triple, _candidates in raised.value.unrouted]
+
+
+def test_an_object_a_hook_places_keeps_its_own_type(exchange):
+    # No loaded profile can state an Analog; a hook that files one in EQ
+    # anyway gets it typed as what it is, not left as an untyped subject.
+    analog = URIRef("urn:uuid:6a000000-0000-4000-8000-000000000001")
+    typed = (analog, RDF_TYPE, cim("Analog"))
+    named = (analog, cim("IdentifiedObject.name"), Literal("PMU"))
+    exchange.live.add(typed)
+    exchange.live.add(named)
+    eq = exchange.files["mini_EQ.xml"]
+
+    planned = exchange.plan(route=lambda triple, candidates: eq.path)
+
+    added, _ = changes(exchange.original("mini_EQ.xml"), planned["mini_EQ.xml"])
+    assert added == {typed, named}

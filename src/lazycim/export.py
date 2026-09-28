@@ -491,9 +491,12 @@ def plan_export(
         for subject in subjects:
             if (subject, rdf_type, None) in planned[source]:
                 continue
-            stated = _stated_type(source, _types(live, subject), index)
-            if stated is not None:
-                planned[source].add((subject, rdf_type, stated))
+            classes = _types(live, subject)
+            stated = _stated_type(source, classes, index)
+            # Only a route hook can put a subject where its profile cannot state
+            # a type; the file then says what the object is, as the graph does.
+            for cls in [stated] if stated is not None else sorted(classes):
+                planned[source].add((subject, rdf_type, cls))
 
     placed = {subject for graph in planned.values() for subject in graph.subjects()}
     for triple in new:
