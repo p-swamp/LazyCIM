@@ -62,6 +62,9 @@ class SourceFile:
         How the file wrote identifiers: ``_x``/``#_x`` or ``urn:uuid:x``. The
         parser normalises both to ``urn:uuid:x``, so this is the only record of
         which form to write back.
+    sha256 : str
+        Hex digest of the bytes read, so an export can tell whether the file on
+        disk is still the one the graph was loaded from.
     """
 
     path: Path
@@ -72,3 +75,4 @@ class SourceFile:
     profiles: frozenset[str] = frozenset()
     keyword: str | None = None
     qualifier: Qualifier = "underscore"
+    sha256: str = ""

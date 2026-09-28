@@ -4,6 +4,8 @@ This is the backend LazyCIM actually ships for file-based models, so it is
 exercised directly rather than through the test suite's own store.
 """
 
+import hashlib
+
 import pytest
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.compare import isomorphic
@@ -205,6 +207,26 @@ def test_a_source_remembers_the_identifier_style_of_its_file(tmp_path):
         "mini_SSH.xml": "underscore",
         "mini_urn_EQ.xml": "urn",
     }
+
+
+def test_a_source_records_the_hash_of_what_was_read():
+    backend = mini_backend()
+
+    for source in backend.sources:
+        expected = hashlib.sha256(source.path.read_bytes()).hexdigest()
+        assert source.sha256 == expected, source.path.name
+
+
+def test_keeping_sources_leaves_the_merged_graph_as_it_was():
+    backend = mini_backend()
+
+    merged = Graph()
+    for path in VOCABULARY_FILES:
+        merged.parse(path, format="xml")
+    for path in INSTANCE_FILES:
+        merged += load_cimxml_graph(path)
+
+    assert isomorphic(backend.graph, merged)
 
 
 # ======================================================

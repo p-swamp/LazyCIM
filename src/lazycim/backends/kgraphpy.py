@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 from typing import ClassVar, Self
@@ -46,7 +47,7 @@ def _qualifier(text: str, header_subject: object) -> Qualifier:
 def _instance_source(path: Path, graph: Graph) -> SourceFile:
     """Record one parsed CIM/XML file, with its model header set apart."""
     header = create_header_attribute(graph)
-    text = path.read_text(encoding="utf-8", errors="replace")
+    data = path.read_bytes()
 
     triples = Graph()
     for triple in graph:
@@ -61,7 +62,8 @@ def _instance_source(path: Path, graph: Graph) -> SourceFile:
         header_subject=header.subject,
         header=header.graph,
         profiles=frozenset(header.profiles or ()),
-        qualifier=_qualifier(text, header.subject),
+        qualifier=_qualifier(data.decode("utf-8", errors="replace"), header.subject),
+        sha256=hashlib.sha256(data).hexdigest(),
     )
 
 
@@ -86,6 +88,7 @@ def _vocabulary_source(path: Path, graph: Graph) -> SourceFile:
         triples=graph,
         profiles=frozenset(profiles),
         keyword=None if keyword is None else str(keyword),
+        sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
     )
 
 
