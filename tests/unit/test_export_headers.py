@@ -104,3 +104,15 @@ def test_a_bumped_export_gives_every_file_a_distinct_new_id(instances):
     assert not {URIRef(EQ_HEADER), URIRef(SSH_HEADER), URIRef(TP_HEADER)} & set(
         subjects
     )
+
+
+def test_a_file_without_a_header_keeps_none_when_bumped(instances):
+    from lazycim.export import SourceFile
+
+    headless = SourceFile(
+        path=instances[0].path, kind="instance", triples=instances[0].triples
+    )
+
+    headers = plan_headers([headless, *instances[1:]], bump=True, clock=lambda: NOW)
+
+    assert len(headers[headless]) == 0

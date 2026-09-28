@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from itertools import groupby
 from operator import itemgetter
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from loguru import logger
@@ -24,6 +24,13 @@ from lazycim.constants import (
     RDF_TYPE,
 )
 from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
+from lazycim.export import (
+    DEFAULT_PRECEDENCE,
+    ExportReport,
+    PendingChangesError,
+    RouteHook,
+    export_files,
+)
 from lazycim.extensions import ExtensionRegistry
 from lazycim.lazy import (
     CIMClass,
@@ -37,6 +44,10 @@ from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
 from lazycim.sparql import values_block
 from lazycim.stats import QueryStats
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from pathlib import Path
 
 #: Warnings skip every frame under this directory to reach the user's code.
 _PACKAGE_DIR = os.path.dirname(__file__)
@@ -471,6 +482,70 @@ class CIMRepository:
             for subject, predicate, obj in patterns:
                 self.db.remove_triple(subject, predicate, obj)
         self.stats.record_write(removed=len(patterns))
+
+    def export(
+        self,
+        target_dir: str | Path,
+        *,
+        mode: str = "rewrite",
+        bump_header: bool = False,
+        precedence: Sequence[str] | None = None,
+        route: RouteHook | None = None,
+        overwrite: bool = False,
+        clock: Callable[[], datetime] | None = None,
+    ) -> ExportReport:
+        """Write the model back out as the CGMES files it was loaded from.
+
+        Every statement goes back to the file it came from; a new one goes to
+        the file whose profile declares it. Each instance file is written to
+        ``target_dir`` under its own name.
+
+        Parameters
+        ----------
+        target_dir : str | Path
+            Directory to write into; created if missing.
+        mode : {"rewrite"}
+            ``"rewrite"`` re-serialises each whole file through kgraphpy.
+        bump_header : bool
+            Make every file a new model version superseding the one loaded,
+            rather than writing its header back as read.
+        precedence : Sequence[str] | None
+            Profile keywords, most preferred first, for a new statement several
+            files could take. Defaults to EQ, TP, SSH, SV, GL, OP.
+        route : RouteHook | None
+            Decides where a statement the rules cannot place goes -- see
+            :func:`lazycim.export.plan_export`.
+        overwrite : bool
+            Replace files already in ``target_dir``.
+        clock : Callable[[], datetime] | None
+            Current time for a bumped header's ``md:Model.created``.
+
+        Returns
+        -------
+        ExportReport
+            Per file: where it was written and which statements changed.
+
+        Raises
+        ------
+        PendingChangesError
+            When there are uncommitted changes; ``commit()`` or ``rollback()``
+            first, so the files reflect what the store holds.
+        """
+        if self.status().has_changes:
+            raise PendingChangesError(
+                "There are uncommitted changes; commit() or rollback() them "
+                "before exporting."
+            )
+        return export_files(
+            self.db,
+            target_dir,
+            mode=mode,
+            bump_header=bump_header,
+            precedence=DEFAULT_PRECEDENCE if precedence is None else precedence,
+            route=route,
+            overwrite=overwrite,
+            clock=clock,
+        )
 
     def rollback(self) -> None:
         """Discard all pending created, modified, and deleted changes."""

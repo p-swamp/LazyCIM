@@ -49,11 +49,16 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEFAULT_PRECEDENCE",
+    "ExportReport",
+    "FileReport",
+    "PendingChangesError",
     "ProfileIndex",
     "Qualifier",
     "RouteHook",
+    "SourceChangedError",
     "SourceFile",
     "UnroutableTriplesError",
+    "export_files",
     "plan_export",
     "plan_headers",
     "vocabulary_source",
@@ -74,6 +79,56 @@ type RouteHook = Callable[
 #: first, because that is where CGMES establishes what an object is; the other
 #: profiles only add to it.
 DEFAULT_PRECEDENCE: tuple[str, ...] = ("EQ", "TP", "SSH", "SV", "GL", "OP")
+
+
+class PendingChangesError(RuntimeError):
+    """Export was asked for while edits are tracked but not committed."""
+
+
+class SourceChangedError(RuntimeError):
+    """A source file on disk is no longer the one the graph was loaded from."""
+
+
+@dataclass(frozen=True)
+class FileReport:
+    """What export did to one file.
+
+    Parameters
+    ----------
+    source : Path
+        The file the graph was loaded from.
+    target : Path
+        Where it was written.
+    added : Graph
+        Statements the written file has that the source did not.
+    removed : Graph
+        Statements the source had that the written file does not.
+    rewritten : bool
+        Whether the whole file was re-serialised rather than patched in place.
+    """
+
+    source: Path
+    target: Path
+    added: Graph
+    removed: Graph
+    rewritten: bool
+
+    @property
+    def changed(self) -> bool:
+        """Whether the file's statements differ from the source's."""
+        return bool(len(self.added) or len(self.removed))
+
+
+@dataclass(frozen=True)
+class ExportReport:
+    """What export wrote, one :class:`FileReport` per source file path."""
+
+    files: dict[Path, FileReport]
+
+    @property
+    def changed(self) -> list[FileReport]:
+        """The files whose statements differ from their source."""
+        return [report for report in self.files.values() if report.changed]
 
 
 class UnroutableTriplesError(ValueError):
@@ -648,3 +703,115 @@ def _copy(graph: Graph) -> Graph:
     for triple in graph:
         copied.add(triple)
     return copied
+
+
+type ExportMode = Literal["rewrite"]
+
+
+def export_files(
+    backend: object,
+    target_dir: str | Path,
+    *,
+    mode: ExportMode = "rewrite",
+    bump_header: bool = False,
+    precedence: Sequence[str] = DEFAULT_PRECEDENCE,
+    route: RouteHook | None = None,
+    overwrite: bool = False,
+    clock: Callable[[], datetime] | None = None,
+) -> ExportReport:
+    """Write the backend's graph back out as the instance files it was loaded from.
+
+    See :meth:`lazycim.repository.CIMRepository.export`, which is the way in:
+    it refuses uncommitted changes before calling this.
+
+    Raises
+    ------
+    TypeError
+        When the backend does not record its source files.
+    SourceChangedError
+        When a source file changed on disk since it was loaded.
+    FileExistsError
+        When a target file exists and ``overwrite`` is false. Nothing is
+        written in that case.
+    UnroutableTriplesError
+        See :func:`plan_export`.
+    """
+    sources = getattr(backend, "sources", None)
+    live = getattr(backend, "graph", None)
+    writer = getattr(backend, "write_cimxml", None)
+    if sources is None or live is None or writer is None:
+        raise TypeError(
+            f"{type(backend).__name__} does not record the source files it was "
+            "loaded from, so there is nothing to write back to. Load the model "
+            "with KGraphPyBackend to export it as CGMES files."
+        )
+    if mode != "rewrite":
+        raise ValueError(f"Unknown export mode {mode!r}.")
+
+    instances = [source for source in sources if source.kind == "instance"]
+    _check_unchanged(instances)
+
+    target_dir = Path(target_dir)
+    targets = {source: target_dir / source.path.name for source in instances}
+    if len(set(targets.values())) != len(targets):
+        raise ValueError(
+            "Two source files share a file name, so they cannot be written to "
+            "one target directory."
+        )
+    if not overwrite:
+        existing = sorted(str(target) for target in targets.values() if target.exists())
+        if existing:
+            raise FileExistsError(
+                "Refusing to overwrite "
+                + ", ".join(existing)
+                + "; pass overwrite=True to replace them."
+            )
+
+    index = ProfileIndex.from_sources(sources)
+    planned = plan_export(live, sources, index, precedence=precedence, route=route)
+    headers = plan_headers(instances, bump=bump_header, clock=clock)
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    files: dict[Path, FileReport] = {}
+    for source in instances:
+        written = _as_written(planned[source])
+        writer(targets[source], written, headers[source], source.qualifier)
+        original = _as_written(source.triples)
+        files[source.path] = FileReport(
+            source=source.path,
+            target=targets[source],
+            added=_graph(set(written) - set(original)),
+            removed=_graph(set(original) - set(written)),
+            rewritten=True,
+        )
+    return ExportReport(files)
+
+
+def _check_unchanged(instances: Sequence[SourceFile]) -> None:
+    for source in instances:
+        try:
+            digest = hashlib.sha256(source.path.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            digest = None
+        if digest != source.sha256:
+            raise SourceChangedError(
+                f"{source.path} changed since it was loaded; reload the model "
+                "before exporting, or its edits could be written over the change."
+            )
+
+
+def _as_written(graph: Graph) -> Graph:
+    """``graph`` as CIM/XML carries it: literals in lexical form, no datatype."""
+    written = Graph()
+    for subject, predicate, obj in graph:
+        if isinstance(obj, RdfLiteral) and obj.datatype is not None:
+            obj = RdfLiteral(str(obj), lang=obj.language)
+        written.add((subject, predicate, obj))
+    return written
+
+
+def _graph(triples: Iterable[Triple]) -> Graph:
+    graph = Graph()
+    for triple in triples:
+        graph.add(triple)
+    return graph

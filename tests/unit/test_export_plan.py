@@ -424,3 +424,14 @@ def test_header_and_vocabulary_statements_never_reach_a_file(exchange):
         assert isomorphic(graph, exchange.original(name)), name
         assert (header, None, None) not in graph
         assert (cim("ACLineSegment"), None, None) not in graph
+
+
+def test_a_route_hook_may_answer_with_a_source(exchange):
+    typed = (NEW_TERMINAL, RDF_TYPE, cim("Analog"))
+    exchange.live.add(typed)
+    tp = exchange.files["mini_TP.xml"]
+
+    planned = exchange.plan(route=lambda triple, candidates: tp)
+
+    added, _ = changes(exchange.original("mini_TP.xml"), planned["mini_TP.xml"])
+    assert added == {typed}
