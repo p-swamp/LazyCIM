@@ -749,7 +749,15 @@ class CIMRepository:
             ("add", (uri, RDF_TYPE, f"{namespace}{class_name}"))
         ]
         obj._rdf_type = f"{namespace}{class_name}"
+        # Every object gets an mRID -- it is how LazyCIM names and caches it --
+        # but only an IdentifiedObject has one to state. A PositionPoint or a
+        # CurveData stating one would carry an attribute its profile lacks.
+        identified = f"{namespace}IdentifiedObject" in self._ontology.chain(
+            f"{namespace}{class_name}"
+        )
         for field_name, (_field_type, predicate) in ontology.items():
+            if field_name == "mRID" and not identified:
+                continue
             value = getattr(obj, field_name)
             if value is None or isinstance(value, LazyList):
                 # A to-many association has no single triple object: each member

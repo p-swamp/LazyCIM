@@ -305,6 +305,25 @@ def test_every_file_is_patched_and_holds_exactly_its_edits(source_files, exporte
         ), source.path.name
 
 
+def test_created_objects_state_only_what_their_class_declares(exported):
+    # A PositionPoint is not an IdentifiedObject: neither the source's points
+    # nor the one the scenario created may state an mRID.
+    from kgraphpy.utilities import load_cimxml_graph
+
+    _repo, _created, _report, files = exported
+    location = load_cimxml_graph(files[GL])
+    points = set(
+        location.subjects(
+            URIRef("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+            URIRef(f"{CIM}PositionPoint"),
+        )
+    )
+
+    assert len(points) == 28
+    for point in points:
+        assert (point, URIRef(f"{CIM}IdentifiedObject.mRID"), None) not in location
+
+
 def test_the_exported_files_reload_with_every_edit(exported):
     _repo, created, _report, files = exported
 

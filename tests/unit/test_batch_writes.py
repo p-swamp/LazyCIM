@@ -15,6 +15,8 @@ from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import (
     BREAKER_URI,
     CIM,
+    XSD_STRING,
+    add_property,
     add_write_instances,
     write_ontology_graph,
 )
@@ -75,6 +77,41 @@ def test_every_created_triple_still_reaches_the_graph(write_repo):
     loaded = fresh.from_uri(analog.uri)
     assert loaded.name == "MW Flow"
     assert loaded.unitSymbol == "W"
+
+
+def test_an_object_that_is_no_identified_object_gets_no_mrid_statement():
+    # A PositionPoint is not an IdentifiedObject in CIM, so it has no mRID to
+    # state: writing one would put an undeclared attribute into the exchange.
+    graph = write_ontology_graph()
+    add_property(
+        graph, f"{CIM}PositionPoint.xPosition", f"{CIM}PositionPoint", XSD_STRING
+    )
+    store = RecordingRDFStore(graph)
+    repo = CIMRepository(store, default_namespace=CIM)
+
+    point = repo.L.PositionPoint(xPosition="4.40")
+    repo.commit()
+
+    subject = URIRef(point.uri)
+    assert (
+        subject,
+        URIRef(f"{CIM}PositionPoint.xPosition"),
+        Literal("4.40"),
+    ) in store.graph
+    assert (subject, URIRef(f"{CIM}IdentifiedObject.mRID"), None) not in store.graph
+
+
+def test_an_identified_object_still_states_its_mrid(write_repo):
+    repo, store = write_repo
+
+    analog = repo.L.Analog(name="MW Flow")
+    repo.commit()
+
+    assert (
+        URIRef(analog.uri),
+        URIRef(f"{CIM}IdentifiedObject.mRID"),
+        Literal(analog.mRID),
+    ) in store.graph
 
 
 def test_modifying_many_objects_is_a_bounded_number_of_calls(write_repo):
