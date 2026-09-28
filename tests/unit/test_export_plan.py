@@ -13,6 +13,7 @@ pytest.importorskip("kgraphpy", reason="the mini exchange loads through kgraphpy
 from lazycim.export import ProfileIndex, plan_export
 
 from ..fixtures.cgmes_mini import (
+    BREAKER,
     CIM,
     LINE,
     NODE_2,
@@ -134,3 +135,46 @@ def test_a_value_stated_in_two_files_changes_in_both(exchange):
         assert added == {(URIRef(LINE), name, Literal("RENAMED"))}, file
         assert removed == {stated_twice}, file
     assert isomorphic(planned["mini_SSH.xml"], exchange.original("mini_SSH.xml"))
+
+
+def absent_from(exchange: Exchange, file: str, subject: str) -> None:
+    """Make ``file`` never have described ``subject``, as if loaded that way."""
+    for triple in list(
+        exchange.files[file].triples.triples((URIRef(subject), None, None))
+    ):
+        exchange.files[file].triples.remove(triple)
+        if not any(
+            triple in other.triples
+            for name, other in exchange.files.items()
+            if name != file
+        ):
+            exchange.live.remove(triple)
+
+
+def test_a_new_statement_goes_to_the_file_whose_profile_declares_it(exchange):
+    absent_from(exchange, "mini_SSH.xml", BREAKER)
+    opened = (URIRef(BREAKER), cim("Switch.open"), Literal(True))
+    exchange.live.add(opened)
+
+    planned = exchange.plan()
+
+    added, removed = changes(exchange.original("mini_SSH.xml"), planned["mini_SSH.xml"])
+    assert added == {opened, (URIRef(BREAKER), RDF_TYPE, cim("Breaker"))}
+    assert removed == set()
+    for name in ("mini_EQ.xml", "mini_TP.xml"):
+        assert isomorphic(planned[name], exchange.original(name)), name
+
+
+def test_the_type_a_file_gains_is_the_one_its_profile_can_state(exchange):
+    # SSH declares neither ACLineSegment nor Conductor, and ConductingEquipment
+    # is abstract there: a line is typed cim:Equipment, as Nordic44 does.
+    absent_from(exchange, "mini_SSH.xml", LINE)
+    in_service = (URIRef(LINE), cim("Equipment.inService"), Literal(False))
+    exchange.live.add(in_service)
+
+    planned = exchange.plan()
+
+    added, _removed = changes(
+        exchange.original("mini_SSH.xml"), planned["mini_SSH.xml"]
+    )
+    assert added == {in_service, (URIRef(LINE), RDF_TYPE, cim("Equipment"))}

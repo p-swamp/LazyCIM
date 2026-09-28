@@ -303,6 +303,12 @@ def plan_export(
 
     1. A new value for a ``(subject, predicate)`` some file already stated --
        an edited field -- goes to every file that stated it.
+    2. Otherwise it goes to the file whose profile declares the predicate,
+       among those whose profile can type the subject at all.
+
+    ``rdf:type`` is not routed: a file that receives statements about a subject
+    it did not describe also receives the type its own profile would state for
+    it (:meth:`ProfileIndex.most_specific`).
 
     Parameters
     ----------
@@ -318,7 +324,6 @@ def plan_export(
     dict[SourceFile, Graph]
         Each instance file's statements, without its header, in load order.
     """
-    del index  # Needed once new statements are routed by profile.
     instances = [source for source in sources if source.kind == "instance"]
     planned = {source: _kept(source, live) for source in instances}
 
@@ -327,11 +332,65 @@ def plan_export(
         for subject, predicate in set(source.triples.subject_predicates()):
             origin[(subject, predicate)].append(source)
 
+    rdf_type = URIRef(RDF_TYPE)
+    introduced: dict[SourceFile, set[Node]] = defaultdict(set)
     for subject, predicate, obj in _new_statements(live, sources):
-        for source in origin.get((subject, predicate), ()):
+        if predicate == rdf_type:
+            continue
+        targets = origin.get((subject, predicate))
+        if not targets:
+            targets = _by_profile(predicate, _types(live, subject), instances, index)
+            for source in targets:
+                introduced[source].add(subject)
+        for source in targets:
             planned[source].add((subject, predicate, obj))
 
+    for source, subjects in introduced.items():
+        for subject in subjects:
+            if (subject, rdf_type, None) in planned[source]:
+                continue
+            stated = _stated_type(source, _types(live, subject), index)
+            if stated is not None:
+                planned[source].add((subject, rdf_type, stated))
+
     return planned
+
+
+def _types(live: Graph, subject: Node) -> set[Node]:
+    return set(live.objects(subject, URIRef(RDF_TYPE)))
+
+
+def _stated_type(
+    source: SourceFile, classes: set[Node], index: ProfileIndex
+) -> URIRef | None:
+    """The type ``source`` would state for a subject of ``classes``."""
+    for profile in sorted(source.profiles):
+        stated = index.most_specific(classes, profile)
+        if stated is not None:
+            return stated
+    return None
+
+
+def _by_profile(
+    predicate: Node,
+    classes: set[Node],
+    instances: Sequence[SourceFile],
+    index: ProfileIndex,
+) -> list[SourceFile]:
+    """The file a statement with no origin belongs in, by what profiles declare.
+
+    Candidates are the files whose profile declares the predicate, narrowed to
+    those whose profile can also type the subject when that leaves any.
+    """
+    declaring = index.profiles_of_predicate(predicate)
+    candidates = [source for source in instances if source.profiles & declaring]
+    typable = [
+        source
+        for source in candidates
+        if _stated_type(source, classes, index) is not None
+    ]
+    candidates = typable or candidates
+    return candidates if len(candidates) == 1 else []
 
 
 def _kept(source: SourceFile, live: Graph) -> Graph:
