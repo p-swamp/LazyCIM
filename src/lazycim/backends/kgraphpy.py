@@ -4,12 +4,14 @@ import hashlib
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Self
+from xml.sax import SAXParseException
 
 from kgraphpy.graph import CIMGraph
 from kgraphpy.header import CIMMetadataHeader, create_header_attribute
 from kgraphpy.rdf_id_selection import find_rdf_id_or_about
-from kgraphpy.utilities import load_graphs_from_cimxml
+from loguru import logger
 from rdflib import Graph, URIRef
+from rdflib.exceptions import ParserError
 
 from lazycim._rdf import result_to_sparql_json, to_term
 from lazycim.config import (
@@ -29,6 +31,13 @@ if TYPE_CHECKING:
     from rdflib.term import Node
 
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+
+#: What path-relative identifiers (``rdf:ID="_x"``) resolve against while parsing.
+#:
+#: A fixed base rather than the file's own path. kgraphpy keeps the *first*
+#: UUID anywhere in a resolved identifier, so a file under a directory named by
+#: a UUID would otherwise have every subject collapse into that one directory.
+_CIMXML_BASE = "http://lazycim.invalid/cimxml"
 
 #: The identifier on a subject element: ``rdf:ID="_x"`` or ``rdf:about="..."``.
 _SUBJECT_ID = re.compile(r'rdf:(?:ID|about)\s*=\s*"([^"]*)"')
@@ -53,10 +62,24 @@ def _qualifier(text: str, header_subject: object) -> Qualifier:
     return "urn" if urn > underscore else "underscore"
 
 
-def _instance_source(path: Path, graph: Graph) -> SourceFile:
+def _parse_cimxml(path: Path, data: bytes) -> CIMGraph | None:
+    """Parse one CIM/XML file with kgraphpy's parser, under :data:`_CIMXML_BASE`.
+
+    A file that cannot be parsed is logged and skipped, as kgraphpy's own loader
+    does, rather than failing the whole load.
+    """
+    graph = CIMGraph()
+    try:
+        graph.parse(data=data, format="cimxml", publicID=_CIMXML_BASE)
+    except (ParserError, SAXParseException, ValueError) as error:
+        logger.error("{} could not be parsed and is skipped: {}", path, error)
+        return None
+    return graph
+
+
+def _instance_source(path: Path, graph: Graph, data: bytes) -> SourceFile:
     """Record one parsed CIM/XML file, with its model header set apart."""
     header = create_header_attribute(graph)
-    data = path.read_bytes()
 
     triples = Graph()
     for triple in graph:
@@ -131,17 +154,18 @@ class KGraphPyBackend(GraphBackendModel):
                 self.graph += vocabulary.triples
                 self._sources.append(vocabulary)
 
-        # One file at a time: kgraphpy skips a file it cannot parse, so loading
-        # them together would lose track of which graph came from which path.
-        for path in files:
-            for processor in load_graphs_from_cimxml([path]):
-                # Merge namespaces
-                for prefix, uri in processor.graph.namespace_manager.namespaces():
-                    self.graph.namespace_manager.bind(prefix, uri)
-
-                # Add all triples from each graph
-                self.graph += processor.graph
-                self._sources.append(_instance_source(Path(path), processor.graph))
+        # One file at a time, from one read of its bytes: the same bytes are
+        # parsed, hashed and inspected for their identifier style.
+        for file in files:
+            path = Path(file)
+            data = path.read_bytes()
+            parsed = _parse_cimxml(path, data)
+            if parsed is None:
+                continue
+            for prefix, uri in parsed.namespace_manager.namespaces():
+                self.graph.namespace_manager.bind(prefix, uri)
+            self.graph += parsed
+            self._sources.append(_instance_source(path, parsed, data))
 
     @property
     def sources(self) -> tuple[SourceFile, ...]:

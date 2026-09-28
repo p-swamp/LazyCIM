@@ -5,6 +5,7 @@ exercised directly rather than through the test suite's own store.
 """
 
 import hashlib
+import uuid
 
 import pytest
 from rdflib import BNode, Graph, Literal, URIRef
@@ -32,6 +33,7 @@ from ..fixtures.cgmes_mini import (
     TP_HEADER,
     TP_PROFILE,
     VOCABULARY_FILES,
+    copy_mini,
     mini_backend,
     urn_variant,
 )
@@ -227,6 +229,30 @@ def test_keeping_sources_leaves_the_merged_graph_as_it_was():
         merged += load_cimxml_graph(path)
 
     assert isomorphic(backend.graph, merged)
+
+
+def test_a_uuid_in_the_file_path_does_not_merge_subjects(tmp_path):
+    # kgraphpy keeps the first UUID it finds in a resolved identifier, and a
+    # path-relative rdf:ID resolves to the file's path: a directory named by a
+    # UUID used to turn every subject of the file into that one directory.
+    plain = copy_mini(tmp_path / "plain")
+    named = copy_mini(tmp_path / str(uuid.uuid4()))
+
+    expected = mini_backend(files=plain[0], ontology=plain[1])
+    loaded = mini_backend(files=named[0], ontology=named[1])
+
+    assert isomorphic(loaded.graph, expected.graph)
+    for source, reference in zip(loaded.sources, expected.sources, strict=True):
+        assert isomorphic(source.triples, reference.triples), source.path.name
+
+
+def test_a_file_that_does_not_parse_is_skipped(tmp_path):
+    broken = tmp_path / "broken_EQ.xml"
+    broken.write_text("<rdf:RDF this is not xml", encoding="utf-8")
+
+    backend = mini_backend(files=[broken, SSH_FILE], ontology=[])
+
+    assert [source.path.name for source in backend.sources] == ["mini_SSH.xml"]
 
 
 # ======================================================
