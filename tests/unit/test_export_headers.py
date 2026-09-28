@@ -61,6 +61,18 @@ def test_a_bumped_header_is_a_new_model_superseding_the_old(instances):
     assert len(list(eq.objects(new, md("Model.created")))) == 1
 
 
+def test_a_zero_padded_version_keeps_its_width(instances):
+    # MicroGrid numbers its versions "001"; the next one is "002", not "2".
+    eq = instances[0]
+    eq.header.set((URIRef(EQ_HEADER), md("Model.version"), Literal("001")))
+
+    headers = by_name(plan_headers(instances, bump=True, clock=lambda: NOW))
+
+    assert set(headers["mini_EQ.xml"].objects(None, md("Model.version"))) == {
+        Literal("002")
+    }
+
+
 def test_a_version_that_is_not_a_number_is_left_alone(instances):
     eq = instances[0]
     eq.header.set((URIRef(EQ_HEADER), md("Model.version"), Literal("2024-rev-A")))

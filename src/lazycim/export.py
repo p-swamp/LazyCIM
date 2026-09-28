@@ -700,8 +700,11 @@ def plan_headers(
         header.set((new, URIRef(MD_CREATED), created))
         header.set((new, URIRef(MD_SUPERSEDES), old))
         version = header.value(new, URIRef(MD_VERSION))
-        if version is not None and str(version).strip().isdigit():
-            header.set((new, URIRef(MD_VERSION), RdfLiteral(str(int(version) + 1))))
+        digits = "" if version is None else str(version).strip()
+        if digits.isdigit():
+            # Keep the file's own width: "001" becomes "002", not "2".
+            bumped = str(int(digits) + 1).zfill(len(digits))
+            header.set((new, URIRef(MD_VERSION), RdfLiteral(bumped)))
         headers[source] = header
     return headers
 
