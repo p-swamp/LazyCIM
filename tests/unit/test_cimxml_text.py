@@ -166,3 +166,60 @@ def test_a_blank_line_inside_a_block_is_tolerated(tmp_path):
 
     assert len(scanned.blocks[0].properties) == 5
     verify(scanned, load_cimxml_graph(path))
+
+
+# ======================================================
+# Edge cases of the layout
+# ======================================================
+
+ONE_LINE_ROOT = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    f'<rdf:RDF xmlns:cim="{CIM}" xmlns:rdf="{RDF}">\n'
+    '  <cim:ConnectivityNode rdf:ID="_3a000000-0000-4000-8000-000000000001">\n'
+    "    <cim:IdentifiedObject.name>A &amp; B &lt;1&gt;</cim:IdentifiedObject.name>\n"
+    "  </cim:ConnectivityNode>\n"
+    "</rdf:RDF>\n"
+)
+
+
+def test_an_escaped_literal_reads_as_its_text():
+    scanned = scan(ONE_LINE_ROOT)
+
+    (value,) = [o for _s, _p, o in scanned.triples() if "&" in str(o)]
+    assert str(value) == "A & B <1>"
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("<cim:Thing/>\n", "root element"),
+        (f'<rdf:RDF xml:base="urn:x" xmlns:rdf="{RDF}">\n</rdf:RDF>\n', "xml:base"),
+        (f'<rdf:RDF\n  xmlns:rdf="{RDF}"\n', "never closes"),
+        (
+            ONE_LINE_ROOT.replace("  </cim:ConnectivityNode>", "  </cim:Terminal>"),
+            "expected </cim:ConnectivityNode>",
+        ),
+        (ONE_LINE_ROOT.replace("</rdf:RDF>\n", ""), "ends inside"),
+        (ONE_LINE_ROOT + "<cim:After/>\n", "after </rdf:RDF>"),
+        (ONE_LINE_ROOT.replace("cim:IdentifiedObject.name", "x:name"), "not declared"),
+        (
+            ONE_LINE_ROOT.replace(
+                'rdf:ID="_3a000000-0000-4000-8000-000000000001"', 'rdf:ID="_n1"'
+            ),
+            "relative identifier",
+        ),
+    ],
+    ids=[
+        "no root",
+        "xml:base",
+        "unclosed root tag",
+        "mismatched close",
+        "truncated",
+        "trailing content",
+        "undeclared prefix",
+        "identifier without uuid",
+    ],
+)
+def test_the_scanner_refuses_what_it_cannot_patch_safely(text, reason):
+    with pytest.raises(Unpatchable, match=reason):
+        scan(text).triples()

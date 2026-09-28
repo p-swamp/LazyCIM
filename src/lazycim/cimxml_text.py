@@ -182,7 +182,8 @@ def scan(text: str) -> ScannedFile:
     index = 0
 
     def refuse(reason: str) -> Unpatchable:
-        return Unpatchable(f"line {index + 1}: {reason}: {lines[index].strip()[:80]!r}")
+        shown = lines[index].strip()[:80] if index < len(lines) else "end of file"
+        return Unpatchable(f"line {index + 1}: {reason}: {shown!r}")
 
     while index < len(lines):
         line = lines[index].rstrip("\r\n")
@@ -516,7 +517,10 @@ def _patch_blocks(
                 scanned.lines[block.close_index], render.close_tag(new_types[0])
             )
             continue
-        if new_types or pending.get(subject):
+        # Deleting the block deletes every line in it, so it is only right when
+        # every statement in it is going too.
+        kept = [p for p in block.properties if p.index not in edits.delete]
+        if new_types or pending.get(subject) or kept:
             raise Unpatchable(
                 f"{subject} loses its type {old_type} but not its statements"
             )

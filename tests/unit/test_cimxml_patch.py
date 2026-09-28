@@ -14,7 +14,7 @@ pytest.importorskip("kgraphpy", reason="patched lines are rendered by kgraphpy")
 from kgraphpy.utilities import load_cimxml_graph
 
 from lazycim.backends._kgraphpy_render import LineRenderer
-from lazycim.cimxml_text import patch, scan
+from lazycim.cimxml_text import Unpatchable, patch, scan
 
 from ..fixtures.cgmes_mini import (
     BREAKER,
@@ -334,3 +334,137 @@ def test_an_unchanged_header_is_left_alone():
         header.add(triple)
 
     assert apply(text, header=header) == text
+
+
+# ======================================================
+# Edge cases
+# ======================================================
+
+ONE_LINE_ROOT = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    f'<rdf:RDF xmlns:cim="{CIM}" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+    "</rdf:RDF>\n"
+)
+
+
+def test_a_retyped_subject_keeps_its_block_under_a_new_tag():
+    text = read(SSH_FILE)
+    line = URIRef(LINE)
+
+    patched = apply(
+        text,
+        removed={(line, RDF_TYPE, cim("Equipment"))},
+        added={(line, RDF_TYPE, cim("ConductingEquipment"))},
+    )
+
+    assert line_diff(text, patched) == [
+        '-\t<cim:Equipment rdf:about="#_1a000000-0000-4000-8000-000000000001">',
+        '+\t<cim:ConductingEquipment rdf:about="#_1a000000-0000-4000-8000-000000000001">',
+        "-\t</cim:Equipment>",
+        "+\t</cim:ConductingEquipment>",
+    ]
+
+
+def test_a_prefix_is_declared_on_a_one_line_root_tag():
+    node = URIRef("urn:uuid:3a000000-0000-4000-8000-000000000001")
+
+    patched = apply(
+        ONE_LINE_ROOT,
+        added={
+            (node, RDF_TYPE, cim("ConnectivityNode")),
+            (node, URIRef(f"{EU}IdentifiedObject.note"), Literal("x")),
+        },
+    )
+
+    assert patched.splitlines()[1].endswith(f' xmlns:ns1="{EU}">')
+
+
+def test_an_empty_file_asks_kgraphpy_which_identifier_form_to_use():
+    node = URIRef("urn:uuid:3a000000-0000-4000-8000-000000000001")
+    asked = []
+
+    def rule(rdf_type):
+        asked.append(rdf_type)
+        return "ID"
+
+    patched = apply(
+        ONE_LINE_ROOT,
+        added={(node, RDF_TYPE, cim("ConnectivityNode"))},
+        default_id_attr=rule,
+    )
+
+    assert asked == [cim("ConnectivityNode")]
+    assert 'rdf:ID="_3a000000-0000-4000-8000-000000000001"' in patched
+
+
+def test_adjacent_deleted_blocks_leave_no_double_blank_line():
+    text = read(SSH_FILE)
+    removed = set()
+    for terminal in ("1", "2"):
+        subject = URIRef(f"urn:uuid:2a000000-0000-4000-8000-00000000000{terminal}")
+        removed |= {
+            (subject, RDF_TYPE, cim("Terminal")),
+            (subject, cim("ACDCTerminal.connected"), Literal("true")),
+        }
+
+    patched = apply(text, removed=removed)
+
+    assert "\n\n\n" not in patched
+    assert len(line_diff(text, patched)) == 7
+
+
+@pytest.mark.parametrize(
+    ("removed", "added", "reason"),
+    [
+        ({(URIRef(LINE), RDF_TYPE, cim("Breaker"))}, set(), "not typed"),
+        (
+            {(URIRef(LINE), cim("ACLineSegment.r"), Literal("9"))},
+            set(),
+            "does not state",
+        ),
+        (
+            {(URIRef(LINE), RDF_TYPE, cim("ACLineSegment"))},
+            set(),
+            "loses its type",
+        ),
+        (set(), {(URIRef(LINE), RDF_TYPE, cim("Equipment"))}, "typed twice"),
+        (
+            set(),
+            {
+                (
+                    URIRef("urn:uuid:9a000000-0000-4000-8000-000000000001"),
+                    cim("IdentifiedObject.name"),
+                    Literal("x"),
+                )
+            },
+            "0 types",
+        ),
+    ],
+    ids=[
+        "wrong type",
+        "absent value",
+        "type without its statements",
+        "second type",
+        "untyped new subject",
+    ],
+)
+def test_the_patcher_refuses_an_edit_it_cannot_express(removed, added, reason):
+    with pytest.raises(Unpatchable, match=reason):
+        apply(read(EQ_FILE), removed=removed, added=added)
+
+
+def test_a_header_can_only_be_patched_into_a_file_that_has_one():
+    header = Graph()
+    header.add((URIRef(EQ_HEADER), md("Model.version"), Literal("2")))
+
+    with pytest.raises(Unpatchable, match="no model header"):
+        apply(ONE_LINE_ROOT, header=header)
+
+
+def test_a_header_describes_one_model():
+    header = Graph()
+    header.add((URIRef(EQ_HEADER), md("Model.version"), Literal("2")))
+    header.add((URIRef(SSH_FILE.as_uri()), md("Model.version"), Literal("2")))
+
+    with pytest.raises(Unpatchable, match="exactly one model"):
+        apply(read(EQ_FILE), header=header)
