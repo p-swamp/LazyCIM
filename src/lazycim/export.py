@@ -560,17 +560,20 @@ def _by_profile(
 ) -> list[SourceFile]:
     """The file a statement with no origin belongs in, by what profiles declare.
 
-    Candidates are the files whose profile declares the predicate, narrowed to
-    those whose profile can also type the subject when that leaves any.
+    Candidates are the files whose profile declares the predicate and can state
+    the subject's type. A subject with a type no candidate can state has no
+    file -- an Analog must not land in EQ just because EQ declares ``name``.
+    Only an untyped subject is left to the predicate alone.
     """
     declaring = index.profiles_of_predicate(predicate)
     candidates = [source for source in instances if source.profiles & declaring]
-    typable = [
+    if not classes:
+        return candidates
+    return [
         source
         for source in candidates
         if _stated_type(source, classes, index) is not None
     ]
-    return typable or candidates
 
 
 def _break_tie(

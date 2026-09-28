@@ -435,3 +435,24 @@ def test_a_route_hook_may_answer_with_a_source(exchange):
 
     added, _ = changes(exchange.original("mini_TP.xml"), planned["mini_TP.xml"])
     assert added == {typed}
+
+
+def test_a_statement_about_an_object_no_loaded_file_can_type_is_refused():
+    # Without the TP file, nothing loaded can state a TopologicalNode. EQ does
+    # declare IdentifiedObject.name, but must not receive an object it cannot
+    # say what it is.
+    exchange = Exchange.__new__(Exchange)
+    backend = mini_backend(files=[EQ_FILE, SSH_FILE])
+    exchange.live = backend.graph
+    exchange.sources = backend.sources
+    exchange.index = ProfileIndex.from_sources(exchange.sources)
+    exchange.files = {s.path.name: s for s in exchange.sources if s.kind == "instance"}
+    node = URIRef("urn:uuid:5a000000-0000-4000-8000-000000000009")
+    named = (node, cim("IdentifiedObject.name"), Literal("TN-9"))
+    exchange.live.add((node, RDF_TYPE, cim("TopologicalNode")))
+    exchange.live.add(named)
+
+    with pytest.raises(UnroutableTriplesError) as raised:
+        exchange.plan()
+
+    assert named in [triple for triple, _candidates in raised.value.unrouted]
