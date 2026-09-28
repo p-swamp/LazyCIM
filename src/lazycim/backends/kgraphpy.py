@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import ClassVar, Self
 
 from kgraphpy.graph import CIMGraph
+from kgraphpy.header import create_header_attribute
 from kgraphpy.utilities import load_graphs_from_cimxml
-from rdflib import URIRef
+from rdflib import Graph, URIRef
 
 from lazycim._rdf import result_to_sparql_json, to_term
 from lazycim.config import (
@@ -12,8 +14,22 @@ from lazycim.config import (
     env_list,
     env_required,
 )
+from lazycim.export import SourceFile
 
 from ..backend import GraphBackendModel, SparqlJsonResult
+
+
+def _instance_source(path: Path, graph: Graph) -> SourceFile:
+    """Record one parsed CIM/XML file, with its model header set apart."""
+    header = create_header_attribute(graph)
+
+    triples = Graph()
+    for triple in graph:
+        # The header subject and any blank nodes hanging off it.
+        if triple[0] not in header.reachable_nodes:
+            triples.add(triple)
+
+    return SourceFile(path=path, kind="instance", triples=triples)
 
 
 class KGraphPyBackend(GraphBackendModel):
@@ -63,15 +79,29 @@ class KGraphPyBackend(GraphBackendModel):
             for rdf_file in ontology:
                 self.graph.parse(rdf_file, format="xml")
 
-        processors = load_graphs_from_cimxml(files)
+        self._sources: list[SourceFile] = []
 
-        for processor in processors:
-            # Merge namespaces
-            for prefix, uri in processor.graph.namespace_manager.namespaces():
-                self.graph.namespace_manager.bind(prefix, uri)
+        # One file at a time: kgraphpy skips a file it cannot parse, so loading
+        # them together would lose track of which graph came from which path.
+        for path in files:
+            for processor in load_graphs_from_cimxml([path]):
+                # Merge namespaces
+                for prefix, uri in processor.graph.namespace_manager.namespaces():
+                    self.graph.namespace_manager.bind(prefix, uri)
 
-            # Add all triples from each graph
-            self.graph += processor.graph
+                # Add all triples from each graph
+                self.graph += processor.graph
+                self._sources.append(_instance_source(Path(path), processor.graph))
+
+    @property
+    def sources(self) -> tuple[SourceFile, ...]:
+        """Every file loaded, in load order, as it was when loaded.
+
+        The merged :attr:`graph` is what queries and writes see; these are what
+        profile export compares it against to put each statement back in its
+        own file.
+        """
+        return tuple(self._sources)
 
     def execute(self, query: str) -> SparqlJsonResult:
         """

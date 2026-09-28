@@ -5,7 +5,8 @@ exercised directly rather than through the test suite's own store.
 """
 
 import pytest
-from rdflib import BNode, Literal, URIRef
+from rdflib import BNode, Graph, Literal, URIRef
+from rdflib.compare import isomorphic
 
 from lazycim.config import MissingSettingError
 
@@ -13,7 +14,19 @@ kgraphpy = pytest.importorskip(
     "kgraphpy", reason="KGraphPyBackend requires the 'kgraphpy' extra"
 )
 
+from kgraphpy.utilities import load_cimxml_graph
+
 from lazycim.backends.kgraphpy import KGraphPyBackend
+
+from ..fixtures.cgmes_mini import (
+    EQ_HEADER,
+    INSTANCE_FILES,
+    SSH_HEADER,
+    TP_HEADER,
+    mini_backend,
+)
+
+HEADERS = (EQ_HEADER, SSH_HEADER, TP_HEADER)
 
 CIM = "http://iec.ch/TC57/CIM100#"
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -104,6 +117,33 @@ def test_ontology_files_are_loaded_alongside_the_instances(ontology_file, cimxml
 
     assert SUBCLASS in backend.graph
     assert (None, URIRef(f"{CIM}IdentifiedObject.name"), None) in backend.graph
+
+
+# ======================================================
+# Sources
+#
+# The merged graph forgets which file a statement came from; profile export
+# needs exactly that, so the backend keeps a per-file view alongside it.
+# ======================================================
+
+
+def _without_header(graph, header_subject):
+    body = Graph()
+    for triple in graph:
+        if triple[0] != URIRef(header_subject):
+            body.add(triple)
+    return body
+
+
+def test_each_instance_file_becomes_a_source():
+    backend = mini_backend()
+
+    instances = [source for source in backend.sources if source.kind == "instance"]
+
+    assert [source.path for source in instances] == list(INSTANCE_FILES)
+    for source, header in zip(instances, HEADERS, strict=True):
+        alone = _without_header(load_cimxml_graph(source.path), header)
+        assert isomorphic(source.triples, alone), source.path.name
 
 
 # ======================================================
