@@ -35,7 +35,7 @@ class KGraphPyBackend(GraphBackendModel):
         self,
         name: str = "CIM",
         files: list[str] | None = None,
-        ontology: str | None = None,
+        ontology: list[str] | None = None,
     ):
         """
         Initialise a KGraphPy-backed CIM graph.
@@ -47,7 +47,7 @@ class KGraphPyBackend(GraphBackendModel):
         Args:
             name: Name of the backend instance.
             files: Iterable of RDF files to load into the graph.
-            ontology: Optional ontology file to load into the graph.
+            ontology: Optional ontology files to load into the graph.
             # format: RDF serialization format understood by RDFLib (for example
             #     ``xml`` or ``turtle``). If ``None``, RDFLib attempts to infer it.
             # public_id: Base URI used when parsing files and normalising instance
