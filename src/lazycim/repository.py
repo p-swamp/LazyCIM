@@ -487,7 +487,8 @@ class CIMRepository:
         self,
         target_dir: str | Path,
         *,
-        mode: str = "rewrite",
+        mode: str = "patch",
+        strict: bool = False,
         bump_header: bool = False,
         precedence: Sequence[str] | None = None,
         route: RouteHook | None = None,
@@ -504,8 +505,13 @@ class CIMRepository:
         ----------
         target_dir : str | Path
             Directory to write into; created if missing.
-        mode : {"rewrite"}
-            ``"rewrite"`` re-serialises each whole file through kgraphpy.
+        mode : {"patch", "rewrite"}
+            ``"patch"`` edits each file's own text, so every line the edits do
+            not touch stays byte-identical; a file that cannot be patched is
+            written whole instead, with a warning. ``"rewrite"`` re-serialises
+            every file whole through kgraphpy.
+        strict : bool
+            In ``"patch"`` mode, raise rather than fall back to a rewrite.
         bump_header : bool
             Make every file a new model version superseding the one loaded,
             rather than writing its header back as read.
@@ -540,6 +546,7 @@ class CIMRepository:
             self.db,
             target_dir,
             mode=mode,
+            strict=strict,
             bump_header=bump_header,
             precedence=DEFAULT_PRECEDENCE if precedence is None else precedence,
             route=route,

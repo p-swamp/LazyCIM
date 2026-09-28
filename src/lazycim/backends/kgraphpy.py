@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
-from typing import ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 from kgraphpy.graph import CIMGraph
 from kgraphpy.header import CIMMetadataHeader, create_header_attribute
+from kgraphpy.rdf_id_selection import find_rdf_id_or_about
 from kgraphpy.utilities import load_graphs_from_cimxml
 from rdflib import Graph, URIRef
 
@@ -20,6 +21,12 @@ from lazycim.constants import MD_FULL_MODEL, MD_NS, RDF_TYPE
 from lazycim.export import Qualifier, SourceFile, vocabulary_source
 
 from ..backend import GraphBackendModel, SparqlJsonResult
+from ._kgraphpy_render import LineRenderer
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from rdflib.term import Node
 
 RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 
@@ -185,6 +192,22 @@ class KGraphPyBackend(GraphBackendModel):
         )
 
         document.serialize(destination=str(path), format="cimxml", qualifier=qualifier)
+
+    @staticmethod
+    def line_renderer(
+        namespaces: Mapping[str, str], qualifier: Qualifier
+    ) -> LineRenderer:
+        """Render single lines of a file with these prefixes and identifier style.
+
+        What profile export patches a file with, so each edited line reads
+        exactly as kgraphpy would write it.
+        """
+        return LineRenderer(namespaces, qualifier)
+
+    @staticmethod
+    def rdf_id_attr(rdf_type: Node, profiles: list[str]) -> str:
+        """``"ID"`` or ``"about"`` for a new subject, by kgraphpy's profile rules."""
+        return find_rdf_id_or_about(profiles, str(rdf_type))
 
     def execute(self, query: str) -> SparqlJsonResult:
         """

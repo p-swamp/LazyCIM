@@ -1,5 +1,6 @@
 """CIMRepository.export: an edited exchange written back as its own files."""
 
+import difflib
 import hashlib
 
 import pytest
@@ -25,6 +26,7 @@ from ..fixtures.cgmes_mini import (
     copy_mini,
     mini_backend,
     mini_repository,
+    multiline_variant,
 )
 
 INSTANCE_NAMES = {"mini_EQ.xml", "mini_SSH.xml", "mini_TP.xml"}
@@ -189,3 +191,153 @@ def test_two_sources_with_one_name_cannot_share_a_target(tmp_path):
 
     with pytest.raises(ValueError, match="share a file name"):
         repo.export(tmp_path / "out", mode="rewrite")
+
+
+# ======================================================
+# mode="patch": only the edited lines change
+# ======================================================
+
+
+@pytest.fixture
+def captured_warnings():
+    """Collect loguru WARNING messages."""
+    from loguru import logger
+
+    messages: list[str] = []
+    sink = logger.add(
+        lambda msg: messages.append(msg.record["message"]), level="WARNING"
+    )
+    try:
+        yield messages
+    finally:
+        logger.remove(sink)
+
+
+def line_diff(before: str, after: str) -> list[str]:
+    return [
+        line
+        for line in difflib.unified_diff(
+            before.splitlines(), after.splitlines(), lineterm="", n=0
+        )
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+
+
+def text_of(path) -> str:
+    return path.read_bytes().decode("utf-8")
+
+
+def test_patching_is_the_default_and_an_unedited_export_is_byte_identical(exchange):
+    repo, target = exchange
+
+    report = repo.export(target)
+
+    for source in repo.db.sources:
+        if source.kind == "instance":
+            written = target / source.path.name
+            assert written.read_bytes() == source.path.read_bytes(), source.path.name
+            assert report.files[source.path].rewritten is False
+
+
+def test_a_patched_export_changes_only_the_edited_lines(exchange):
+    repo, target = exchange
+    line = repo.from_uri(LINE)
+    line.r = 0.123
+    line.inService = False
+    repo.from_uri(BREAKER).delete()
+    repo.commit()
+
+    report = repo.export(target)
+
+    sources = {s.path.name: s for s in repo.db.sources if s.kind == "instance"}
+    eq_diff = line_diff(
+        text_of(sources["mini_EQ.xml"].path), text_of(target / "mini_EQ.xml")
+    )
+    assert eq_diff == [
+        "-\t\t<cim:ACLineSegment.r>7.056</cim:ACLineSegment.r>",
+        "+\t\t<cim:ACLineSegment.r>0.123</cim:ACLineSegment.r>",
+        '-\t<cim:Breaker rdf:ID="_4a000000-0000-4000-8000-000000000001">',
+        "-\t\t<cim:IdentifiedObject.mRID>4a000000-0000-4000-8000-000000000001"
+        + "</cim:IdentifiedObject.mRID>",
+        "-\t\t<cim:IdentifiedObject.name>BRK-1</cim:IdentifiedObject.name>",
+        "-\t\t<cim:Switch.normalOpen>false</cim:Switch.normalOpen>",
+        "-\t</cim:Breaker>",
+    ]
+    ssh_diff = line_diff(
+        text_of(sources["mini_SSH.xml"].path), text_of(target / "mini_SSH.xml")
+    )
+    assert ssh_diff == [
+        "-\t\t<cim:Equipment.inService>true</cim:Equipment.inService>",
+        "+\t\t<cim:Equipment.inService>false</cim:Equipment.inService>",
+        '-\t<cim:Breaker rdf:about="#_4a000000-0000-4000-8000-000000000001">',
+        "-\t\t<cim:Equipment.inService>true</cim:Equipment.inService>",
+        "-\t\t<cim:Switch.open>false</cim:Switch.open>",
+        "-\t</cim:Breaker>",
+    ]
+    tp = sources["mini_TP.xml"].path
+    assert (target / "mini_TP.xml").read_bytes() == tp.read_bytes()
+    assert not any(file.rewritten for file in report.files.values())
+
+    for source in sources.values():
+        file = report.files[source.path]
+        written = as_written(load_cimxml_graph(file.target)) - as_written(source.header)
+        expected = (as_written(source.triples) - set(file.removed)) | set(file.added)
+        assert written == expected, source.path.name
+
+
+def test_a_created_object_is_patched_in_as_new_blocks(exchange):
+    repo, target = exchange
+    line = repo.from_uri(LINE)
+    terminal = repo.L.Terminal(
+        name="LINE-1 T3", sequenceNumber=3, ConductingEquipment=line
+    )
+    repo.commit()
+
+    report = repo.export(target)
+
+    eq = next(s for s in repo.db.sources if s.path.name == "mini_EQ.xml")
+    diff = line_diff(text_of(eq.path), text_of(target / "mini_EQ.xml"))
+    assert all(change.startswith("+") for change in diff)
+    uuid = terminal.uri.removeprefix("urn:uuid:")
+    assert diff[0] == f'+\t<cim:Terminal rdf:ID="_{uuid}">'
+    assert diff[-1] == "+\t</cim:Terminal>"
+    assert not report.files[eq.path].rewritten
+
+
+def test_a_file_that_cannot_be_patched_is_rewritten_with_a_warning(
+    tmp_path, captured_warnings
+):
+    instances, vocabularies = copy_mini(tmp_path / "source")
+    multiline_variant(instances[0], instances[0])
+    repo = mini_repository(mini_backend(files=instances, ontology=vocabularies))
+    repo.from_uri(LINE).r = 0.5
+    repo.commit()
+
+    report = repo.export(tmp_path / "out")
+
+    eq = report.files[instances[0]]
+    assert eq.rewritten is True
+    assert any("mini_EQ.xml" in message for message in captured_warnings)
+    assert (URIRef(LINE), cim("ACLineSegment.r"), Literal("0.5")) in set(
+        load_cimxml_graph(eq.target)
+    )
+    assert not report.files[instances[1]].rewritten
+
+
+def test_strict_refuses_a_file_that_cannot_be_patched(tmp_path):
+    from lazycim.cimxml_text import Unpatchable
+
+    instances, vocabularies = copy_mini(tmp_path / "source")
+    multiline_variant(instances[0], instances[0])
+    repo = mini_repository(mini_backend(files=instances, ontology=vocabularies))
+
+    with pytest.raises(Unpatchable, match="line"):
+        repo.export(tmp_path / "out", strict=True)
+
+
+def test_rewrite_mode_rewrites_every_file(exchange):
+    repo, target = exchange
+
+    report = repo.export(target, mode="rewrite")
+
+    assert all(file.rewritten for file in report.files.values())

@@ -23,10 +23,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from loguru import logger
 from rdflib import Graph, URIRef
 from rdflib import Literal as RdfLiteral
 from rdflib.term import Node
 
+from lazycim.cimxml_text import Unpatchable, patch, scan, verify
 from lazycim.constants import (
     CIMS_STEREOTYPE,
     DCAT_KEYWORD,
@@ -711,14 +713,16 @@ def _copy(graph: Graph) -> Graph:
     return copied
 
 
-type ExportMode = Literal["rewrite"]
+#: ``"patch"`` edits each file's own text; ``"rewrite"`` re-serialises it whole.
+type ExportMode = Literal["patch", "rewrite"]
 
 
 def export_files(
     backend: object,
     target_dir: str | Path,
     *,
-    mode: ExportMode = "rewrite",
+    mode: ExportMode = "patch",
+    strict: bool = False,
     bump_header: bool = False,
     precedence: Sequence[str] = DEFAULT_PRECEDENCE,
     route: RouteHook | None = None,
@@ -741,6 +745,8 @@ def export_files(
         written in that case.
     UnroutableTriplesError
         See :func:`plan_export`.
+    Unpatchable
+        With ``strict``, when a file cannot be patched in place.
     """
     sources = getattr(backend, "sources", None)
     live = getattr(backend, "graph", None)
@@ -751,7 +757,7 @@ def export_files(
             "loaded from, so there is nothing to write back to. Load the model "
             "with KGraphPyBackend to export it as CGMES files."
         )
-    if mode != "rewrite":
+    if mode not in ("patch", "rewrite"):
         raise ValueError(f"Unknown export mode {mode!r}.")
 
     instances = [source for source in sources if source.kind == "instance"]
@@ -777,20 +783,92 @@ def export_files(
     planned = plan_export(live, sources, index, precedence=precedence, route=route)
     headers = plan_headers(instances, bump=bump_header, clock=clock)
 
+    prefixes = {str(namespace): prefix for prefix, namespace in live.namespaces()}
+    written = {source: _as_written(planned[source]) for source in instances}
+    # Every file is prepared before any is written, so a strict refusal leaves
+    # the target directory untouched.
+    texts: dict[SourceFile, str | None] = {}
+    for source in instances:
+        texts[source] = None
+        if mode != "patch":
+            continue
+        try:
+            texts[source] = _patched_text(
+                backend, source, written[source], headers[source], prefixes
+            )
+        except Unpatchable as reason:
+            if strict:
+                raise
+            logger.warning(
+                "{} cannot be patched in place ({}); writing it whole instead.",
+                source.path.name,
+                reason,
+            )
+
     target_dir.mkdir(parents=True, exist_ok=True)
     files: dict[Path, FileReport] = {}
     for source in instances:
-        written = _as_written(planned[source])
-        writer(targets[source], written, headers[source], source.qualifier)
+        text = texts[source]
+        if text is None:
+            writer(targets[source], written[source], headers[source], source.qualifier)
+        else:
+            targets[source].write_bytes(text.encode("utf-8"))
         original = _as_written(source.triples)
         files[source.path] = FileReport(
             source=source.path,
             target=targets[source],
-            added=_graph(set(written) - set(original)),
-            removed=_graph(set(original) - set(written)),
-            rewritten=True,
+            added=_graph(set(written[source]) - set(original)),
+            removed=_graph(set(original) - set(written[source])),
+            rewritten=text is None,
         )
     return ExportReport(files)
+
+
+def _patched_text(
+    backend: object,
+    source: SourceFile,
+    written: Graph,
+    header: Graph,
+    prefixes: dict[str, str],
+) -> str:
+    """The source file's own text with the planned edits applied to its lines.
+
+    Raises
+    ------
+    Unpatchable
+        When the file's text is not the flat layout patching needs, or does not
+        state exactly what was loaded from it.
+    """
+    renderer = getattr(backend, "line_renderer", None)
+    if renderer is None:
+        raise Unpatchable(f"{type(backend).__name__} cannot render CIM/XML lines")
+    try:
+        text = source.path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Unpatchable(f"not UTF-8: {error}") from error
+
+    scanned = scan(text)
+    loaded = Graph()
+    loaded += source.triples
+    loaded += source.header
+    verify(scanned, loaded)
+
+    original, planned = set(source.triples), set(written)
+    id_rule = getattr(backend, "rdf_id_attr", None)
+    return patch(
+        scanned,
+        removed=original - planned,
+        added=planned - original,
+        renderer=renderer,
+        qualifier=source.qualifier,
+        header=header,
+        prefixes=prefixes,
+        default_id_attr=(
+            None
+            if id_rule is None
+            else lambda cls: id_rule(cls, sorted(source.profiles))
+        ),
+    )
 
 
 def _check_unchanged(instances: Sequence[SourceFile]) -> None:
