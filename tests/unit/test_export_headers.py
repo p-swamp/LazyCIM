@@ -1,0 +1,106 @@
+"""The model headers written back with each file.
+
+A header describes the file, not the grid. By default it is written back as
+read; ``bump=True`` makes every exported file a new model version that
+supersedes the one loaded, with its dependencies pointing at the new versions.
+"""
+
+from datetime import UTC, datetime
+from itertools import count
+
+import pytest
+from rdflib import Literal, URIRef
+from rdflib.compare import isomorphic
+
+pytest.importorskip("kgraphpy", reason="the mini exchange loads through kgraphpy")
+
+from lazycim.export import plan_headers
+
+from ..fixtures.cgmes_mini import EQ_HEADER, MD, SSH_HEADER, TP_HEADER, mini_backend
+
+NOW = datetime(2026, 9, 28, 12, 30, 0, tzinfo=UTC)
+
+
+def md(name: str) -> URIRef:
+    return URIRef(f"{MD}{name}")
+
+
+@pytest.fixture
+def instances():
+    return [s for s in mini_backend().sources if s.kind == "instance"]
+
+
+def sequential_ids():
+    numbers = count(1)
+    return lambda: f"0f000000-0000-4000-8000-{next(numbers):012d}"
+
+
+def by_name(headers):
+    return {source.path.name: graph for source, graph in headers.items()}
+
+
+def test_headers_are_written_back_as_read_by_default(instances):
+    headers = plan_headers(instances)
+
+    for source in instances:
+        assert isomorphic(headers[source], source.header), source.path.name
+
+
+def test_a_bumped_header_is_a_new_model_superseding_the_old(instances):
+    headers = by_name(
+        plan_headers(instances, bump=True, clock=lambda: NOW, new_id=sequential_ids())
+    )
+
+    eq = headers["mini_EQ.xml"]
+    new = URIRef("urn:uuid:0f000000-0000-4000-8000-000000000001")
+    assert set(eq.subjects()) == {new}
+    assert eq.value(new, md("Model.Supersedes")) == URIRef(EQ_HEADER)
+    assert eq.value(new, md("Model.created")) == Literal("2026-09-28T12:30:00Z")
+    assert eq.value(new, md("Model.version")) == Literal("2")
+    assert eq.value(new, md("Model.scenarioTime")) == Literal("2014-12-31T23:00:00Z")
+    assert len(list(eq.objects(new, md("Model.created")))) == 1
+
+
+def test_a_version_that_is_not_a_number_is_left_alone(instances):
+    eq = instances[0]
+    eq.header.set((URIRef(EQ_HEADER), md("Model.version"), Literal("2024-rev-A")))
+
+    headers = by_name(plan_headers(instances, bump=True, clock=lambda: NOW))
+
+    assert set(headers["mini_EQ.xml"].objects(None, md("Model.version"))) == {
+        Literal("2024-rev-A")
+    }
+
+
+def test_dependencies_follow_the_exported_models_to_their_new_ids(instances):
+    headers = by_name(
+        plan_headers(instances, bump=True, clock=lambda: NOW, new_id=sequential_ids())
+    )
+
+    new_eq = URIRef("urn:uuid:0f000000-0000-4000-8000-000000000001")
+    for name in ("mini_SSH.xml", "mini_TP.xml"):
+        assert set(headers[name].objects(None, md("Model.DependentOn"))) == {new_eq}, (
+            name
+        )
+
+
+def test_a_dependency_outside_the_export_is_kept(instances):
+    boundary = URIRef("urn:uuid:0b000000-0000-4000-8000-000000000001")
+    ssh = instances[1]
+    ssh.header.add((URIRef(SSH_HEADER), md("Model.DependentOn"), boundary))
+
+    headers = by_name(plan_headers(instances, bump=True, clock=lambda: NOW))
+
+    assert boundary in set(
+        headers["mini_SSH.xml"].objects(None, md("Model.DependentOn"))
+    )
+
+
+def test_a_bumped_export_gives_every_file_a_distinct_new_id(instances):
+    headers = plan_headers(instances, bump=True, clock=lambda: NOW)
+
+    subjects = [next(iter(set(graph.subjects()))) for graph in headers.values()]
+    assert len(set(subjects)) == 3
+    assert not {URIRef(EQ_HEADER), URIRef(SSH_HEADER), URIRef(TP_HEADER)} & set(
+        subjects
+    )

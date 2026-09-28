@@ -16,17 +16,24 @@ records and on graphs, so it can be tested without any file format involved.
 from __future__ import annotations
 
 import hashlib
+import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from rdflib import Graph, URIRef
+from rdflib import Literal as RdfLiteral
 from rdflib.term import Node
 
 from lazycim.constants import (
     CIMS_STEREOTYPE,
     DCAT_KEYWORD,
+    MD_CREATED,
+    MD_DEPENDENT_ON,
+    MD_SUPERSEDES,
+    MD_VERSION,
     OWL_ONTOLOGY,
     OWL_VERSION_IRI,
     RDF_PROPERTY,
@@ -48,6 +55,7 @@ __all__ = [
     "SourceFile",
     "UnroutableTriplesError",
     "plan_export",
+    "plan_headers",
     "vocabulary_source",
 ]
 
@@ -562,3 +570,81 @@ def _new_statements(live: Graph, sources: Sequence[SourceFile]) -> list[Triple]:
     return sorted(
         triple for triple in live if triple not in known and triple[0] not in excluded
     )
+
+
+def plan_headers(
+    instances: Sequence[SourceFile],
+    *,
+    bump: bool = False,
+    clock: Callable[[], datetime] | None = None,
+    new_id: Callable[[], str] | None = None,
+) -> dict[SourceFile, Graph]:
+    """The model header each exported file is written with.
+
+    By default a header is written back exactly as read. With ``bump``, every
+    exported file becomes a new version of its model:
+
+    * a fresh ``urn:uuid`` identity, which ``md:Model.Supersedes`` the old one;
+    * ``md:Model.created`` set to now;
+    * ``md:Model.version`` incremented, when it is a whole number;
+    * ``md:Model.DependentOn`` redirected from each exported model's old
+      identity to its new one, so the exported set stays consistent. A
+      dependency on a model outside the export is kept as it was.
+
+    Parameters
+    ----------
+    instances : Sequence[SourceFile]
+        The instance files being exported.
+    bump : bool
+        Make each file a new model version rather than keeping its header.
+    clock : Callable[[], datetime] | None
+        Current time, for ``md:Model.created``. Defaults to UTC now.
+    new_id : Callable[[], str] | None
+        A new model UUID. Defaults to ``uuid4``.
+
+    Returns
+    -------
+    dict[SourceFile, Graph]
+        Each file's header statements.
+    """
+    if not bump:
+        return {source: _copy(source.header) for source in instances}
+
+    clock = clock or (lambda: datetime.now(UTC))
+    new_id = new_id or (lambda: str(uuid.uuid4()))
+    created = RdfLiteral(clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    renamed = {
+        source.header_subject: URIRef(f"urn:uuid:{new_id()}")
+        for source in instances
+        if source.header_subject is not None
+    }
+
+    headers: dict[SourceFile, Graph] = {}
+    for source in instances:
+        old = source.header_subject
+        if old is None:
+            headers[source] = _copy(source.header)
+            continue
+        new = renamed[old]
+        header = Graph()
+        for subject, predicate, obj in source.header:
+            subject = new if subject == old else subject
+            if predicate == URIRef(MD_DEPENDENT_ON):
+                obj = renamed.get(obj, obj)
+            header.add((subject, predicate, obj))
+
+        header.set((new, URIRef(MD_CREATED), created))
+        header.set((new, URIRef(MD_SUPERSEDES), old))
+        version = header.value(new, URIRef(MD_VERSION))
+        if version is not None and str(version).strip().isdigit():
+            header.set((new, URIRef(MD_VERSION), RdfLiteral(str(int(version) + 1))))
+        headers[source] = header
+    return headers
+
+
+def _copy(graph: Graph) -> Graph:
+    copied = Graph()
+    for triple in graph:
+        copied.add(triple)
+    return copied

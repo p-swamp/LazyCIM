@@ -27,6 +27,14 @@ CIMS_STEREOTYPE: Final[str] = (
 )
 UML_CONCRETE: Final[str] = "http://iec.ch/TC57/NonStandard/UML#concrete"
 
+# The IEC 61970-552 model header every CIM/XML exchange file opens with.
+MD_NS: Final[str] = "http://iec.ch/TC57/61970-552/ModelDescription/1#"
+MD_FULL_MODEL: Final[str] = f"{MD_NS}FullModel"
+MD_CREATED: Final[str] = f"{MD_NS}Model.created"
+MD_VERSION: Final[str] = f"{MD_NS}Model.version"
+MD_SUPERSEDES: Final[str] = f"{MD_NS}Model.Supersedes"
+MD_DEPENDENT_ON: Final[str] = f"{MD_NS}Model.DependentOn"
+
 XSD_TYPE_MAP: Final[dict[str, type]] = {
     "http://www.w3.org/2001/XMLSchema#string": str,
     "http://www.w3.org/2001/XMLSchema#boolean": bool,
