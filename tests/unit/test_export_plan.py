@@ -10,16 +10,24 @@ from rdflib.compare import isomorphic
 
 pytest.importorskip("kgraphpy", reason="the mini exchange loads through kgraphpy")
 
-from lazycim.export import DEFAULT_PRECEDENCE, ProfileIndex, plan_export
+from lazycim.export import (
+    DEFAULT_PRECEDENCE,
+    ProfileIndex,
+    UnroutableTriplesError,
+    plan_export,
+)
 
 from ..fixtures.cgmes_mini import (
     BREAKER,
     CIM,
+    EQ_FILE,
     LINE,
     NODE_1,
     NODE_2,
+    SSH_FILE,
     TERMINAL_2,
     TOPOLOGICAL_NODE,
+    TP_FILE,
     mini_backend,
 )
 
@@ -284,3 +292,113 @@ def test_an_object_created_with_nothing_but_its_type_still_lands(exchange):
         "mini_SSH.xml": set(),
         "mini_TP.xml": set(),
     }
+
+
+# ======================================================
+# Statements no file can take
+# ======================================================
+
+EXTENSION = URIRef(
+    "http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#IdentifiedObject.note"
+)
+
+
+def test_a_statement_no_profile_declares_is_refused_not_lost(exchange):
+    noted = (URIRef(LINE), EXTENSION, Literal("hello"))
+    typed = (NEW_TERMINAL, RDF_TYPE, cim("Analog"))
+    exchange.live.add(noted)
+    exchange.live.add(typed)
+
+    with pytest.raises(UnroutableTriplesError) as raised:
+        exchange.plan()
+
+    assert [triple for triple, _candidates in raised.value.unrouted] == sorted(
+        [noted, typed]
+    )
+    assert "IdentifiedObject.note" in str(raised.value)
+    assert "2 statements" in str(raised.value)
+
+
+def test_a_route_hook_places_what_the_profiles_cannot(exchange):
+    noted = (URIRef(LINE), EXTENSION, Literal("hello"))
+    exchange.live.add(noted)
+    asked = []
+
+    def route(triple, candidates):
+        asked.append((triple, candidates))
+        return exchange.files["mini_EQ.xml"].path
+
+    planned = exchange.plan(route=route)
+
+    added, _ = changes(exchange.original("mini_EQ.xml"), planned["mini_EQ.xml"])
+    assert added == {noted}
+    assert asked == [(noted, ())]
+
+
+def test_a_route_hook_may_drop_a_statement(exchange):
+    exchange.live.add((URIRef(LINE), EXTENSION, Literal("hello")))
+
+    planned = exchange.plan(route=lambda triple, candidates: None)
+
+    for name, graph in planned.items():
+        assert isomorphic(graph, exchange.original(name)), name
+
+
+def test_a_route_hook_must_name_a_loaded_instance_file(exchange):
+    exchange.live.add((URIRef(LINE), EXTENSION, Literal("hello")))
+
+    with pytest.raises(ValueError, match="not a loaded instance file"):
+        exchange.plan(route=lambda triple, candidates: "elsewhere.xml")
+
+
+@pytest.fixture
+def two_equipment_files(tmp_path) -> Exchange:
+    """The mini exchange plus a second EQ file, as a boundary set would bring."""
+    second = tmp_path / "second_EQ.xml"
+    text = EQ_FILE.read_text(encoding="utf-8")
+    text = text.replace(
+        "0a000000-0000-4000-8000-000000000001", "0a000000-0000-4000-8000-000000000009"
+    )
+    text = text.replace("1a000000-", "1b000000-").replace("2a000000-", "2b000000-")
+    text = text.replace("3a000000-", "3b000000-").replace("4a000000-", "4b000000-")
+    second.write_bytes(text.encode("utf-8"))
+
+    exchange = Exchange.__new__(Exchange)
+    backend = mini_backend(files=[EQ_FILE, SSH_FILE, TP_FILE, second])
+    exchange.live = backend.graph
+    exchange.sources = backend.sources
+    exchange.index = ProfileIndex.from_sources(exchange.sources)
+    exchange.files = {s.path.name: s for s in exchange.sources if s.kind == "instance"}
+    return exchange
+
+
+def test_two_files_of_one_profile_tie_and_are_refused(two_equipment_files):
+    created = URIRef("urn:uuid:3c000000-0000-4000-8000-000000000001")
+    two_equipment_files.live.add((created, RDF_TYPE, cim("ConnectivityNode")))
+    two_equipment_files.live.add(
+        (created, cim("IdentifiedObject.name"), Literal("CN-9"))
+    )
+
+    with pytest.raises(UnroutableTriplesError) as raised:
+        two_equipment_files.plan()
+
+    candidates = {
+        source.path.name for _triple, tied in raised.value.unrouted for source in tied
+    }
+    assert candidates == {"mini_EQ.xml", "second_EQ.xml"}
+
+
+def test_a_route_hook_settles_a_tie(two_equipment_files):
+    created = URIRef("urn:uuid:3c000000-0000-4000-8000-000000000001")
+    named = (created, cim("IdentifiedObject.name"), Literal("CN-9"))
+    two_equipment_files.live.add((created, RDF_TYPE, cim("ConnectivityNode")))
+    two_equipment_files.live.add(named)
+
+    planned = two_equipment_files.plan(
+        route=lambda triple, candidates: candidates[-1].path
+    )
+
+    added, _ = changes(
+        two_equipment_files.original("second_EQ.xml"), planned["second_EQ.xml"]
+    )
+    assert added == {named, (created, RDF_TYPE, cim("ConnectivityNode"))}

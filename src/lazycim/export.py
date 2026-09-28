@@ -38,13 +38,15 @@ from lazycim.constants import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
 __all__ = [
     "DEFAULT_PRECEDENCE",
     "ProfileIndex",
     "Qualifier",
+    "RouteHook",
     "SourceFile",
+    "UnroutableTriplesError",
     "plan_export",
     "vocabulary_source",
 ]
@@ -54,10 +56,39 @@ type Qualifier = Literal["underscore", "urn"]
 
 type Triple = tuple[Node, Node, Node]
 
+#: ``route(triple, candidates)``: where to put a statement the rules cannot
+#: place -- a loaded instance file's path (or source), or ``None`` to drop it.
+type RouteHook = Callable[
+    [Triple, tuple[SourceFile, ...]], str | Path | SourceFile | None
+]
+
 #: Which profile wins when a new statement could go in several files. Equipment
 #: first, because that is where CGMES establishes what an object is; the other
 #: profiles only add to it.
 DEFAULT_PRECEDENCE: tuple[str, ...] = ("EQ", "TP", "SSH", "SV", "GL", "OP")
+
+
+class UnroutableTriplesError(ValueError):
+    """Statements that fit no file, or several equally, and no hook to decide.
+
+    Attributes
+    ----------
+    unrouted : list[tuple[Triple, tuple[SourceFile, ...]]]
+        Each statement with the files it tied between; empty when none fits.
+    """
+
+    def __init__(self, unrouted: list[tuple[Triple, tuple[SourceFile, ...]]]) -> None:
+        self.unrouted = unrouted
+        lines = [
+            (
+                f"{len(unrouted)} statements could not be placed in any file. "
+                "Pass route=... to decide, or load the profile files they belong to:"
+            )
+        ]
+        for (subject, predicate, obj), candidates in unrouted:
+            tied = ", ".join(source.path.name for source in candidates) or "none"
+            lines.append(f"  {subject} {predicate} {obj!r} (candidates: {tied})")
+        super().__init__("\n".join(lines))
 
 
 @dataclass(frozen=True, eq=False)
@@ -299,6 +330,7 @@ def plan_export(
     index: ProfileIndex,
     *,
     precedence: Sequence[str] = DEFAULT_PRECEDENCE,
+    route: RouteHook | None = None,
 ) -> dict[SourceFile, Graph]:
     """Decide what every instance file should contain for the graph as it is now.
 
@@ -320,6 +352,10 @@ def plan_export(
     it (:meth:`ProfileIndex.most_specific`). Only a subject that lands nowhere
     else -- an object created with nothing but its type -- is routed by class.
 
+    A statement that fits no file, or fits several equally, is handed to
+    ``route``. Without one, every such statement is collected and refused in a
+    single :class:`UnroutableTriplesError`: nothing is ever dropped silently.
+
     Parameters
     ----------
     live : Graph
@@ -331,11 +367,23 @@ def plan_export(
     precedence : Sequence[str]
         Profile keywords, most preferred first, for breaking a tie between
         files. A profile not listed ranks after every listed one.
+    route : RouteHook | None
+        ``route(triple, candidates)`` for a statement the rules cannot place.
+        ``candidates`` are the tied files, or empty when none fits. Return the
+        path of a loaded instance file to place it there, or ``None`` to drop
+        it.
 
     Returns
     -------
     dict[SourceFile, Graph]
         Each instance file's statements, without its header, in load order.
+
+    Raises
+    ------
+    UnroutableTriplesError
+        When statements fit no file, or tie, and there is no ``route`` hook.
+    ValueError
+        When ``route`` names a file that is not a loaded instance file.
     """
     instances = [source for source in sources if source.kind == "instance"]
     planned = {source: _kept(source, live) for source in instances}
@@ -350,19 +398,31 @@ def plan_export(
     described = {source: set(graph.subjects()) for source, graph in planned.items()}
 
     rdf_type = URIRef(RDF_TYPE)
+    unrouted: list[tuple[Triple, tuple[SourceFile, ...]]] = []
+
+    def settle(triple: Triple, candidates: list[SourceFile]) -> SourceFile | None:
+        """Hand a statement the rules could not place to the hook, or record it."""
+        if route is None:
+            unrouted.append((triple, tuple(candidates)))
+            return None
+        return _chosen(route(triple, tuple(candidates)), instances)
+
     introduced: dict[SourceFile, set[Node]] = defaultdict(set)
     new = _new_statements(live, sources)
-    for subject, predicate, obj in new:
+    for triple in new:
+        subject, predicate, _obj = triple
         if predicate == rdf_type:
             continue
         targets = origin.get((subject, predicate))
         if not targets:
             candidates = _by_profile(predicate, _types(live, subject), instances, index)
-            targets = _break_tie(candidates, subject, described, index, precedence)
+            best = _break_tie(candidates, subject, described, index, precedence)
+            target = best[0] if len(best) == 1 else settle(triple, best)
+            targets = [] if target is None else [target]
             for source in targets:
                 introduced[source].add(subject)
         for source in targets:
-            planned[source].add((subject, predicate, obj))
+            planned[source].add(triple)
 
     for source, subjects in introduced.items():
         for subject in subjects:
@@ -372,18 +432,46 @@ def plan_export(
             if stated is not None:
                 planned[source].add((subject, rdf_type, stated))
 
-    typed_only = {s for s, p, _o in new if p == rdf_type} - {
-        subject for graph in planned.values() for subject in graph.subjects()
-    }
-    for subject in sorted(typed_only):
+    placed = {subject for graph in planned.values() for subject in graph.subjects()}
+    for triple in new:
+        subject, predicate, _obj = triple
+        if predicate != rdf_type or subject in placed:
+            continue
         classes = _types(live, subject)
         typable = [s for s in instances if _stated_type(s, classes, index) is not None]
-        for source in _break_tie(typable, subject, described, index, precedence):
-            planned[source].add(
-                (subject, rdf_type, _stated_type(source, classes, index))
-            )
+        best = _break_tie(typable, subject, described, index, precedence)
+        if len(best) == 1:
+            stated = _stated_type(best[0], classes, index)
+            planned[best[0]].add((subject, rdf_type, stated))
+            placed.add(subject)
+        else:
+            target = settle(triple, best)
+            if target is not None:
+                planned[target].add(triple)
+
+    if unrouted:
+        raise UnroutableTriplesError(unrouted)
 
     return planned
+
+
+def _chosen(
+    choice: str | Path | SourceFile | None, instances: Sequence[SourceFile]
+) -> SourceFile | None:
+    """The instance file a route hook named, by source or by path."""
+    if choice is None:
+        return None
+    if isinstance(choice, SourceFile):
+        if choice in instances:
+            return choice
+    else:
+        wanted = Path(choice).resolve()
+        for source in instances:
+            if source.path.resolve() == wanted:
+                return source
+    raise ValueError(
+        f"The route hook chose {choice!s}, which is not a loaded instance file."
+    )
 
 
 def _types(live: Graph, subject: Node) -> set[Node]:
@@ -429,7 +517,7 @@ def _break_tie(
     index: ProfileIndex,
     precedence: Sequence[str],
 ) -> list[SourceFile]:
-    """Narrow ``candidates`` to one file, or to none if they stay tied."""
+    """Narrow ``candidates`` to the files that remain tied: one when settled."""
     describing = [source for source in candidates if subject in described[source]]
     candidates = describing or candidates
     if len(candidates) <= 1:
@@ -441,8 +529,7 @@ def _break_tie(
         return min(ranks, default=len(precedence))
 
     best = min(rank(source) for source in candidates)
-    first = [source for source in candidates if rank(source) == best]
-    return first if len(first) == 1 else []
+    return [source for source in candidates if rank(source) == best]
 
 
 def _kept(source: SourceFile, live: Graph) -> Graph:
