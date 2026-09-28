@@ -27,6 +27,7 @@ from ..fixtures.cgmes_mini import (
     SSH_PROFILE,
     TP_HEADER,
     TP_PROFILE,
+    VOCABULARY_FILES,
     mini_backend,
 )
 
@@ -165,8 +166,29 @@ def test_an_instance_source_keeps_its_header_apart():
         assert source.profiles == frozenset({profile})
 
 
-# ======================================================
-# execute
+def test_each_ontology_file_becomes_a_vocabulary_source():
+    backend = mini_backend()
+
+    vocabularies = [s for s in backend.sources if s.kind == "vocabulary"]
+
+    assert [source.path for source in vocabularies] == list(VOCABULARY_FILES)
+    assert [source.keyword for source in vocabularies] == ["EQ", "SSH", "TP"]
+    assert [source.profiles for source in vocabularies] == [
+        frozenset({profile}) for profile in PROFILES
+    ]
+    for source in vocabularies:
+        alone = Graph().parse(source.path, format="xml")
+        assert isomorphic(source.triples, alone), source.path.name
+
+
+def test_the_merged_graph_still_holds_the_ontology():
+    backend = mini_backend()
+
+    declared = URIRef(f"{CIM}Equipment.inService")
+
+    assert (declared, None, None) in backend.graph
+
+
 # ======================================================
 
 

@@ -53,6 +53,8 @@ class SourceFile:
         The profile IRIs the file conforms to: its ``md:Model.profile`` values
         for an instance file, its ``owl:versionIRI`` for a vocabulary. This is
         what ties data to the vocabulary that declares it.
+    keyword : str | None
+        A vocabulary's short profile name (``dcat:keyword``), such as ``"EQ"``.
     """
 
     path: Path
@@ -61,3 +63,4 @@ class SourceFile:
     header_subject: URIRef | None = None
     header: Graph = field(default_factory=Graph)
     profiles: frozenset[str] = frozenset()
+    keyword: str | None = None

@@ -11,6 +11,14 @@ RDF_TYPE: Final[str] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 RDFS_SUBCLASS_OF: Final[str] = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
 RDFS_DOMAIN: Final[str] = "http://www.w3.org/2000/01/rdf-schema#domain"
 RDFS_RANGE: Final[str] = "http://www.w3.org/2000/01/rdf-schema#range"
+RDFS_CLASS: Final[str] = "http://www.w3.org/2000/01/rdf-schema#Class"
+RDF_PROPERTY: Final[str] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"
+
+# How a CGMES RDFS vocabulary names itself: an owl:Ontology node carrying the
+# profile's short name and the versioned IRI instance headers conform to.
+OWL_ONTOLOGY: Final[str] = "http://www.w3.org/2002/07/owl#Ontology"
+OWL_VERSION_IRI: Final[str] = "http://www.w3.org/2002/07/owl#versionIRI"
+DCAT_KEYWORD: Final[str] = "http://www.w3.org/ns/dcat#keyword"
 
 XSD_TYPE_MAP: Final[dict[str, type]] = {
     "http://www.w3.org/2001/XMLSchema#string": str,

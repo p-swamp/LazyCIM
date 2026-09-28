@@ -14,6 +14,7 @@ from lazycim.config import (
     env_list,
     env_required,
 )
+from lazycim.constants import DCAT_KEYWORD, OWL_ONTOLOGY, OWL_VERSION_IRI, RDF_TYPE
 from lazycim.export import SourceFile
 
 from ..backend import GraphBackendModel, SparqlJsonResult
@@ -36,6 +37,30 @@ def _instance_source(path: Path, graph: Graph) -> SourceFile:
         header_subject=header.subject,
         header=header.graph,
         profiles=frozenset(header.profiles or ()),
+    )
+
+
+def _vocabulary_source(path: Path, graph: Graph) -> SourceFile:
+    """Record one RDFS vocabulary, named by its owl:Ontology node.
+
+    A CGMES vocabulary states its short name (``dcat:keyword``) and the
+    versioned IRI instance headers conform to (``owl:versionIRI``). A file
+    without them is still recorded; it simply cannot claim any data.
+    """
+    keyword = None
+    profiles: set[str] = set()
+    for ontology in graph.subjects(URIRef(RDF_TYPE), URIRef(OWL_ONTOLOGY)):
+        keyword = keyword or graph.value(ontology, URIRef(DCAT_KEYWORD))
+        profiles.update(
+            str(iri) for iri in graph.objects(ontology, URIRef(OWL_VERSION_IRI))
+        )
+
+    return SourceFile(
+        path=path,
+        kind="vocabulary",
+        triples=graph,
+        profiles=frozenset(profiles),
+        keyword=None if keyword is None else str(keyword),
     )
 
 
@@ -79,14 +104,20 @@ class KGraphPyBackend(GraphBackendModel):
         self.name = name
         self.graph = CIMGraph()
 
+        self._sources: list[SourceFile] = []
+
         if files is None:
             files = []
 
         if ontology is not None:
             for rdf_file in ontology:
-                self.graph.parse(rdf_file, format="xml")
-
-        self._sources: list[SourceFile] = []
+                # Parsed on its own first, so the file's own statements can be
+                # recorded before merging blurs which vocabulary said what.
+                vocabulary = Graph().parse(rdf_file, format="xml")
+                for prefix, uri in vocabulary.namespace_manager.namespaces():
+                    self.graph.namespace_manager.bind(prefix, uri)
+                self.graph += vocabulary
+                self._sources.append(_vocabulary_source(Path(rdf_file), vocabulary))
 
         # One file at a time: kgraphpy skips a file it cannot parse, so loading
         # them together would lose track of which graph came from which path.
