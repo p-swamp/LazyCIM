@@ -230,6 +230,77 @@ def test_keeping_sources_leaves_the_merged_graph_as_it_was():
 
 
 # ======================================================
+# write_cimxml
+#
+# The whole-file writer: kgraphpy's cimxml serializer, given one file's
+# statements and header. It is the fallback when a file cannot be patched.
+# ======================================================
+
+
+def _eq_source(backend):
+    return next(s for s in backend.sources if s.path.name == "mini_EQ.xml")
+
+
+def test_a_written_file_reads_back_as_the_same_statements(tmp_path):
+    backend = mini_backend()
+    source = _eq_source(backend)
+    target = tmp_path / "EQ.xml"
+
+    backend.write_cimxml(target, source.triples, source.header, source.qualifier)
+
+    expected = Graph()
+    for triple in source.triples:
+        expected.add(triple)
+    for triple in source.header:
+        expected.add(triple)
+    assert isomorphic(load_cimxml_graph(target), expected)
+
+
+def test_a_written_file_opens_with_its_header(tmp_path):
+    backend = mini_backend()
+    source = _eq_source(backend)
+    target = tmp_path / "EQ.xml"
+
+    backend.write_cimxml(target, source.triples, source.header, source.qualifier)
+
+    elements = [
+        line.strip()
+        for line in target.read_text(encoding="utf-8").splitlines()
+        if line.strip().startswith("<")
+        and not line.strip().startswith(("<?", "<rdf:RDF", "xmlns"))
+    ]
+    assert elements[0] == f'<md:FullModel rdf:about="{EQ_HEADER}">'
+
+
+@pytest.mark.parametrize(
+    ("qualifier", "written", "absent"),
+    [
+        ("underscore", "_2a000000-0000-4000-8000-000000000009", "urn:uuid:2a000000"),
+        ("urn", "urn:uuid:2a000000-0000-4000-8000-000000000009", '"_2a000000'),
+    ],
+)
+def test_a_created_object_takes_the_identifier_style_of_its_file(
+    tmp_path, qualifier, written, absent
+):
+    backend = mini_backend()
+    source = _eq_source(backend)
+    created = URIRef("urn:uuid:2a000000-0000-4000-8000-000000000009")
+    triples = Graph()
+    triples.add((created, URIRef(f"{RDF_NS}type"), URIRef(f"{CIM}Terminal")))
+    triples.add((created, URIRef(f"{CIM}IdentifiedObject.name"), Literal("NEW")))
+    target = tmp_path / "EQ.xml"
+
+    backend.write_cimxml(target, triples, source.header, qualifier)
+
+    text = target.read_text(encoding="utf-8")
+    body = text.split("</md:FullModel>", 1)[1]
+    assert written in body
+    assert absent not in body
+
+
+# ======================================================
+# execute
+# ======================================================
 
 
 def test_execute_returns_sparql_json(cimxml_file):

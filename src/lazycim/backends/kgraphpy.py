@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import ClassVar, Self
 
 from kgraphpy.graph import CIMGraph
-from kgraphpy.header import create_header_attribute
+from kgraphpy.header import CIMMetadataHeader, create_header_attribute
 from kgraphpy.utilities import load_graphs_from_cimxml
 from rdflib import Graph, URIRef
 
@@ -16,9 +16,12 @@ from lazycim.config import (
     env_list,
     env_required,
 )
+from lazycim.constants import MD_FULL_MODEL, MD_NS, RDF_TYPE
 from lazycim.export import Qualifier, SourceFile, vocabulary_source
 
 from ..backend import GraphBackendModel, SparqlJsonResult
+
+RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 
 #: The identifier on a subject element: ``rdf:ID="_x"`` or ``rdf:about="..."``.
 _SUBJECT_ID = re.compile(r'rdf:(?:ID|about)\s*=\s*"([^"]*)"')
@@ -142,6 +145,46 @@ class KGraphPyBackend(GraphBackendModel):
         own file.
         """
         return tuple(self._sources)
+
+    def write_cimxml(
+        self,
+        path: str | Path,
+        triples: Graph,
+        header: Graph,
+        qualifier: Qualifier = "underscore",
+    ) -> None:
+        """Write one file's statements, header first, as CIM/XML.
+
+        This is kgraphpy's own serializer, so the file is laid out the way
+        kgraphpy lays files out -- subjects grouped by type, properties sorted
+        -- whatever the original looked like.
+
+        Parameters
+        ----------
+        path : str | Path
+            Where to write.
+        triples : Graph
+            The file's statements, without its header.
+        header : Graph
+            The model header statements, written first.
+        qualifier : {"underscore", "urn"}
+            Identifier form: ``_x``/``#_x`` or ``urn:uuid:x``.
+        """
+        document = CIMGraph()
+        for prefix, namespace in self.graph.namespace_manager.namespaces():
+            document.namespace_manager.bind(prefix, namespace)
+        document += triples
+
+        header_graph = Graph(bind_namespaces="none")
+        header_graph.namespace_manager.bind("md", MD_NS)
+        header_graph.namespace_manager.bind("rdf", RDF_NS)
+        header_graph += header
+        subject = next(header_graph.subjects(URIRef(RDF_TYPE), URIRef(MD_FULL_MODEL)))
+        document.metadata_header = CIMMetadataHeader(
+            subject=subject, graph=header_graph
+        )
+
+        document.serialize(destination=str(path), format="cimxml", qualifier=qualifier)
 
     def execute(self, query: str) -> SparqlJsonResult:
         """
