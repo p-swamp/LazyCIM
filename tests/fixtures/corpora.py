@@ -34,6 +34,11 @@ def nordic44_files() -> list[Path]:
     return _corpora.nordic44_files(CACHE_DIR)
 
 
+def microgrid_files() -> list[Path]:
+    """Return the cached MicroGrid CIM/XML files, downloading if needed."""
+    return _corpora.microgrid_files(CACHE_DIR)
+
+
 def nordic44_profile_file(suffix: str) -> Path:
     """Return the cached Nordic44 file for one profile, e.g. ``"_EQ.xml"``."""
     return _corpora.nordic44_profile_file(suffix, CACHE_DIR)

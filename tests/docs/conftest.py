@@ -21,15 +21,16 @@ os.environ.setdefault("LAZYCIM_DATA_DIR", str(ROOT / "tests" / "data"))
 
 @pytest.fixture(scope="session")
 def warm_demo_corpus():
-    """Parse the Nordic44 demo model once for the whole tier.
+    """Parse the real demo models once for the whole tier.
 
-    Every page that calls ``load_nordic44()`` then pays only for a graph copy
-    rather than a fresh parse of the corpus.
+    Every page that calls ``load_nordic44()`` or ``load_microgrid()`` then pays
+    only for a graph copy rather than a fresh parse of the corpus.
     """
-    from lazycim.demo import CorpusUnavailable, nordic44_graph
+    from lazycim.demo import CorpusUnavailable, microgrid_graph, nordic44_graph
 
     try:
         nordic44_graph()
+        microgrid_graph()
     except CorpusUnavailable as error:
         return error
     return None
