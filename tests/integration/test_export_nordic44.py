@@ -6,6 +6,8 @@ be the files that went in, except for exactly the statements that were edited.
 
 from __future__ import annotations
 
+import difflib
+
 import pytest
 from rdflib import Literal, URIRef
 
@@ -191,3 +193,138 @@ def test_a_bumped_export_is_a_consistent_new_model_set(nordic44):
     for name, targets in dependencies.items():
         assert targets <= set(new.values()), name
     assert dependencies["Nordic44-HV_SSH.xml"] == {new["Nordic44-HV_EQ.xml"]}
+
+
+# ======================================================
+# Stage 2: line-level write-back (the default)
+# ======================================================
+
+
+def line_diff(before: bytes, after: bytes) -> list[str]:
+    """The changed lines only, marked '-' or '+'."""
+    return [
+        line
+        for line in difflib.unified_diff(
+            before.decode("utf-8").splitlines(),
+            after.decode("utf-8").splitlines(),
+            lineterm="",
+            n=0,
+        )
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+
+
+def diffs(repo, report) -> dict[str, list[str]]:
+    return {
+        source.path.name: line_diff(
+            source.path.read_bytes(), report.files[source.path].target.read_bytes()
+        )
+        for source in instance_sources(repo).values()
+    }
+
+
+def test_an_unedited_patched_export_is_byte_identical(nordic44):
+    repo, target = nordic44
+
+    report = repo.export(target)
+
+    for name, source in instance_sources(repo).items():
+        assert (target / name).read_bytes() == source.path.read_bytes(), name
+        assert report.files[source.path].rewritten is False, name
+
+
+def test_a_patched_edit_changes_exactly_one_line_per_statement(nordic44):
+    repo, target = nordic44
+    line = a_line_with_state(repo)
+    old_in_service = line.inService
+    line.r = 0.123
+    line.inService = not old_in_service
+    repo.commit()
+
+    report = repo.export(target)
+
+    changed = diffs(repo, report)
+    assert len(changed["Nordic44-HV_EQ.xml"]) == 2
+    assert changed["Nordic44-HV_EQ.xml"][0].startswith("-\t\t<cim:ACLineSegment.r>")
+    assert changed["Nordic44-HV_EQ.xml"][1] == (
+        "+\t\t<cim:ACLineSegment.r>0.123</cim:ACLineSegment.r>"
+    )
+    flipped = "false" if old_in_service else "true"
+    assert changed["Nordic44-HV_SSH.xml"] == [
+        f"-\t\t<cim:Equipment.inService>{str(old_in_service).lower()}</cim:Equipment.inService>",
+        f"+\t\t<cim:Equipment.inService>{flipped}</cim:Equipment.inService>",
+    ]
+    for name in ("Nordic44-HV_TP.xml", "Nordic44-HV_SV.xml", "Nordic44-HV_GL.xml"):
+        assert changed[name] == [], name
+
+    for name, source in instance_sources(repo).items():
+        file, statements = written(report, name)
+        expected = (
+            (as_written(source.triples) - set(file.removed))
+            | set(file.added)
+            | as_written(source.header)
+        )
+        assert statements == expected, name
+
+
+def test_created_and_deleted_objects_only_add_and_remove_lines(nordic44):
+    repo, target = nordic44
+    created = repo.L.Breaker(name="BRK-NEW", normalOpen=False, open=True)
+    doomed = repo.query(L.Breakers).first()
+    doomed_uri = doomed.uri
+    doomed.delete()
+    repo.commit()
+
+    report = repo.export(target)
+
+    changed = diffs(repo, report)
+    uuid = created.uri.removeprefix("urn:uuid:")
+    eq_added = [c for c in changed["Nordic44-HV_EQ.xml"] if c.startswith("+")]
+    ssh_added = [c for c in changed["Nordic44-HV_SSH.xml"] if c.startswith("+")]
+    # The only lines added anywhere are the new breaker's block in EQ and SSH.
+    assert eq_added[0] == f'+\t<cim:Breaker rdf:ID="_{uuid}">'
+    assert ssh_added[0] == f'+\t<cim:Breaker rdf:about="#_{uuid}">'
+    for added in (eq_added, ssh_added):
+        assert added[-1] == "+\t</cim:Breaker>"
+        assert all(line.startswith("+\t\t<cim:") for line in added[1:-1])
+    for name in ("Nordic44-HV_TP.xml", "Nordic44-HV_SV.xml", "Nordic44-HV_GL.xml"):
+        assert not [c for c in changed[name] if c.startswith("+")], name
+    # And every removed line is gone for the deleted breaker, never the new one.
+    doomed_id = doomed_uri.removeprefix("urn:uuid:")
+    assert any(doomed_id in c for c in changed["Nordic44-HV_EQ.xml"])
+    for name, lines in changed.items():
+        assert not any(uuid in c for c in lines if c.startswith("-")), name
+
+    for name, source in instance_sources(repo).items():
+        file, statements = written(report, name)
+        assert not file.rewritten, name
+        expected = (
+            (as_written(source.triples) - set(file.removed))
+            | set(file.added)
+            | as_written(source.header)
+        )
+        assert statements == expected, name
+        assert not any(URIRef(doomed_uri) in (s, o) for s, _p, o in statements), name
+
+
+def test_a_bumped_patched_export_changes_only_header_lines(nordic44):
+    repo, target = nordic44
+
+    report = repo.export(target, bump_header=True)
+
+    for name, source in instance_sources(repo).items():
+        text = source.path.read_bytes().decode("utf-8").splitlines()
+        header_end = next(
+            i for i, line in enumerate(text) if line.strip() == "</md:FullModel>"
+        )
+        changed = line_diff(
+            source.path.read_bytes(), report.files[source.path].target.read_bytes()
+        )
+        assert changed, name
+        assert all("md:" in change or change[1:].strip() == "" for change in changed), (
+            name
+        )
+        written_text = report.files[source.path].target.read_bytes().decode("utf-8")
+        assert written_text.splitlines()[header_end + 2 :] == text[header_end + 1 :], (
+            name
+        )
