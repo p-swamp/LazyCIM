@@ -1,5 +1,7 @@
 # LazyCIM
 
+[![Docs](https://github.com/p-swamp/LazyCIM/actions/workflows/docs.yml/badge.svg)](https://github.com/p-swamp/LazyCIM/actions/workflows/docs.yml) [![CI](https://github.com/p-swamp/LazyCIM/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/p-swamp/LazyCIM/actions/workflows/ci.yml)
+
 **LazyCIM is a Python library for querying, navigating, and editing CIM/CGMES models as native Python objects. Think SQLAlchemy for CIM knowledge graphs.**
 
 Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven API that lets users work with power system models without writing SPARQL or generating Python classes from CIM schemas.
@@ -96,12 +98,7 @@ assert repo.query(L.Analogs).count() == 1
 
 The full documentation covers a guided tour of the API, a technical account of
 how the laziness, schema discovery and query compilation work, and a generated
-API reference.
-
-> **Note**
-> The documentation site is not published yet. Build it locally with
-> `uv run mkdocs serve`, and see `docs/project/deploying-docs.md` for the
-> checklist to publish it.
+API reference. It is available at [p-swamp.github.io/LazyCIM](https://p-swamp.github.io/LazyCIM)
 
 ## Philosophy
 
