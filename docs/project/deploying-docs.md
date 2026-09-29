@@ -1,45 +1,5 @@
 # Deploying the docs
 
-The documentation site **has no published address yet**. This page is the
-checklist to work through once it does.
-
-Until then the site builds and can be served locally:
-
-```bash
-uv sync --extra docs
-uv run mkdocs serve
-```
-
-## When the address is decided
-
-Work through these together — several would otherwise be missed.
-
-- [ ] **1. `site_url` in `mkdocs.yml`.** Currently `""`. It affects canonical
-      links and the sitemap only, which is why the site builds correctly
-      without it.
-
-- [ ] **2. `Documentation` in `pyproject.toml`.** There is a commented-out
-      entry under `[project.urls]` pointing at this page. Uncomment and fill
-      it, so PyPI links to the docs.
-
-- [ ] **3. GitHub Pages source.** *Settings → Pages → Build and deployment →
-      Source* = **GitHub Actions**. Not "Deploy from a branch" — the workflow
-      publishes an artifact.
-
-- [ ] **4. The `github-pages` environment.** *Settings → Environments →
-      github-pages* → restrict the deployment branch to `main`, so only a merge
-      publishes.
-
-- [ ] **5. A custom domain, if any.** Add `docs/CNAME` containing the hostname,
-      and the DNS record. MkDocs copies files under `docs/` verbatim.
-
-- [ ] **6. The repository About panel** and a docs badge in `README.md`, which
-      currently carries a note saying the site is not published.
-
-- [ ] **7. If the repository moves to an organisation**, also update
-      `repo_url` and `repo_name` in `mkdocs.yml`, and `Homepage` and
-      `Repository` in `pyproject.toml`.
-
 ## How publishing works
 
 `.github/workflows/docs.yml` has two jobs.
