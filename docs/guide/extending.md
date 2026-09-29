@@ -7,7 +7,7 @@ Instead it lets you attach your own functions to lazy collections, so that
 reading them feels like any other terminal operation:
 
 ```py
-for value in repo.query(L.Analogs).AnalogValues.all():             # the graph
+for value in repo.query(L.Analogs).AnalogValues.all():  # the graph
     ...
 for value in repo.query(L.Analogs).AnalogValues.historic(t0, t1):  # your function
     ...
@@ -233,6 +233,7 @@ def historic(ctx, start, end):
     for row in frame.itertuples():
         yield ctx.new(by_tag[row.tag], timeStamp=row.time, value=row.value)
 
+
 repo.extend(L.AnalogValues, historic=historic)
 ```
 
@@ -248,6 +249,7 @@ def stream(ctx):
             for r in message.value
             if r["tag"] in by_tag
         ]
+
 
 repo.extend(L.AnalogValues, stream=stream)
 
