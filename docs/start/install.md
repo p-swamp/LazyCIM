@@ -27,10 +27,24 @@ Extras exist for the backends and tooling that need more than the core.
 | `validation` | `pip install 'LazyCIM[validation]'` | SHACL validation through KGVerifyPy. |
 | `docs` | `pip install 'LazyCIM[docs]'` | Builds this site. |
 
-!!! warning "`kgraphpy` and `validation` resolve from GitHub"
+!!! warning "`kgraphpy` and `validation` need a manual install"
 
-    Both are git dependencies rather than PyPI packages, so they need a VCS-capable
-    installer and network access to GitHub. This is why the default file backend,
+    KGraphPy and KGVerifyPy are not published on PyPI, and the LazyCIM package
+    on PyPI cannot point at their git repositories. Installing the extra alone
+    will therefore fail. Install the dependency from GitHub first, then the
+    extra:
+
+    ```bash
+    pip install 'kgraphpy @ git+https://github.com/statnett/KGraphPy.git'
+    pip install 'LazyCIM[kgraphpy]'
+
+    pip install 'kgverifypy @ git+https://github.com/statnett/KGVerifyPy.git'
+    pip install 'LazyCIM[validation]'
+    ```
+
+    With uv, use `uv add 'kgraphpy @ git+https://github.com/statnett/KGraphPy.git'`
+    (and likewise for `kgverifypy`). This needs git and network access to
+    GitHub, which is why the default file backend,
     [`InMemoryGraphBackend`](../guide/backends.md#in-memory), uses plain rdflib and
     needs no extra at all.
 
