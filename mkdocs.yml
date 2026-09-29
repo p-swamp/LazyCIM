@@ -7,10 +7,10 @@ site_author: LazyCIM contributors
 # The documentation has no published address yet. Setting this affects the
 # canonical links and the sitemap only, so the site builds correctly without it.
 # docs/project/deploying-docs.md lists everything that changes once it is known.
-site_url: ""
+site_url: https://p-swamp.github.io/lazycim/
 
-repo_url: https://github.com/LouisPauchet/LazyCIM
-repo_name: LouisPauchet/LazyCIM
+repo_url: https://github.com/p-swamp/LazyCIM
+repo_name: p-swamp/LazyCIM
 edit_uri: edit/main/docs/
 
 copyright: >-
@@ -104,7 +104,7 @@ plugins:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/LouisPauchet/LazyCIM
+      link: https://github.com/p-swamp/LazyCIM
       name: LazyCIM on GitHub
     - icon: fontawesome/solid/bolt
       link: https://lfenergy.org/

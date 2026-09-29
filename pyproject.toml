@@ -37,10 +37,7 @@ validation = ["kgverifypy"]
 # Pinned so CI and local runs cannot disagree about what a lint error is.
 lint = ["ruff==0.16.8"]
 
-docs = [
-    "mkdocs-material>=9.5",
-    "mkdocstrings[python]>=0.27",
-]
+docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.27"]
 
 tests = [
     "pytest>=8.3.0",
@@ -67,10 +64,10 @@ kgverifypy = { git = "https://github.com/statnett/KGVerifyPy.git" }
 
 
 [project.urls]
-Homepage = "https://github.com/LouisPauchet/LazyCIM"
-Repository = "https://github.com/LouisPauchet/LazyCIM"
-Issues = "https://github.com/LouisPauchet/LazyCIM/issues"
-# Documentation = "..."
+Homepage = "https://github.com/p-swamp/LazyCIM"
+Repository = "https://github.com/p-swamp/LazyCIM"
+Issues = "https://github.com/p-swamp/LazyCIM/issues"
+Documentation = "https://p-swamp.github.io/LazyCIM/"
 # Set once the documentation site has an address. The checklist of everything
 # that has to change at the same time is in docs/project/deploying-docs.md.
 
