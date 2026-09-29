@@ -494,6 +494,7 @@ class CIMRepository:
         route: RouteHook | None = None,
         overwrite: bool = False,
         clock: Callable[[], datetime] | None = None,
+        create_missing_profiles: bool = False,
     ) -> ExportReport:
         """Write the model back out as the CGMES files it was loaded from.
 
@@ -521,6 +522,10 @@ class CIMRepository:
         route : RouteHook | None
             Decides where a statement the rules cannot place goes -- see
             :func:`lazycim.export.plan_export`.
+        create_missing_profiles : bool
+            Create an instance file for a vocabulary profile with new data but
+            no loaded instance file. The new file is named beside the exchange
+            files and gets a fresh model identity and profile header.
         overwrite : bool
             Replace files already in ``target_dir``.
         clock : Callable[[], datetime] | None
@@ -552,6 +557,7 @@ class CIMRepository:
             route=route,
             overwrite=overwrite,
             clock=clock,
+            create_missing_profiles=create_missing_profiles,
         )
 
     def rollback(self) -> None:

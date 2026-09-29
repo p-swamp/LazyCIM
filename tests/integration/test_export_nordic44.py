@@ -14,6 +14,7 @@ from rdflib import Literal, URIRef
 from lazycim import L
 from lazycim._corpora import CGMES_DEMO_FILES
 from lazycim._corpora import cgmes_rdfs_files as fetch_rdfs
+from lazycim.constants import MD_FULL_MODEL, RDF_TYPE
 
 from ..fixtures.corpora import CACHE_DIR, CorpusUnavailable, nordic44_files
 
@@ -147,6 +148,46 @@ def test_an_object_of_a_profile_without_a_file_is_refused(nordic44):
     with pytest.raises(UnroutableTriplesError, match=r"Analog|PMU"):
         repo.export(target, mode="rewrite")
     assert not target.exists()
+
+
+def test_export_can_create_a_missing_profile_file(nordic44):
+    repo, target = nordic44
+    line = a_line_with_state(repo)
+    analog = repo.L.Analog(name="PMU", PowerSystemResource=line)
+    repo.commit()
+
+    report = repo.export(target, create_missing_profiles=True)
+
+    output = target / "Nordic44-HV_OP.xml"
+    assert output.exists()
+    _file, op_file = written(report, "Nordic44-HV_OP.xml")
+    analog_uri = URIRef(analog.uri)
+    header_subject = next(
+        subject
+        for subject, predicate, obj in op_file
+        if predicate == URIRef(RDF_TYPE) and obj == URIRef(MD_FULL_MODEL)
+    )
+    operation = next(
+        source
+        for source in repo.db.sources
+        if source.kind == "vocabulary" and source.keyword == "OP"
+    )
+    profile_iri = next(iter(operation.profiles))
+
+    assert (
+        header_subject,
+        URIRef(f"{MD}Model.profile"),
+        Literal(profile_iri),
+    ) in op_file
+    assert (analog_uri, URIRef(RDF_TYPE), cim("Analog")) in op_file
+    assert any(
+        subject == analog_uri and predicate != URIRef(RDF_TYPE)
+        for subject, predicate, _ in op_file
+    )
+    assert {file.target.name for file in report.files.values()} == NAMES | {
+        "Nordic44-HV_OP.xml"
+    }
+    assert any(file.target == output for file in report.changed)
 
 
 def test_a_route_hook_can_file_it_anyway(nordic44):

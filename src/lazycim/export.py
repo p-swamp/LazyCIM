@@ -34,6 +34,9 @@ from lazycim.constants import (
     DCAT_KEYWORD,
     MD_CREATED,
     MD_DEPENDENT_ON,
+    MD_DESCRIPTION,
+    MD_FULL_MODEL,
+    MD_PROFILE,
     MD_SUPERSEDES,
     MD_VERSION,
     OWL_ONTOLOGY,
@@ -731,11 +734,16 @@ def export_files(
     route: RouteHook | None = None,
     overwrite: bool = False,
     clock: Callable[[], datetime] | None = None,
+    create_missing_profiles: bool = False,
 ) -> ExportReport:
     """Write the backend's graph back out as the instance files it was loaded from.
 
     See :meth:`lazycim.repository.CIMRepository.export`, which is the way in:
     it refuses uncommitted changes before calling this.
+
+    When ``create_missing_profiles`` is true, vocabulary profiles with new
+    statements but no loaded instance file get a new CIM/XML file. New files
+    are serialized whole, even when ``mode="patch"``.
 
     Raises
     ------
@@ -763,10 +771,51 @@ def export_files(
     if mode not in ("patch", "rewrite"):
         raise ValueError(f"Unknown export mode {mode!r}.")
 
+    target_dir = Path(target_dir)
     instances = [source for source in sources if source.kind == "instance"]
     _check_unchanged(instances)
 
-    target_dir = Path(target_dir)
+    index = ProfileIndex.from_sources(sources)
+    generated: list[SourceFile] = []
+    if create_missing_profiles:
+        loaded_profiles = {
+            profile for source in instances for profile in source.profiles
+        }
+        template = next(
+            (source for source in instances if source.header_subject is not None),
+            None,
+        )
+        generated_profiles: set[str] = set()
+        for vocabulary in sources:
+            if vocabulary.kind != "vocabulary":
+                continue
+            for profile in vocabulary.profiles:
+                if profile in loaded_profiles or profile in generated_profiles:
+                    continue
+                keyword = index.keyword(profile)
+                if keyword is None:
+                    continue
+                path = _missing_profile_path(
+                    target_dir,
+                    keyword,
+                    instances,
+                    index,
+                    getattr(backend, "name", "CIM"),
+                )
+                generated.append(
+                    _new_profile_source(path, profile, keyword, template, clock=clock)
+                )
+                generated_profiles.add(profile)
+
+    sources = [*sources, *generated]
+    instances = [*instances, *generated]
+    planned = plan_export(live, sources, index, precedence=precedence, route=route)
+    instances = [
+        source for source in instances if source not in generated or planned[source]
+    ]
+    planned = {
+        source: graph for source, graph in planned.items() if source in instances
+    }
     targets = {source: target_dir / source.path.name for source in instances}
     if len(set(targets.values())) != len(targets):
         raise ValueError(
@@ -781,9 +830,6 @@ def export_files(
                 + ", ".join(existing)
                 + "; pass overwrite=True to replace them."
             )
-
-    index = ProfileIndex.from_sources(sources)
-    planned = plan_export(live, sources, index, precedence=precedence, route=route)
     headers = plan_headers(instances, bump=bump_header, clock=clock)
 
     prefixes = {str(namespace): prefix for prefix, namespace in live.namespaces()}
@@ -793,7 +839,7 @@ def export_files(
     texts: dict[SourceFile, str | None] = {}
     for source in instances:
         texts[source] = None
-        if mode != "patch":
+        if mode != "patch" or source in generated:
             continue
         try:
             texts[source] = _patched_text(
@@ -825,6 +871,76 @@ def export_files(
             rewritten=text is None,
         )
     return ExportReport(files)
+
+
+def _missing_profile_path(
+    target_dir: Path,
+    keyword: str,
+    instances: Sequence[SourceFile],
+    index: ProfileIndex,
+    backend_name: str,
+) -> Path:
+    """Name a new profile file alongside the loaded exchange files."""
+    for source in instances:
+        for profile in source.profiles:
+            loaded_keyword = index.keyword(profile)
+            suffix = f"_{loaded_keyword}" if loaded_keyword else ""
+            if suffix and source.path.stem.endswith(suffix):
+                prefix = source.path.stem[: -len(suffix)]
+                return target_dir / f"{prefix}_{keyword}{source.path.suffix or '.xml'}"
+    return target_dir / f"{backend_name}_{keyword}.xml"
+
+
+def _new_profile_source(
+    path: Path,
+    profile: str,
+    keyword: str,
+    template: SourceFile | None,
+    *,
+    clock: Callable[[], datetime] | None,
+) -> SourceFile:
+    """Make an empty instance source with a fresh model identity and header."""
+    subject = URIRef(f"urn:uuid:{uuid.uuid4()}")
+    header = Graph()
+    if template is not None and template.header_subject is not None:
+        replaced = {
+            URIRef(MD_CREATED),
+            URIRef(MD_DESCRIPTION),
+            URIRef(MD_PROFILE),
+            URIRef(MD_SUPERSEDES),
+        }
+        for old_subject, predicate, obj in template.header:
+            if old_subject == template.header_subject and predicate in replaced:
+                continue
+            header.add(
+                (
+                    subject if old_subject == template.header_subject else old_subject,
+                    predicate,
+                    subject if obj == template.header_subject else obj,
+                )
+            )
+
+    created = (clock or (lambda: datetime.now(UTC)))().astimezone(UTC)
+    header.add((subject, URIRef(RDF_TYPE), URIRef(MD_FULL_MODEL)))
+    header.add(
+        (
+            subject,
+            URIRef(MD_CREATED),
+            RdfLiteral(created.strftime("%Y-%m-%dT%H:%M:%SZ")),
+        )
+    )
+    header.add((subject, URIRef(MD_PROFILE), RdfLiteral(profile)))
+    triples = Graph()
+    return SourceFile(
+        path=path,
+        kind="instance",
+        triples=triples,
+        header_subject=subject,
+        header=header,
+        profiles=frozenset({profile}),
+        keyword=keyword,
+        qualifier="underscore" if template is None else template.qualifier,
+    )
 
 
 def _patched_text(

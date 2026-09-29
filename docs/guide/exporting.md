@@ -138,6 +138,24 @@ else:
     raise AssertionError("expected UnroutableTriplesError")
 ```
 
+To create a file for the missing profile instead, opt in with
+`create_missing_profiles=True`. LazyCIM creates a sibling filename using the
+exchange naming pattern (for example, `Nordic44-HV_OP.xml`) and writes a new
+model header for that profile. Only profiles that receive new statements are
+created:
+
+```python
+repo = load()
+repo.L.Analog(
+    name="PMU",
+    PowerSystemResource=repo.query(L.ACLineSegments).first(),
+)
+repo.commit()
+
+report = repo.export(out / "with-op", create_missing_profiles=True)
+assert (out / "with-op" / "Nordic44-HV_OP.xml").exists()
+```
+
 Pass `route` to decide instead. It receives the statement and the files it tied
 between, and returns the path of a loaded file — or `None` to drop it:
 
