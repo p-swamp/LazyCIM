@@ -76,7 +76,9 @@ repo.extend(L.AnalogValues, historic=historic)
 It can now be called on a query:
 
 ```python
-values = list(repo.query(L.Analogs).AnalogValues.historic(t0, t0 + timedelta(minutes=2)))
+values = list(
+    repo.query(L.Analogs).AnalogValues.historic(t0, t0 + timedelta(minutes=2))
+)
 
 assert len(values) == 4
 assert {v.Analog.mRID for v in values} == {"P-1", "V-1"}
