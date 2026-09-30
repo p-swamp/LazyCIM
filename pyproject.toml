@@ -108,7 +108,12 @@ markers = [
     "graphdb: requires a live GraphDB endpoint via LAZYCIM_GRAPHDB_URL",
     "docs: executes the code examples in docs/ and README.md (deselected by default)",
 ]
-filterwarnings = ["error::DeprecationWarning:lazycim.*"]
+filterwarnings = [
+    "error::DeprecationWarning:lazycim.*",
+    # rdflib's own SPARQL engine still calls its deprecated default_context
+    # whenever it evaluates over a Dataset; nothing on our side to change.
+    "ignore:Dataset.default_context is deprecated:DeprecationWarning:rdflib.*",
+]
 
 
 [tool.coverage.run]
