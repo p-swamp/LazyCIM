@@ -700,7 +700,6 @@ def test_to_cimgraph_backend_wraps_the_graph(cimgraph_stub):
     assert connection.connection_obj is backend.graph
 
 
-<<<<<<< HEAD
 def test_a_file_is_written_in_underscore_style_unless_told_otherwise(tmp_path):
     backend = mini_backend()
     source = _eq_source(backend)
@@ -729,7 +728,8 @@ def test_a_header_built_without_prefixes_is_still_written_with_md_and_rdf(tmp_pa
     text = target.read_text(encoding="utf-8")
     assert f'<md:FullModel rdf:about="{HEADER_SUBJECT}">' in text
     assert "<md:Model.version>1</md:Model.version>" in text
-=======
+
+
 def test_writing_refuses_a_header_of_no_known_type(tmp_path):
     backend = mini_backend()
     header = Graph()
@@ -745,4 +745,30 @@ def test_writing_refuses_a_header_of_no_known_type(tmp_path):
         backend.write_cimxml(tmp_path / "x.xml", Graph(), header)
 
     assert not (tmp_path / "x.xml").exists()
->>>>>>> ae5b6db (feat: export Network Code files with their W3C dcat:Dataset headers)
+
+
+def test_a_non_uuid_identifier_is_written_back_as_it_was_read(tmp_path):
+    """Svedala identifies some objects by 32 hex digits, which are not UUIDs.
+
+    Rewritten whole, such a file must still say rdf:ID="_x" and "#_x", not
+    leak the parse base into the identifier and become unparsable.
+    """
+    from ..fixtures.cgmes_mini import (
+        INSTANCE_FILES,
+        NON_UUID_NODE,
+        VOCABULARY_FILES,
+        non_uuid_variant,
+    )
+
+    files = [non_uuid_variant(path, tmp_path / path.name) for path in INSTANCE_FILES]
+    backend = mini_backend(files=files, ontology=VOCABULARY_FILES)
+    eq = next(source for source in backend.sources if source.path.name == "mini_EQ.xml")
+
+    backend.write_cimxml(tmp_path / "out.xml", eq.triples, eq.header, eq.qualifier)
+
+    text = (tmp_path / "out.xml").read_text(encoding="utf-8")
+    assert f'rdf:ID="_{NON_UUID_NODE}"' in text
+    assert f'rdf:resource="#_{NON_UUID_NODE}"' in text
+    assert "lazycim.invalid" not in text
+    reread = mini_backend(files=[tmp_path / "out.xml"], ontology=VOCABULARY_FILES)
+    assert isomorphic(reread.sources[-1].triples, eq.triples)

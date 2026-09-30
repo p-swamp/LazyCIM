@@ -120,3 +120,17 @@ def multiline_variant(source: Path, target: Path) -> Path:
     )
     target.write_bytes(text.encode("utf-8"))
     return target
+
+
+#: NODE_1's identifier in :func:`non_uuid_variant`: 32 hex digits, no dashes,
+#: the way Svedala writes its base voltages. Not a UUID, so kgraphpy leaves it
+#: relative to the parse base instead of turning it into ``urn:uuid:``.
+NON_UUID_NODE = "3a0000000000400080000000000000a1"
+
+
+def non_uuid_variant(source: Path, target: Path) -> Path:
+    """Write ``source`` with NODE_1 identified by a non-UUID ``_x``."""
+    text = source.read_text(encoding="utf-8")
+    text = text.replace("3a000000-0000-4000-8000-000000000001", NON_UUID_NODE)
+    target.write_bytes(text.encode("utf-8"))
+    return target

@@ -44,6 +44,24 @@ _CIMXML_BASE = "http://lazycim.invalid/cimxml"
 _SUBJECT_ID = re.compile(r'rdf:(?:ID|about)\s*=\s*"([^"]*)"')
 
 
+#: How a non-UUID ``rdf:ID="_x"`` comes out of the parser: under the parse base.
+_RELATIVE = f"{_CIMXML_BASE}#_"
+
+
+def _as_qualified(term: Node) -> Node:
+    """A parsed ``_x`` identifier kgraphpy left relative, as one it writes back.
+
+    kgraphpy turns a UUID identifier into ``urn:uuid:x``, and writes that back
+    as ``_x``/``#_x``. An identifier that is not a UUID -- Svedala's 32-hex
+    base voltages -- stays under the parse base, and the serializer would
+    prefix ``_`` to the whole URI. Handing it over in ``urn:uuid:`` form makes
+    it write the identifier the file had; reading it back gives this term again.
+    """
+    if isinstance(term, URIRef) and str(term).startswith(_RELATIVE):
+        return URIRef(f"urn:uuid:{str(term)[len(_RELATIVE) :]}")
+    return term
+
+
 def _qualifier(text: str, header_subject: object) -> Qualifier:
     """Tell from a file's text which identifier form its subjects use.
 
@@ -216,7 +234,8 @@ class KGraphPyBackend(GraphBackendModel):
         document = CIMGraph()
         for prefix, namespace in self.graph.namespace_manager.namespaces():
             document.namespace_manager.bind(prefix, namespace)
-        document += triples
+        for triple in triples:
+            document.add(tuple(_as_qualified(term) for term in triple))
 
         header_graph = Graph(bind_namespaces="none")
         header_graph.namespace_manager.bind("md", MD_NS)
