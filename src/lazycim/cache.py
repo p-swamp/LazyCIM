@@ -741,7 +741,7 @@ class _ExpiryTracker:
             source = self._policy.profile_index
             if source == "store":
                 index = ProfileIndex.from_store(self.repo)
-                if not index:
+                if not index and self._policy.needs_profiles:
                     warnings.warn(
                         "The cache policy has profile rules, but the store holds "
                         "no vocabulary named graphs, so no field matches them. "

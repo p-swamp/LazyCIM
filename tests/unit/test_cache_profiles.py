@@ -141,6 +141,16 @@ def test_expire_a_profile_only_marks_its_fields(make_repo):
     assert work.by_kind["refresh"] == 2
 
 
+def test_expiring_by_profile_without_profile_rules_does_not_warn(make_repo):
+    """The warning is about rules that can never match; there are none here."""
+    repo, _store = make_repo(CachePolicy(), merged_store())
+    repo.query(L.ACLineSegment).first()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        repo.expire(profile="SSH")
+
+
 def test_the_realtime_preset_leaves_equipment_alone(make_repo, clock):
     repo, _store = make_repo(CachePolicy.cgmes_realtime())
     line = repo.query(L.ACLineSegment).first()
