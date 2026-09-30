@@ -16,6 +16,7 @@ records and on graphs, so it can be tested without any file format involved.
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from collections import defaultdict
 from collections.abc import Mapping
@@ -29,17 +30,14 @@ from rdflib import Graph, URIRef
 from rdflib import Literal as RdfLiteral
 from rdflib.term import Node
 
+from lazycim._header import CIM as CIM_HEADER
+from lazycim._header import W3C as W3C_HEADER
+from lazycim._header import HeaderVocabulary, find_header
 from lazycim.cimxml_text import Unpatchable, patch, scan, verify
 from lazycim.constants import (
     CIMS_STEREOTYPE,
     DCAT_KEYWORD,
-    MD_CREATED,
-    MD_DEPENDENT_ON,
-    MD_DESCRIPTION,
-    MD_FULL_MODEL,
-    MD_PROFILE,
-    MD_SUPERSEDES,
-    MD_VERSION,
+    DCTERMS_REFERENCES,
     OWL_ONTOLOGY,
     OWL_PRIOR_VERSION,
     OWL_VERSION_IRI,
@@ -756,13 +754,18 @@ def plan_headers(
     """The model header each exported file is written with.
 
     By default a header is written back exactly as read. With ``bump``, every
-    exported file becomes a new version of its model:
+    exported file becomes a new version of its model, stated in the header's
+    own vocabulary -- W3C (``dcat:Dataset``) or CIM (``md:FullModel``):
 
-    * a fresh ``urn:uuid`` identity, which ``md:Model.Supersedes`` the old one;
-    * ``md:Model.created`` set to now;
-    * ``md:Model.version`` incremented, when it is a whole number;
-    * ``md:Model.DependentOn`` redirected from each exported model's old
-      identity to its new one, so the exported set stays consistent. A
+    * a fresh ``urn:uuid`` identity, which supersedes the old one
+      (``dcat:previousVersion`` / ``md:Model.Supersedes``);
+    * issued set to now (``dcterms:issued`` / ``md:Model.created``);
+    * the version's last number incremented, keeping its width -- ``1`` to
+      ``2``, ``001`` to ``002``, ``1.0.0`` to ``1.0.1``; any other version is
+      left alone;
+    * dependencies redirected from each exported model's old identity to its
+      new one (``dcterms:requires`` and ``dcterms:references`` /
+      ``md:Model.DependentOn``), so the exported set stays consistent. A
       dependency on a model outside the export is kept as it was.
 
     Parameters
@@ -772,7 +775,7 @@ def plan_headers(
     bump : bool
         Make each file a new model version rather than keeping its header.
     clock : Callable[[], datetime] | None
-        Current time, for ``md:Model.created``. Defaults to UTC now.
+        Current time, for the issued date. Defaults to UTC now.
     new_id : Callable[[], str] | None
         A new model UUID. Defaults to ``uuid4``.
 
@@ -786,13 +789,17 @@ def plan_headers(
 
     clock = clock or (lambda: datetime.now(UTC))
     new_id = new_id or (lambda: str(uuid.uuid4()))
-    created = RdfLiteral(clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    issued = RdfLiteral(clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     renamed = {
         source.header_subject: URIRef(f"urn:uuid:{new_id()}")
         for source in instances
         if source.header_subject is not None
     }
+    # Every dependency term either vocabulary may use, so a W3C file that
+    # requires a CIM one -- an NC dataset on its grid -- follows it too.
+    dependencies = {CIM_HEADER.depends_on, W3C_HEADER.depends_on}
+    dependencies.add(URIRef(DCTERMS_REFERENCES))
 
     headers: dict[SourceFile, Graph] = {}
     for source in instances:
@@ -801,23 +808,45 @@ def plan_headers(
             headers[source] = _copy(source.header)
             continue
         new = renamed[old]
+        vocabulary = _header_vocabulary(source.header)
         header = Graph()
         for subject, predicate, obj in source.header:
             subject = new if subject == old else subject
-            if predicate == URIRef(MD_DEPENDENT_ON):
+            if predicate in dependencies:
                 obj = renamed.get(obj, obj)
             header.add((subject, predicate, obj))
 
-        header.set((new, URIRef(MD_CREATED), created))
-        header.set((new, URIRef(MD_SUPERSEDES), old))
-        version = header.value(new, URIRef(MD_VERSION))
-        digits = "" if version is None else str(version).strip()
-        if digits.isdigit():
-            # Keep the file's own width: "001" becomes "002", not "2".
-            bumped = str(int(digits) + 1).zfill(len(digits))
-            header.set((new, URIRef(MD_VERSION), RdfLiteral(bumped)))
+        header.set((new, vocabulary.issued, issued))
+        header.set((new, vocabulary.supersedes, old))
+        version = header.value(new, vocabulary.version)
+        bumped = _next_version(None if version is None else str(version))
+        if bumped is not None:
+            header.set((new, vocabulary.version, RdfLiteral(bumped)))
         headers[source] = header
     return headers
+
+
+def _header_vocabulary(header: Graph) -> HeaderVocabulary:
+    """The vocabulary ``header`` is written in; CIM when it names neither."""
+    found = find_header(header)
+    return CIM_HEADER if found is None else found.vocabulary
+
+
+#: A version whose last dot-separated part is a number: ``2``, ``001``, ``1.0.0``.
+_NUMBERED_VERSION = re.compile(r"(?P<head>(?:\d+\.)*)(?P<last>\d+)")
+
+
+def _next_version(version: str | None) -> str | None:
+    """The version after ``version``, or ``None`` when it is not numbered.
+
+    The last number moves on and keeps its width: ``"001"`` becomes ``"002"``,
+    not ``"2"``, and ``"1.0.0"`` becomes ``"1.0.1"``.
+    """
+    matched = _NUMBERED_VERSION.fullmatch((version or "").strip())
+    if matched is None:
+        return None
+    last = matched["last"]
+    return f"{matched['head']}{str(int(last) + 1).zfill(len(last))}"
 
 
 def _copy(graph: Graph) -> Graph:
@@ -1009,15 +1038,21 @@ def _new_profile_source(
     *,
     clock: Callable[[], datetime] | None,
 ) -> SourceFile:
-    """Make an empty instance source with a fresh model identity and header."""
+    """Make an empty instance source with a fresh model identity and header.
+
+    The header copies the template's, in the template's vocabulary. Without a
+    template it is a W3C ``dcat:Dataset``.
+    """
     subject = URIRef(f"urn:uuid:{uuid.uuid4()}")
     header = Graph()
+    vocabulary = W3C_HEADER
     if template is not None and template.header_subject is not None:
+        vocabulary = _header_vocabulary(template.header)
         replaced = {
-            URIRef(MD_CREATED),
-            URIRef(MD_DESCRIPTION),
-            URIRef(MD_PROFILE),
-            URIRef(MD_SUPERSEDES),
+            vocabulary.issued,
+            vocabulary.description,
+            vocabulary.profile,
+            vocabulary.supersedes,
         }
         for old_subject, predicate, obj in template.header:
             if old_subject == template.header_subject and predicate in replaced:
@@ -1030,16 +1065,18 @@ def _new_profile_source(
                 )
             )
 
-    created = (clock or (lambda: datetime.now(UTC)))().astimezone(UTC)
-    header.add((subject, URIRef(RDF_TYPE), URIRef(MD_FULL_MODEL)))
+    issued = (clock or (lambda: datetime.now(UTC)))().astimezone(UTC)
+    header.add((subject, URIRef(RDF_TYPE), vocabulary.type))
     header.add(
         (
             subject,
-            URIRef(MD_CREATED),
-            RdfLiteral(created.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            vocabulary.issued,
+            RdfLiteral(issued.strftime("%Y-%m-%dT%H:%M:%SZ")),
         )
     )
-    header.add((subject, URIRef(MD_PROFILE), RdfLiteral(profile)))
+    # dcterms:conformsTo names a resource; md:Model.profile states a literal.
+    conforms = URIRef(profile) if vocabulary is W3C_HEADER else RdfLiteral(profile)
+    header.add((subject, vocabulary.profile, conforms))
     triples = Graph()
     return SourceFile(
         path=path,

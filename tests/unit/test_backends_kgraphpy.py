@@ -700,6 +700,7 @@ def test_to_cimgraph_backend_wraps_the_graph(cimgraph_stub):
     assert connection.connection_obj is backend.graph
 
 
+<<<<<<< HEAD
 def test_a_file_is_written_in_underscore_style_unless_told_otherwise(tmp_path):
     backend = mini_backend()
     source = _eq_source(backend)
@@ -728,3 +729,20 @@ def test_a_header_built_without_prefixes_is_still_written_with_md_and_rdf(tmp_pa
     text = target.read_text(encoding="utf-8")
     assert f'<md:FullModel rdf:about="{HEADER_SUBJECT}">' in text
     assert "<md:Model.version>1</md:Model.version>" in text
+=======
+def test_writing_refuses_a_header_of_no_known_type(tmp_path):
+    backend = mini_backend()
+    header = Graph()
+    header.add(
+        (
+            URIRef("urn:uuid:0f000000-0000-4000-8000-000000000009"),
+            URIRef("http://purl.org/dc/terms/description"),
+            Literal("untyped"),
+        )
+    )
+
+    with pytest.raises(ValueError, match=r"neither a dcat:Dataset nor an md:FullModel"):
+        backend.write_cimxml(tmp_path / "x.xml", Graph(), header)
+
+    assert not (tmp_path / "x.xml").exists()
+>>>>>>> ae5b6db (feat: export Network Code files with their W3C dcat:Dataset headers)

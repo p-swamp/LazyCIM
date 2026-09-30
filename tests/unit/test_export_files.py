@@ -20,6 +20,7 @@ import dataclasses
 from kgraphpy.utilities import load_cimxml_graph
 
 from lazycim.backends.kgraphpy import KGraphPyBackend
+from lazycim.constants import DCAT_DATASET, DCTERMS_CONFORMS_TO, DCTERMS_ISSUED
 from lazycim.export import (
     ProfileIndex,
     SourceChangedError,
@@ -619,7 +620,7 @@ def template(qualifier="urn"):
     )
 
 
-def test_a_new_profile_source_without_a_template_has_a_minimal_header():
+def test_a_new_profile_source_without_a_template_has_a_minimal_w3c_header():
     source = _new_profile_source(
         Path("out/new_TP.xml"), TP_PROFILE, "TP", None, clock=lambda: NOW
     )
@@ -628,9 +629,9 @@ def test_a_new_profile_source_without_a_template_has_a_minimal_header():
     assert str(subject).startswith("urn:uuid:")
     assert uuid.UUID(str(subject).removeprefix("urn:uuid:"))
     assert set(source.header) == {
-        (subject, RDF_TYPE, FULL_MODEL),
-        (subject, md("Model.created"), Literal("2026-01-02T03:04:05Z")),
-        (subject, md("Model.profile"), Literal(TP_PROFILE)),
+        (subject, RDF_TYPE, URIRef(DCAT_DATASET)),
+        (subject, URIRef(DCTERMS_ISSUED), Literal("2026-01-02T03:04:05Z")),
+        (subject, URIRef(DCTERMS_CONFORMS_TO), URIRef(TP_PROFILE)),
     }
     assert source.path == Path("out/new_TP.xml")
     assert source.kind == "instance"
@@ -652,8 +653,8 @@ def test_a_new_profile_source_is_stamped_now_by_default():
     source = _new_profile_source(Path("a"), TP_PROFILE, "TP", None, clock=None)
     after = datetime.now(UTC)
 
-    (created,) = source.header.objects(source.header_subject, md("Model.created"))
-    stamped = datetime.strptime(str(created), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    (issued,) = source.header.objects(source.header_subject, URIRef(DCTERMS_ISSUED))
+    stamped = datetime.strptime(str(issued), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     assert before <= stamped <= after
 
 
@@ -685,8 +686,8 @@ def test_a_template_without_a_header_contributes_only_its_identifier_style():
 
     assert {predicate for _s, predicate, _o in source.header} == {
         RDF_TYPE,
-        md("Model.created"),
-        md("Model.profile"),
+        URIRef(DCTERMS_ISSUED),
+        URIRef(DCTERMS_CONFORMS_TO),
     }
     assert source.qualifier == "urn"
 

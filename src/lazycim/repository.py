@@ -607,6 +607,9 @@ class CIMRepository:
         obj = model_cls.model_validate({"mRID": mrid, **fields})
         obj._repo = self
         obj._uri = uri
+        # Remembered so commit types it in the namespace it was created in --
+        # a Network Code class need not live in the default one.
+        obj._rdf_type = f"{resolved_namespace}{class_name}"
 
         self._created[uri] = obj
         self._cache(obj)
@@ -748,18 +751,30 @@ class CIMRepository:
     ) -> list[tuple[str, tuple]]:
         """Return the additions that persist a newly created object."""
         class_name = type(obj).__name__
+<<<<<<< HEAD
         namespace = self.default_namespace
         ontology = self._ontology.ontology_schema(class_name, namespace)
+=======
+        rdf_type = obj._rdf_type or f"{self.default_namespace}{class_name}"
+        namespace = rdf_type[: -len(class_name)]
+        ontology = self._get_ontology_schema(class_name, namespace)
+>>>>>>> ae5b6db (feat: export Network Code files with their W3C dcat:Dataset headers)
 
-        operations: list[tuple[str, tuple]] = [
-            ("add", (uri, RDF_TYPE, f"{namespace}{class_name}"))
-        ]
-        obj._rdf_type = f"{namespace}{class_name}"
+        operations: list[tuple[str, tuple]] = [("add", (uri, RDF_TYPE, rdf_type))]
+        obj._rdf_type = rdf_type
         # Every object gets an mRID -- it is how LazyCIM names and caches it --
         # but only an IdentifiedObject has one to state. A PositionPoint or a
         # CurveData stating one would carry an attribute its profile lacks.
+<<<<<<< HEAD
         identified = f"{namespace}IdentifiedObject" in self._ontology.chain(
             f"{namespace}{class_name}"
+=======
+        # Matched by local name: a Network Code class in nc: inherits the
+        # IdentifiedObject of the cim namespace.
+        identified = any(
+            ancestor.rsplit("#", 1)[-1] == "IdentifiedObject"
+            for ancestor in self._inheritance_chain(rdf_type)
+>>>>>>> ae5b6db (feat: export Network Code files with their W3C dcat:Dataset headers)
         )
         for field_name, (_field_type, predicate) in ontology.items():
             if field_name == "mRID" and not identified:

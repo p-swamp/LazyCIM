@@ -26,7 +26,7 @@ from xml.etree import ElementTree
 from rdflib import Graph, URIRef
 from rdflib import Literal as RdfLiteral
 
-from lazycim.constants import RDF_TYPE
+from lazycim.constants import DCAT_DATASET, MD_FULL_MODEL, RDF_TYPE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -117,7 +117,7 @@ class ScannedFile:
     root_open_end : int
         Index of the line that closes the root element's start tag.
     header : Block | None
-        The ``md:FullModel`` block.
+        The model header block: an ``md:FullModel`` or a ``dcat:Dataset``.
     blocks : list[Block]
         Every other subject block, in file order.
     root_close_index : int
@@ -160,6 +160,16 @@ class ScannedFile:
         if prefix not in self.namespaces:
             raise Unpatchable(f"prefix {prefix!r} is not declared")
         return URIRef(self.namespaces[prefix] + name)
+
+
+#: The subject types a model header is written as, CIM 61970-552 and W3C.
+_HEADERS = frozenset({MD_FULL_MODEL, DCAT_DATASET})
+
+
+def _expanded(qname: str, namespaces: Mapping[str, str]) -> str:
+    """``prefix:local`` as a full IRI, by the file's own declarations."""
+    prefix, _, local = qname.partition(":")
+    return f"{namespaces.get(prefix, prefix + ':')}{local}"
 
 
 def scan(text: str) -> ScannedFile:
@@ -245,7 +255,7 @@ def scan(text: str) -> ScannedFile:
             if closed.group(2) != current.qname:
                 raise refuse(f"expected </{current.qname}>")
             current.close_index = index
-            if current.qname == "md:FullModel" and header is None:
+            if header is None and _expanded(current.qname, namespaces) in _HEADERS:
                 header = current
             else:
                 blocks.append(current)

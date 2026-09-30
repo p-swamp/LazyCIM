@@ -399,3 +399,15 @@ def test_only_the_first_model_block_is_the_header():
     assert scanned.header is not None
     assert scanned.header.identifier.endswith("1")
     assert [block.identifier[-1] for block in scanned.blocks] == ["2"]
+
+
+def test_a_dcat_dataset_is_the_header_of_a_network_code_file():
+    from ..fixtures.nc_mini import CO_FILE
+
+    scanned = scan(read(CO_FILE))
+
+    assert scanned.header.qname == "dcat:Dataset"
+    assert [block.qname for block in scanned.blocks] == [
+        "nc:OrdinaryContingency",
+        "cim:ContingencyEquipment",
+    ]
