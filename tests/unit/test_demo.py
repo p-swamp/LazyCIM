@@ -21,9 +21,11 @@ def _forget_memoised_graphs():
     """The parsed graph is cached per process; keep that out of other tests."""
     demo.nordic44_graph.cache_clear()
     demo.microgrid_graph.cache_clear()
+    demo.svedala_graph.cache_clear()
     yield
     demo.nordic44_graph.cache_clear()
     demo.microgrid_graph.cache_clear()
+    demo.svedala_graph.cache_clear()
 
 
 @pytest.fixture
@@ -342,3 +344,134 @@ def test_the_prewarm_entry_point_fetches_microgrid_too(
 
     assert fetched == [True]
     assert "MicroGrid" in capsys.readouterr().out
+
+
+# ======================================================
+# Svedala
+# ======================================================
+
+NC = "https://cim4.eu/ns/nc#"
+
+
+@pytest.fixture
+def fake_svedala(monkeypatch, fake_corpus, tmp_path):
+    """Stand in for Svedala: the fake grid plus one Network Code dataset."""
+    grid, _ontology = fake_corpus
+    network_code = tmp_path / "Svedala_CO.xml"
+    network_code.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:cim="https://cim.ucaiug.io/ns#" xmlns:nc="{NC}">
+    <nc:OrdinaryContingency rdf:ID="_contingency1">
+        <cim:IdentifiedObject.name>LOSS-OF-LINE</cim:IdentifiedObject.name>
+    </nc:OrdinaryContingency>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
+    vocabulary = tmp_path / "Contingency-AP-Voc-RDFS2020.rdf"
+    vocabulary.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <rdf:Description rdf:about="{NC}OrdinaryContingency">
+        <rdfs:subClassOf rdf:resource="{NC}Contingency"/>
+    </rdf:Description>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        demo._corpora, "svedala_files", lambda *a, **k: [grid, network_code]
+    )
+    monkeypatch.setattr(demo._corpora, "ncp_rdfs_files", lambda *a, **k: [vocabulary])
+    monkeypatch.setattr(demo._corpora, "profile_descriptor_files", lambda *a, **k: [])
+    return grid, network_code, vocabulary
+
+
+def test_loading_svedala_returns_a_wired_repository(fake_svedala):
+    repo = demo.load_svedala()
+
+    assert isinstance(repo, CIMRepository)
+    assert repo.default_namespace == CIM
+    assert repo.query(L.ACLineSegments).count() == 1
+
+
+def test_svedala_network_codes_are_queried_in_their_namespace(fake_svedala):
+    repo = demo.load_svedala()
+
+    contingencies = repo.query(L.OrdinaryContingencys, namespace=demo.NC).all()
+
+    assert [c.name for c in contingencies] == ["LOSS-OF-LINE"]
+    assert demo.CIM_NC == "https://cim.ucaiug.io/ns#"
+
+
+def test_the_svedala_ontology_takes_in_the_network_code_vocabularies(fake_svedala):
+    with_ontology = demo.svedala_graph()
+    without = demo.svedala_graph(ontology=False)
+
+    subclass = URIRef("http://www.w3.org/2000/01/rdf-schema#subClassOf")
+    assert (URIRef(f"{NC}OrdinaryContingency"), subclass, None) in with_ontology
+    assert (URIRef(f"{NC}OrdinaryContingency"), subclass, None) not in without
+
+
+def test_a_fresh_svedala_repository_does_not_share_edits(fake_svedala):
+    first = demo.load_svedala()
+    first.query(L.ACLineSegments).first().name = "EDITED"
+    first.commit()
+
+    second = demo.load_svedala()
+
+    assert second.query(L.ACLineSegments).where(F.name == "EDITED").count() == 0
+
+
+def test_the_svedala_parse_is_reused_across_calls(fake_svedala):
+    demo.load_svedala()
+    demo.load_svedala()
+
+    assert demo.svedala_graph.cache_info().misses == 1
+
+
+def test_the_svedala_profile_files_are_everything_an_export_needs(fake_svedala):
+    _grid, _network_code, vocabulary = fake_svedala
+
+    files = demo.svedala_profile_files()
+
+    assert vocabulary in files
+    assert any(path.name == "Equipment-AP.rdf" for path in files)
+
+
+def test_an_unavailable_svedala_says_how_to_pre_warm(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise CorpusUnavailable("no network")
+
+    monkeypatch.setattr(demo._corpora, "svedala_files", unavailable)
+
+    with pytest.raises(CorpusUnavailable, match=r"python -m lazycim.demo"):
+        demo.svedala_files()
+
+
+def test_describe_states_the_svedala_licence(fake_corpus):
+    text = demo.describe()
+
+    assert "Svedala" in text
+    assert "CC BY-SA 4.0" in text
+    assert demo._corpora.SVEDALA_REF[:12] in text
+
+
+def test_the_prewarm_entry_point_fetches_svedala_too(monkeypatch, fake_svedala, capsys):
+    fetched = []
+    monkeypatch.setattr(
+        demo._corpora, "svedala_files", lambda *a, **k: fetched.append("grid") or []
+    )
+    monkeypatch.setattr(
+        demo._corpora, "ncp_rdfs_files", lambda *a, **k: fetched.append("ncp") or []
+    )
+    monkeypatch.setattr(
+        demo._corpora,
+        "profile_descriptor_files",
+        lambda *a, **k: fetched.append("prof") or [],
+    )
+
+    demo._main()
+
+    assert fetched == ["grid", "ncp", "prof"]
+    assert "Svedala" in capsys.readouterr().out

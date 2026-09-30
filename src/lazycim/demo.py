@@ -1,6 +1,6 @@
 """Ready-made CIM models for trying LazyCIM out.
 
-Three models, for three situations:
+Four models, for four situations:
 
 :func:`load_toy`
     A handful of triples built in Python. No network, no cache, instant. Enough
@@ -15,13 +15,21 @@ Three models, for three situations:
     the boundary set it depends on. Small, written by a different tool than
     Nordic44, and checked by ENTSO-E's own SHACL shapes.
 
+:func:`load_svedala`
+    ENTSO-E's ReliCapGrid model Svedala: a CGMES 3.0 grid *and* the Network
+    Code datasets that point into it -- contingencies, remedial actions,
+    assessed elements, schedules. The Network Code classes live in their own
+    namespaces, :data:`NC` and :data:`CIM_NC`.
+
 Licensing
 ---------
 Nothing is bundled in the wheel. Nordic44 is downloaded on first use into a
 per-user cache (see :func:`cache_dir`) and is licensed **CC BY-NC-SA 4.0** by
 Statnett SF: non-commercial use only, with attribution and share-alike.
 MicroGrid is owned by ENTSO-E and provided "as is"; any use must reference
-ENTSO-E. The ENTSO-E CGMES RDFS profiles are Apache-2.0. :func:`describe` prints the full
+ENTSO-E. Svedala is licensed **CC BY-SA 4.0**, with the intellectual property
+rights remaining with ENTSO-E; any use must reference ENTSO-E. The ENTSO-E
+CGMES and Network Code profiles are Apache-2.0. :func:`describe` prints the full
 provenance, and the first download logs a warning naming the licence.
 
 Run ``python -m lazycim.demo`` to populate the cache ahead of time, which is
@@ -60,12 +68,15 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CIM100",
+    "CIM_NC",
+    "NC",
     "CorpusUnavailable",
     "cache_dir",
     "cgmes_profile_files",
     "describe",
     "load_microgrid",
     "load_nordic44",
+    "load_svedala",
     "load_toy",
     "microgrid_backend",
     "microgrid_files",
@@ -73,11 +84,22 @@ __all__ = [
     "nordic44_backend",
     "nordic44_files",
     "nordic44_graph",
+    "svedala_backend",
+    "svedala_files",
+    "svedala_graph",
+    "svedala_profile_files",
     "toy_graph",
 ]
 
-#: The CIM namespace both demo models use.
+#: The CIM namespace the grid models use.
 CIM100 = "http://iec.ch/TC57/CIM100#"
+
+#: The namespaces of Svedala's Network Code datasets. Most of their classes --
+#: ``OrdinaryContingency``, ``AssessedElement``, ``TopologyAction`` -- are in
+#: :data:`NC`; the ones shared with CIM itself, such as
+#: ``ContingencyEquipment``, are in :data:`CIM_NC`.
+NC = "https://cim4.eu/ns/nc#"
+CIM_NC = "https://cim.ucaiug.io/ns#"
 
 XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 XSD_FLOAT = "http://www.w3.org/2001/XMLSchema#float"
@@ -139,6 +161,41 @@ def cgmes_profile_files() -> list[Path]:
         When the files are neither cached nor downloadable.
     """
     return _with_hint(_corpora.cgmes_rdfs_files, files=_corpora.CGMES_DEMO_FILES)
+
+
+def svedala_files() -> list[Path]:
+    """The Svedala CIM/XML files, downloading them if needed.
+
+    The grid's EQ, SSH, TP and SV, the boundary and common data they depend
+    on, then the Network Code datasets.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the files are neither cached nor downloadable.
+    """
+    return _with_hint(_corpora.svedala_files)
+
+
+def svedala_profile_files() -> list[Path]:
+    """Every profile file Svedala needs: CGMES and Network Code vocabularies,
+    and the W3C DX-PROF descriptors that tie each Network Code file to its
+    vocabulary.
+
+    Pass these as ``ontology=`` to
+    :class:`~lazycim.backends.kgraphpy.KGraphPyBackend` to export Svedala
+    back as its own files.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the files are neither cached nor downloadable.
+    """
+    return [
+        *cgmes_profile_files(),
+        *_with_hint(_corpora.ncp_rdfs_files),
+        *_with_hint(_corpora.profile_descriptor_files),
+    ]
 
 
 def _with_hint(function, **kwargs):
@@ -360,6 +417,111 @@ def load_microgrid(
     """
     repository_kwargs.setdefault("default_namespace", CIM100)
     backend = microgrid_backend(ontology=ontology, fresh=fresh)
+
+    return CIMRepository(backend, **repository_kwargs)
+
+
+# ======================================================
+# Svedala
+# ======================================================
+
+
+@cache
+def _parse_svedala(ontology: bool) -> Graph:
+    backend = InMemoryGraphBackend("svedala")
+    backend.load(*svedala_files(), format="xml")
+
+    if ontology:
+        backend.load(*cgmes_profile_files(), format="xml")
+        backend.load(*_with_hint(_corpora.ncp_rdfs_files), format="xml")
+
+    return backend.graph
+
+
+def svedala_graph(ontology: bool = True) -> Graph:
+    """The parsed Svedala graph, with the CGMES and Network Code vocabularies.
+
+    Memoised like :func:`nordic44_graph`, and read-only for the same reason:
+    callers who intend to write should go through :func:`svedala_backend`.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES and Network Code RDFS profiles in.
+    """
+    return _parse_svedala(bool(ontology))
+
+
+svedala_graph.cache_clear = _parse_svedala.cache_clear
+svedala_graph.cache_info = _parse_svedala.cache_info
+
+
+def svedala_backend(
+    *,
+    ontology: bool = True,
+    fresh: bool = True,
+) -> InMemoryGraphBackend:
+    """A backend over the Svedala demo model.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES and Network Code RDFS profiles in.
+    fresh : bool
+        Copy the memoised graph, so writes cannot leak into another caller's
+        model. ``False`` shares it, which is faster but only safe for reading.
+    """
+    return _backend_over("svedala", svedala_graph(ontology), fresh=fresh)
+
+
+def load_svedala(
+    *,
+    ontology: bool = True,
+    fresh: bool = True,
+    **repository_kwargs: Any,
+) -> CIMRepository:
+    """A repository over ENTSO-E's Svedala model, grid and Network Codes.
+
+    Grid classes are in the default namespace, :data:`CIM100`. Network Code
+    classes are queried in their own: ``repo.query(L.OrdinaryContingencys,
+    namespace=NC)``. References between the two resolve as any other, so a
+    ``ContingencyEquipment.Equipment`` is the grid's own line or transformer.
+
+    To export it back as its own files, load :func:`svedala_files` through
+    :class:`~lazycim.backends.kgraphpy.KGraphPyBackend`, with
+    :func:`svedala_profile_files` as its ontology.
+
+    Parameters
+    ----------
+    ontology : bool
+        Whether to merge the CGMES and Network Code RDFS profiles in.
+    fresh : bool
+        Give this repository its own copy of the graph, so edits stay local to
+        it.
+    **repository_kwargs : Any
+        Passed to :class:`~lazycim.repository.CIMRepository`.
+
+    Returns
+    -------
+    CIMRepository
+        A repository whose default namespace is :data:`CIM100`.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the corpus is neither cached nor downloadable. The message names
+        the command that fills the cache.
+
+    Examples
+    --------
+    >>> repo = load_svedala()                           # doctest: +SKIP
+    >>> repo.query(L.ACLineSegments).count()            # doctest: +SKIP
+    97
+    >>> repo.query(L.OrdinaryContingencys, namespace=NC).count()  # doctest: +SKIP
+    89
+    """
+    repository_kwargs.setdefault("default_namespace", CIM100)
+    backend = svedala_backend(ontology=ontology, fresh=fresh)
 
     return CIMRepository(backend, **repository_kwargs)
 
@@ -623,11 +785,27 @@ def describe() -> str:
         f"  Terms:       {_corpora.MICROGRID_TERMS}.",
         "  Note:        not redistributed with LazyCIM; downloaded on first use.",
         "",
+        "Svedala grid and Network Code model (lazycim.demo.load_svedala)",
+        f"  Source:      github.com/{_corpora.SVEDALA_REPO}",
+        f"  Revision:    {_corpora.SVEDALA_REF[:12]}",
+        f"  Licence:     {_corpora.SVEDALA_LICENSE}",
+        f"               {_corpora.SVEDALA_LICENSE_URL}",
+        f"  Attribution: {_corpora.SVEDALA_ATTRIBUTION}",
+        f"  Terms:       {_corpora.SVEDALA_TERMS}.",
+        "  Note:        share-alike. Not redistributed with LazyCIM; downloaded",
+        "               on first use.",
+        "",
         "ENTSO-E CGMES RDFS profiles",
         f"  Source:      github.com/{_corpora.CGMES_REPO}",
         f"  Revision:    {_corpora.CGMES_REF[:12]}",
         f"  Licence:     {_corpora.CGMES_LICENSE}",
         f"  Profiles:    {len(_corpora.CGMES_DEMO_FILES)}, including Operation",
+        "",
+        "ENTSO-E Network Code profiles and DX-PROF descriptors",
+        f"  Source:      github.com/{_corpora.CGMES_REPO}",
+        f"  Revision:    {_corpora.CGMES_REF[:12]}",
+        f"  Licence:     {_corpora.CGMES_LICENSE}",
+        f"  Profiles:    {len(_corpora.NCP_RDFS_FILES)}",
         "",
         f"Cache:         {directory}",
         "  Move it with LAZYCIM_DATA_DIR; set LAZYCIM_DOWNLOAD=0 to use only",
@@ -641,6 +819,9 @@ def _main() -> None:
     nordic44_files()
     microgrid_files()
     cgmes_profile_files()
+    svedala_files()
+    _with_hint(_corpora.ncp_rdfs_files)
+    _with_hint(_corpora.profile_descriptor_files)
     print(describe())
 
 
