@@ -19,6 +19,9 @@ for name in ("CIMRepository", "CIMQuery", "F", "L", "InMemoryGraphBackend"):
 | `F` | The filter builder | [Filters](expressions.md) |
 | `L` | Class tokens for `repo.query()` | [Objects and collections](lazy.md) |
 | `LazyObject`, `LazyList` | Deferred references | [Objects and collections](lazy.md) |
+| `CachePolicy`, `CIMField` | How long loaded fields stay cached | [Cache expiry](cache.md) |
+| `ProfileIndex` | Which CGMES profile declares a predicate | [Cache expiry](cache.md) |
+| `ObjectDeletedError` | Reading an object the store deleted | [Cache expiry](cache.md) |
 | `DynamicCIMObject` | The base of every generated class | [Models](models.md) |
 | `DynamicModelFactory` | Builds those classes | [Models](models.md) |
 | `InMemoryGraphBackend` | File and in-memory store | [Backends](backends.md) |

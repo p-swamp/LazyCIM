@@ -84,8 +84,11 @@ which is why it never materialises anything.
 
 ### 4. Loading the instances
 
-`from_uris()` skips whatever is already cached, then fetches the rest in
-batches of `batch_size` (200 by default). **Two queries per batch:**
+`from_uris()` skips whatever is already cached and still fresh, then fetches the
+rest in batches of `batch_size` (200 by default). Cached objects whose fields
+expired under the [cache policy](../guide/caching.md) ride in the same batches
+as the missing ones and are refreshed in place rather than rebuilt; without a
+policy nothing is ever expired. **Two queries per batch:**
 
 ```sparql
 SELECT ?s ?p ?o WHERE {

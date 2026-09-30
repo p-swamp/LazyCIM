@@ -131,6 +131,7 @@ nav:
       - Exporting: guide/exporting.md
       - Simulator models: guide/simulation.md
       - Performance: guide/performance.md
+      - Live data and cache expiry: guide/caching.md
       - Troubleshooting: guide/troubleshooting.md
   - Internals:
       - Architecture: internals/architecture.md
@@ -150,6 +151,7 @@ nav:
       - Filters: api/expressions.md
       - Objects and collections: api/lazy.md
       - Collection methods: api/extensions.md
+      - Cache expiry: api/cache.md
       - Models: api/models.md
       - Backends: api/backends.md
       - Demo data: api/demo.md

@@ -77,6 +77,37 @@ Basic auth is used only when both a username and a password are given.
 | Writes | yes, batched |
 | Persistence | the store's |
 
+### Vocabularies for cache expiry { #vocabularies-for-cache-expiry }
+
+A GraphDB repository is usually a live store, which is what
+[cache expiry](caching.md) is for. Rules such as `{"SV": 1}` need to know which
+profile declares each predicate, and a store only knows that if **each CGMES
+vocabulary sits in a named graph of its own**. Merged into the default graph,
+nothing records which file declared what.
+
+Load each RDFS file into its own graph, for example with SPARQL Update:
+
+```sparql
+LOAD <file:///data/61970-600-2_StateVariables-AP-Voc-RDFS2020.rdf>
+    INTO GRAPH <urn:vocabulary:SV>
+```
+
+The graph names do not matter; each graph's `owl:Ontology` node names its
+profile. Instance data can stay in the default graph. GraphDB answers queries
+over all graphs, so schema discovery still sees the vocabularies.
+
+If the vocabularies are already merged, give the policy an index built from the
+files instead:
+
+```py
+from lazycim import CachePolicy, ProfileIndex
+
+policy = CachePolicy.cgmes_realtime(
+    profile_index=ProfileIndex.from_files(*rdfs_files),
+)
+repo = CIMRepository(backend, default_namespace=CIM, cache_policy=policy)
+```
+
 ## kgraphpy { #kgraphpy }
 
 `KGraphPyBackend` also loads CIM/XML files, through

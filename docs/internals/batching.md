@@ -27,6 +27,16 @@ forward and reverse. See [The read path](read-path.md#4-loading-the-instances).
 The default is chosen to keep a `VALUES` block inside the request-size limits
 of typical SPARQL endpoints.
 
+### Refreshing expired objects
+
+Expiry reuses the same two queries. `prefetch` splits what it is given into
+missing and expired objects and loads both with one fetch, counted as
+`instance` queries, or `refresh` when nothing was missing. Objects fetched
+together remember it. When one of them is read after its field expired, the
+others whose same field expired are refreshed with it, so a loop over a result
+list costs one batch rather than one refetch per object. See
+[Live data and cache expiry](../guide/caching.md#batches-not-one-query-per-object).
+
 ### Schema discovery
 
 One query for an entire inheritance chain rather than one per class. A CGMES
