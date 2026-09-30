@@ -409,3 +409,113 @@ def test_the_conformity_shape_sets_can_be_fetched(downloads, tmp_path, profile):
 
     assert path.name == _corpora.CGMES_SHACL_FILES[profile]
     assert path.name.endswith("SHACL.ttl")
+
+
+# ======================================================
+# Svedala (ReliCapGrid)
+# ======================================================
+
+
+def test_svedala_files_are_cached_under_the_pinned_revision(downloads, tmp_path):
+    from lazycim._corpora import svedala_files
+
+    paths = svedala_files(tmp_path)
+
+    assert [path.name for path in paths] == [
+        name.rsplit("/", 1)[-1] for name in _corpora.SVEDALA_FILES
+    ]
+    assert all(path.exists() for path in paths)
+    assert all(_corpora.SVEDALA_REF[:12] in path.parts for path in paths)
+    assert all(
+        f"/entsoe/relicapgrid/{_corpora.SVEDALA_REF}/Instance/" in url
+        for url in downloads.calls
+    )
+
+
+def test_svedala_is_its_grid_its_network_codes_and_what_they_depend_on():
+    folders = {name.rsplit("/", 2)[0] for name in _corpora.SVEDALA_FILES}
+    names = [name.rsplit("/", 1)[-1] for name in _corpora.SVEDALA_FILES]
+
+    assert folders == {
+        "Instance/Svedala/Grid",
+        "Instance/Svedala/NetworkCode",
+        "Instance/boundaryData/Grid",
+        "Instance/commonData/Grid",
+        "Instance/commonData/NetworkCode",
+    }
+    grid = sorted(n.split("_")[-2] for n in names if n.startswith("20220615T2230Z"))
+    assert grid == ["EQ", "SSH", "SV", "TP"]
+    network_codes = {
+        n.removesuffix(".xml").split("_", 1)[-1]
+        for n in names
+        if n.startswith("Svedala_")
+    }
+    assert {"AE", "AS", "CO", "ER", "RA", "SIS", "SSI"} <= network_codes
+
+
+def test_the_svedala_licence_is_announced_before_downloading(
+    downloads, tmp_path, announcements
+):
+    from lazycim._corpora import svedala_files
+
+    svedala_files(tmp_path)
+
+    assert len(announcements) == 1
+    assert "CC BY-SA 4.0" in announcements[0]
+    assert "ENTSO-E" in announcements[0]
+
+
+def test_a_cached_svedala_is_not_announced(downloads, tmp_path, announcements):
+    from lazycim._corpora import svedala_files
+
+    svedala_files(tmp_path)
+    announcements.clear()
+
+    svedala_files(tmp_path)
+
+    assert announcements == []
+
+
+def test_the_network_code_vocabularies_come_from_the_pinned_library(
+    downloads, tmp_path
+):
+    from lazycim._corpora import ncp_rdfs_files
+
+    paths = ncp_rdfs_files(tmp_path)
+
+    assert {path.name for path in paths} >= {
+        "Contingency-AP-Voc-RDFS2020.rdf",
+        "RemedialAction-AP-Voc-RDFS2020.rdf",
+        "AssessedElement-AP-Voc-RDFS2020.rdf",
+    }
+    assert all(f"/{_corpora.CGMES_REF}/NCP/RDFS/" in url for url in downloads.calls)
+
+
+def test_the_profile_descriptors_cover_both_families(downloads, tmp_path):
+    from lazycim._corpora import profile_descriptor_files
+
+    paths = profile_descriptor_files(tmp_path)
+
+    names = {path.name for path in paths}
+    assert "CGMES-EQ-PROF.rdf" in names
+    assert "Contingency-AP-RDFS2020.rdf" in names
+    assert any("/CGMES/PROF/" in url for url in downloads.calls)
+    assert any("/NCP/PROF/" in url for url in downloads.calls)
+
+
+def test_network_code_shapes_are_fetched_by_key(downloads, tmp_path):
+    from lazycim._corpora import ncp_shacl_file
+
+    path = ncp_shacl_file("contingency_simple", tmp_path)
+
+    assert path.name == "Contingency-AP-Con-Simple-SHACL.ttl"
+    assert downloads.calls[-1].endswith(
+        "/NCP/SHACL/Contingency-AP-Con-Simple-SHACL.ttl"
+    )
+
+
+def test_an_unknown_network_code_shape_set_is_refused(tmp_path):
+    from lazycim._corpora import ncp_shacl_file
+
+    with pytest.raises(ValueError, match="Unknown NCP SHACL"):
+        ncp_shacl_file("nonsense", tmp_path)

@@ -80,6 +80,53 @@ MICROGRID_ATTRIBUTION = (
 )
 
 # ======================================================
+# Svedala instance model (ReliCapGrid)
+# ======================================================
+
+#: ENTSO-E's ReliCapGrid synthetic test configuration, branch
+#: ``cgmes-3.0_ncp-2.5_tc-2.0``. Svedala is its one TSO with both a CGMES 3.0
+#: grid and a full set of Network Code datasets pointing into it. CC BY-SA 4.0,
+#: IPR with ENTSO-E -- never commit it.
+SVEDALA_REPO = "entsoe/relicapgrid"
+SVEDALA_REF = "f09bb340795122b43d6499e913c121bb21458859"
+SVEDALA_FILES = (
+    # The grid, and the boundaries and common data its EQ depends on.
+    "Instance/Svedala/Grid/cimxml/20220615T2230Z__Svedala_EQ_1.xml",
+    "Instance/Svedala/Grid/cimxml/20220615T2230Z_2D_Svedala_SSH_1.xml",
+    "Instance/Svedala/Grid/cimxml/20220615T2230Z_2D_Svedala_TP_1.xml",
+    "Instance/Svedala/Grid/cimxml/20220615T2230Z_2D_Svedala_SV_1.xml",
+    "Instance/boundaryData/Grid/cimxml/Boundary_Border-Svedala-Belgovia.xml",
+    "Instance/boundaryData/Grid/cimxml/Boundary_Border-Svedala-Espheim.xml",
+    "Instance/commonData/Grid/cimxml/Grid_CommonData_CGM-CD.xml",
+    # The organisations the Network Code datasets refer to.
+    "Instance/commonData/NetworkCode/cimxml/Org-NineRealms_CD.xml",
+    # The Network Code datasets. The FAP prototypes and the proposed and
+    # acceptance RAS variants -- the same schedule at other lifecycle stages --
+    # are left out.
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_AE.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_AS.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_CO.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_ER.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_RA.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_SIS.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_SSI.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala-Belgovia_CO.xml",
+    "Instance/Svedala/NetworkCode/cimxml/Svedala_RAS_Jotunheim_agreed.xml",
+)
+
+SVEDALA_LICENSE = "CC BY-SA 4.0"
+SVEDALA_LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+SVEDALA_ATTRIBUTION = (
+    "Svedala grid model package of the ReliCapGrid test configuration, ENTSO-E "
+    "(github.com/entsoe/relicapgrid), based on Svenska kraftnät's Svedala model"
+)
+#: The terms the ReliCapGrid licence states on top of CC BY-SA 4.0.
+SVEDALA_TERMS = (
+    'the intellectual property rights remain with ENTSO-E; provided "as is"; '
+    "any use shall include a reference to ENTSO-E"
+)
+
+# ======================================================
 # ENTSO-E CGMES profiles
 # ======================================================
 
@@ -133,6 +180,72 @@ CGMES_SHACL_FILES = {
     "all_profiles_solved": "61970-600-2_AllProfiles-AP-Con-Complex-SolvedMAS-SHACL.ttl",
     "identified_object": "61970-600-2_IdentifiedObjectCommon_AP-Con-Complex-SHACL.ttl",
     "header": "61970-552-Header-AP-Con-Simple-SHACL.ttl",
+}
+
+# ======================================================
+# ENTSO-E Network Code profiles
+# ======================================================
+
+#: The Network Code (NCP) vocabularies, from the same library and commit. One
+#: per profile Svedala exchanges, plus the dataset metadata its headers use.
+NCP_RDFS_PATH = "NCP/RDFS"
+NCP_RDFS_FILES = (
+    "AssessedElement-AP-Voc-RDFS2020.rdf",
+    "AvailabilitySchedule-AP-Voc-RDFS2020.rdf",
+    "Contingency-AP-Voc-RDFS2020.rdf",
+    "DatasetMetadata-AP-Voc-RDFS2020.rdf",
+    "EquipmentReliability-AP-Voc-RDFS2020.rdf",
+    "RemedialAction-AP-Voc-RDFS2020.rdf",
+    "RemedialActionSchedule-AP-Voc-RDFS2020.rdf",
+    "StateInstructionSchedule-AP-Voc-RDFS2020.rdf",
+    "SteadyStateInstruction-AP-Voc-RDFS2020.rdf",
+)
+
+#: The per-profile Network Code shapes. DatasetMetadata's shapes are left out:
+#: at this commit they use a prefix (dcatcim:) they never declare, and do not
+#: parse.
+NCP_SHACL_PATH = "NCP/SHACL"
+NCP_SHACL_FILES = {
+    "assessed_element_simple": "AssessedElement-AP-Con-Simple-SHACL.ttl",
+    "availability_schedule_simple": "AvailabilitySchedule-AP-Con-Simple-SHACL.ttl",
+    "contingency_simple": "Contingency-AP-Con-Simple-SHACL.ttl",
+    "contingency_complex": "Contingency-AP-Con-Complex-SHACL.ttl",
+    "equipment_reliability_simple": "EquipmentReliability-AP-Con-Simple-SHACL.ttl",
+    "remedial_action_simple": "RemedialAction-AP-Con-Simple-SHACL.ttl",
+    "remedial_action_complex": "RemedialAction-AP-Con-Complex-SHACL.ttl",
+    "remedial_action_schedule_simple": (
+        "RemedialActionSchedule-AP-Con-Simple-SHACL.ttl"
+    ),
+    "state_instruction_schedule_simple": (
+        "StateInstructionSchedule-AP-Con-Simple-SHACL.ttl"
+    ),
+    "steady_state_instruction_simple": "SteadyStateInstruction-AP-Con-Simple-SHACL.ttl",
+}
+
+#: W3C DX-PROF descriptors: which vocabulary each application profile is made
+#: of. A Network Code file conforms to ``https://ap.cim4.eu/Contingency/2.3``;
+#: only its descriptor says that the vocabulary is ``https://ap-voc.cim4.eu/...``.
+PROFILE_DESCRIPTOR_FILES = {
+    "CGMES/PROF": (
+        "CGMES-EQ-PROF.rdf",
+        "CGMES-EQBD-PROF.rdf",
+        "CGMES-GL-PROF.rdf",
+        "CGMES-OP-PROF.rdf",
+        "CGMES-SSH-PROF.rdf",
+        "CGMES-SV-PROF.rdf",
+        "CGMES-TP-PROF.rdf",
+    ),
+    "NCP/PROF": (
+        "AssessedElement-AP-RDFS2020.rdf",
+        "AvailabilitySchedule-AP-RDFS2020.rdf",
+        "Contingency-AP-RDFS2020.rdf",
+        "DatasetMetadata-AP-RDFS2020.rdf",
+        "EquipmentReliability-AP-RDFS2020.rdf",
+        "RemedialAction-AP-RDFS2020.rdf",
+        "RemedialActionSchedule-AP-RDFS2020.rdf",
+        "StateInstructionSchedule-AP-RDFS2020.rdf",
+        "SteadyStateInstruction-AP-RDFS2020.rdf",
+    ),
 }
 
 # ======================================================
@@ -272,6 +385,14 @@ def _microgrid_notice(directory: Path) -> str:
     )
 
 
+def _svedala_notice(directory: Path) -> str:
+    return (
+        f"Downloading the Svedala demo model into {directory}. It is the "
+        f"{SVEDALA_ATTRIBUTION}, licensed {SVEDALA_LICENSE} ({SVEDALA_LICENSE_URL}): "
+        f"attribution and share-alike; {SVEDALA_TERMS}."
+    )
+
+
 def _resolve(cache_dir: Path | None, name: str, ref: str) -> Path:
     base = default_cache_dir() if cache_dir is None else Path(cache_dir)
     return base / name / ref[:12]
@@ -328,6 +449,67 @@ def microgrid_files(cache_dir: Path | None = None) -> list[Path]:
         fetch(MICROGRID_REPO, MICROGRID_REF, f"{MICROGRID_PATH}/{folder}", name, target)
         for (folder, name), target in zip(sources, targets, strict=True)
     ]
+
+
+def svedala_files(cache_dir: Path | None = None) -> list[Path]:
+    """Return the cached Svedala CIM/XML files, downloading if needed.
+
+    The grid's EQ, SSH, TP and SV, the boundary and common data they depend
+    on, then the Network Code datasets, in :data:`SVEDALA_FILES` order.
+    """
+    directory = _resolve(cache_dir, "svedala", SVEDALA_REF)
+    sources = [name.rsplit("/", 1) for name in SVEDALA_FILES]
+    targets = [directory / name for _folder, name in sources]
+
+    missing = any(not _is_cached(target) for target in targets)
+    if missing and downloads_allowed():
+        _announce_once("svedala", _svedala_notice(directory))
+
+    return [
+        fetch(SVEDALA_REPO, SVEDALA_REF, folder, name, target)
+        for (folder, name), target in zip(sources, targets, strict=True)
+    ]
+
+
+def ncp_rdfs_files(cache_dir: Path | None = None) -> list[Path]:
+    """Return the cached ENTSO-E Network Code vocabularies, downloading if needed."""
+    directory = _resolve(cache_dir, "ncp-rdfs", CGMES_REF)
+    return [
+        fetch(CGMES_REPO, CGMES_REF, NCP_RDFS_PATH, name, directory / name)
+        for name in NCP_RDFS_FILES
+    ]
+
+
+def profile_descriptor_files(cache_dir: Path | None = None) -> list[Path]:
+    """Return the cached W3C DX-PROF descriptors, CGMES then NCP."""
+    directory = _resolve(cache_dir, "prof", CGMES_REF)
+    return [
+        fetch(CGMES_REPO, CGMES_REF, folder, name, directory / name)
+        for folder, names in PROFILE_DESCRIPTOR_FILES.items()
+        for name in names
+    ]
+
+
+def ncp_shacl_file(profile: str, cache_dir: Path | None = None) -> Path:
+    """Return the cached SHACL shapes for one Network Code profile.
+
+    Parameters
+    ----------
+    profile : str
+        A key of :data:`NCP_SHACL_FILES`, for example ``"contingency_simple"``.
+    cache_dir : Path | None
+        Where to cache it; the user cache directory when ``None``.
+    """
+    try:
+        name = NCP_SHACL_FILES[profile]
+    except KeyError:
+        raise ValueError(
+            f"Unknown NCP SHACL profile {profile!r}; "
+            f"expected one of {sorted(NCP_SHACL_FILES)}"
+        ) from None
+
+    directory = _resolve(cache_dir, "ncp-shacl", CGMES_REF)
+    return fetch(CGMES_REPO, CGMES_REF, NCP_SHACL_PATH, name, directory / name)
 
 
 def cgmes_rdfs_files(
