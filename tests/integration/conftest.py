@@ -14,12 +14,14 @@ import pytest
 from rdflib import BNode, Graph, Namespace
 
 from lazycim import CIMRepository
+from lazycim._corpora import NCP_SHACL_FILES
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.corpora import (
     CorpusUnavailable,
     cgmes_rdfs_files,
     cgmes_shacl_file,
+    ncp_shacl_file,
     nordic44_files,
     nordic44_profile_file,
 )
@@ -173,7 +175,7 @@ def verify_files(shacl_context):
 
     The files are loaded by KGVerifyPy's own ``DataHandler`` from disk, typed
     from the CIM JSON-LD context, then validated against one ENTSO-E shape set
-    (a key of ``CGMES_SHACL_FILES``).
+    (a key of ``CGMES_SHACL_FILES`` or ``NCP_SHACL_FILES``).
     """
     pytest.importorskip("kgverifypy", reason="needs the 'validation' extra")
     from kgverifypy.data_handler import DataHandler
@@ -184,10 +186,11 @@ def verify_files(shacl_context):
 
     def _shapes(key: str) -> Graph:
         if key not in shape_cache:
+            fetch = ncp_shacl_file if key in NCP_SHACL_FILES else cgmes_shacl_file
             try:
-                path = cgmes_shacl_file(key)
+                path = fetch(key)
             except CorpusUnavailable as error:
-                pytest.skip(f"CGMES SHACL shapes unavailable: {error}")
+                pytest.skip(f"SHACL shapes unavailable: {error}")
             shapes = Graph()
             shapes.parse(str(path), format="turtle")
             shape_cache[key] = shapes

@@ -56,3 +56,22 @@ def cgmes_rdfs_files() -> list[Path]:
 def cgmes_shacl_file(profile: str) -> Path:
     """Return the cached SHACL shapes for one CGMES profile, downloading if needed."""
     return _corpora.cgmes_shacl_file(profile, CACHE_DIR)
+
+
+def svedala_files() -> list[Path]:
+    """Return the cached Svedala grid and Network Code files, downloading if needed."""
+    return _corpora.svedala_files(CACHE_DIR)
+
+
+def svedala_profile_files() -> list[Path]:
+    """Every vocabulary and DX-PROF descriptor Svedala needs, from the cache."""
+    return [
+        *_corpora.cgmes_rdfs_files(CACHE_DIR, _corpora.CGMES_DEMO_FILES),
+        *_corpora.ncp_rdfs_files(CACHE_DIR),
+        *_corpora.profile_descriptor_files(CACHE_DIR),
+    ]
+
+
+def ncp_shacl_file(profile: str) -> Path:
+    """Return the cached SHACL shapes for one Network Code profile."""
+    return _corpora.ncp_shacl_file(profile, CACHE_DIR)
