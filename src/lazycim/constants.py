@@ -37,6 +37,29 @@ MD_VERSION: Final[str] = f"{MD_NS}Model.version"
 MD_SUPERSEDES: Final[str] = f"{MD_NS}Model.Supersedes"
 MD_DEPENDENT_ON: Final[str] = f"{MD_NS}Model.DependentOn"
 
+# The W3C header a Network Code file opens with instead: a DCAT dataset,
+# described in Dublin Core. ENTSO-E's header example names dcat:previousVersion
+# as the replacement for md:Model.Supersedes.
+DCAT_NS: Final[str] = "http://www.w3.org/ns/dcat#"
+DCTERMS_NS: Final[str] = "http://purl.org/dc/terms/"
+DCAT_DATASET: Final[str] = f"{DCAT_NS}Dataset"
+DCAT_VERSION: Final[str] = f"{DCAT_NS}version"
+DCAT_PREVIOUS_VERSION: Final[str] = f"{DCAT_NS}previousVersion"
+DCTERMS_CONFORMS_TO: Final[str] = f"{DCTERMS_NS}conformsTo"
+DCTERMS_ISSUED: Final[str] = f"{DCTERMS_NS}issued"
+DCTERMS_DESCRIPTION: Final[str] = f"{DCTERMS_NS}description"
+DCTERMS_REQUIRES: Final[str] = f"{DCTERMS_NS}requires"
+DCTERMS_REFERENCES: Final[str] = f"{DCTERMS_NS}references"
+
+# W3C DX-PROF: how a profile names the vocabulary and constraints it is made of.
+PROF_NS: Final[str] = "http://www.w3.org/ns/dx/prof/"
+PROF_PROFILE: Final[str] = f"{PROF_NS}Profile"
+PROF_HAS_RESOURCE: Final[str] = f"{PROF_NS}hasResource"
+PROF_HAS_ROLE: Final[str] = f"{PROF_NS}hasRole"
+PROF_HAS_ARTIFACT: Final[str] = f"{PROF_NS}hasArtifact"
+PROF_ROLE_VOCABULARY: Final[str] = f"{PROF_NS}role/vocabulary"
+OWL_PRIOR_VERSION: Final[str] = "http://www.w3.org/2002/07/owl#priorVersion"
+
 XSD_TYPE_MAP: Final[dict[str, type]] = {
     "http://www.w3.org/2001/XMLSchema#string": str,
     "http://www.w3.org/2001/XMLSchema#boolean": bool,
