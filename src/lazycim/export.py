@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,7 +41,13 @@ from lazycim.constants import (
     MD_SUPERSEDES,
     MD_VERSION,
     OWL_ONTOLOGY,
+    OWL_PRIOR_VERSION,
     OWL_VERSION_IRI,
+    PROF_HAS_ARTIFACT,
+    PROF_HAS_RESOURCE,
+    PROF_HAS_ROLE,
+    PROF_PROFILE,
+    PROF_ROLE_VOCABULARY,
     RDF_PROPERTY,
     RDF_TYPE,
     RDFS_CLASS,
@@ -186,6 +193,11 @@ class SourceFile:
         what ties data to the vocabulary that declares it.
     keyword : str | None
         A vocabulary's short profile name (``dcat:keyword``), such as ``"EQ"``.
+    profile_vocabularies : Mapping[str, frozenset[str]]
+        For a W3C DX-PROF descriptor: each IRI that names one of its profiles
+        -- the profile, its ``owl:versionIRI``, its ``owl:priorVersion`` --
+        with the vocabularies the profile is made of, each given both as its
+        resource IRI and as its artifact's file name. Empty for anything else.
     qualifier : {"underscore", "urn"}
         How the file wrote identifiers: ``_x``/``#_x`` or ``urn:uuid:x``. The
         parser normalises both to ``urn:uuid:x``, so this is the only record of
@@ -202,6 +214,7 @@ class SourceFile:
     header: Graph = field(default_factory=Graph)
     profiles: frozenset[str] = frozenset()
     keyword: str | None = None
+    profile_vocabularies: Mapping[str, frozenset[str]] = field(default_factory=dict)
     qualifier: Qualifier = "underscore"
     sha256: str = ""
 
@@ -212,6 +225,10 @@ def vocabulary_source(path: str | Path) -> SourceFile:
     A CGMES vocabulary states its short name (``dcat:keyword``) and the
     versioned IRI instance headers conform to (``owl:versionIRI``). A file
     without them is still recorded; it simply cannot claim any data.
+
+    A W3C DX-PROF descriptor is read the same way, and records which
+    vocabulary each of its profiles is made of (``prof:hasResource`` with
+    ``prof:hasRole role:vocabulary``).
 
     Parameters
     ----------
@@ -241,8 +258,37 @@ def vocabulary_source(path: str | Path) -> SourceFile:
         triples=graph,
         profiles=frozenset(profiles),
         keyword=None if keyword is None else str(keyword),
+        profile_vocabularies=_profile_vocabularies(graph),
         sha256=hashlib.sha256(data).hexdigest(),
     )
+
+
+def _profile_vocabularies(graph: Graph) -> dict[str, frozenset[str]]:
+    """Each name of each ``prof:Profile`` in ``graph``, with its vocabularies."""
+    rdf_type = URIRef(RDF_TYPE)
+    vocabulary_role = URIRef(PROF_ROLE_VOCABULARY)
+    found: dict[str, frozenset[str]] = {}
+    for profile in graph.subjects(rdf_type, URIRef(PROF_PROFILE)):
+        vocabularies: set[str] = set()
+        for resource in graph.objects(profile, URIRef(PROF_HAS_RESOURCE)):
+            if (resource, URIRef(PROF_HAS_ROLE), vocabulary_role) not in graph:
+                continue
+            vocabularies.add(str(resource))
+            for artifact in graph.objects(resource, URIRef(PROF_HAS_ARTIFACT)):
+                vocabularies.add(_file_name(str(artifact)))
+        if not vocabularies:
+            continue
+        names = {profile}
+        names.update(graph.objects(profile, URIRef(OWL_VERSION_IRI)))
+        names.update(graph.objects(profile, URIRef(OWL_PRIOR_VERSION)))
+        for name in names:
+            found[str(name)] = found.get(str(name), frozenset()) | vocabularies
+    return found
+
+
+def _file_name(reference: str) -> str:
+    """The last path segment of an artifact reference, relative or absolute."""
+    return reference.rstrip("/").rsplit("/", 1)[-1]
 
 
 class ProfileIndex:
@@ -265,6 +311,11 @@ class ProfileIndex:
     concrete : dict[str, frozenset[URIRef]]
         Classes each profile stereotypes concrete. A profile absent here states
         no stereotypes, and every class it declares counts as instantiable.
+    aliases : dict[str, frozenset[str]]
+        The vocabulary profile IRIs each application profile IRI names, from
+        the DX-PROF descriptors loaded.
+    vocabularies : frozenset[str]
+        Every vocabulary profile IRI, so that one can be named directly.
     """
 
     def __init__(
@@ -274,12 +325,19 @@ class ProfileIndex:
         keywords: dict[str, str],
         parents: dict[URIRef, frozenset[URIRef]] | None = None,
         concrete: dict[str, frozenset[URIRef]] | None = None,
+        aliases: dict[str, frozenset[str]] | None = None,
+        vocabularies: frozenset[str] | None = None,
     ) -> None:
         self._predicates = predicates
         self._classes = classes
         self._keywords = keywords
         self._parents = parents or {}
         self._concrete = concrete or {}
+        self._aliases = aliases or {}
+        self._vocabularies = (
+            frozenset(keywords) if vocabularies is None else vocabularies
+        )
+        self._resolved: dict[frozenset[str], frozenset[str]] = {}
 
     @classmethod
     def from_sources(cls, sources: Iterable[SourceFile]) -> ProfileIndex:
@@ -293,11 +351,20 @@ class ProfileIndex:
         keywords: dict[str, str] = {}
         parents: dict[URIRef, set[URIRef]] = defaultdict(set)
         concrete: dict[str, set[URIRef]] = defaultdict(set)
+        by_name: dict[str, set[str]] = defaultdict(set)
+        descriptors: list[Mapping[str, frozenset[str]]] = []
+        vocabularies: set[str] = set()
 
         rdf_type = URIRef(RDF_TYPE)
         for source in sources:
             if source.kind != "vocabulary":
                 continue
+            if source.profile_vocabularies:
+                descriptors.append(source.profile_vocabularies)
+            vocabularies.update(source.profiles)
+            for profile in source.profiles:
+                by_name[profile].add(profile)
+                by_name[source.path.name].add(profile)
             graph = source.triples
             declared_properties = set(graph.subjects(rdf_type, URIRef(RDF_PROPERTY)))
             declared_properties.update(graph.subjects(URIRef(RDFS_DOMAIN), None))
@@ -317,13 +384,42 @@ class ProfileIndex:
                 if source.keyword is not None:
                     keywords[profile] = source.keyword
 
+        # A descriptor names a vocabulary by its IRI or by its file's name;
+        # either way it resolves only to a vocabulary actually loaded.
+        aliases: dict[str, set[str]] = defaultdict(set)
+        for descriptor in descriptors:
+            for name, references in descriptor.items():
+                for reference in references:
+                    aliases[name].update(by_name.get(reference, ()))
+
         return cls(
             {key: frozenset(value) for key, value in predicates.items()},
             {key: frozenset(value) for key, value in classes.items()},
             keywords,
             {key: frozenset(value) for key, value in parents.items()},
             {key: frozenset(value) for key, value in concrete.items()},
+            {key: frozenset(value) for key, value in aliases.items() if value},
+            frozenset(vocabularies),
         )
+
+    def resolve(self, profiles: Iterable[str]) -> frozenset[str]:
+        """The vocabulary profile IRIs that ``profiles`` name.
+
+        W3C first: a DX-PROF descriptor maps an application profile -- what a
+        Network Code file conforms to -- to its vocabulary. Otherwise a profile
+        names a vocabulary by being its versionIRI, as a CGMES
+        ``md:Model.profile`` does. What names neither is ignored.
+        """
+        key = frozenset(str(profile) for profile in profiles)
+        if key not in self._resolved:
+            resolved: set[str] = set()
+            for profile in key:
+                if profile in self._aliases:
+                    resolved.update(self._aliases[profile])
+                elif profile in self._vocabularies:
+                    resolved.add(profile)
+            self._resolved[key] = frozenset(resolved)
+        return self._resolved[key]
 
     def profiles_of_predicate(self, predicate: str | URIRef) -> frozenset[str]:
         """The profile IRIs whose vocabulary declares ``predicate``."""
@@ -334,8 +430,16 @@ class ProfileIndex:
         return self._classes.get(URIRef(cls), frozenset())
 
     def keyword(self, profile: str) -> str | None:
-        """The short name of a profile IRI, or ``None`` if no vocabulary names it."""
-        return self._keywords.get(str(profile))
+        """The short name of a profile IRI, or ``None`` if no vocabulary names it.
+
+        An application profile IRI gets the keyword of the vocabulary it names.
+        """
+        if str(profile) in self._keywords:
+            return self._keywords[str(profile)]
+        for vocabulary in sorted(self.resolve({profile})):
+            if vocabulary in self._keywords:
+                return self._keywords[vocabulary]
+        return None
 
     def most_specific(
         self, classes: Iterable[str | URIRef], profile: str
@@ -553,7 +657,7 @@ def _stated_type(
     source: SourceFile, classes: set[Node], index: ProfileIndex
 ) -> URIRef | None:
     """The type ``source`` would state for a subject of ``classes``."""
-    for profile in sorted(source.profiles):
+    for profile in sorted(index.resolve(source.profiles)):
         stated = index.most_specific(classes, profile)
         if stated is not None:
             return stated
@@ -574,7 +678,9 @@ def _by_profile(
     Only an untyped subject is left to the predicate alone.
     """
     declaring = index.profiles_of_predicate(predicate)
-    candidates = [source for source in instances if source.profiles & declaring]
+    candidates = [
+        source for source in instances if index.resolve(source.profiles) & declaring
+    ]
     if not classes:
         return candidates
     return [
@@ -598,7 +704,9 @@ def _break_tie(
         return candidates
 
     def rank(source: SourceFile) -> int:
-        keywords = {index.keyword(profile) for profile in source.profiles}
+        keywords = {
+            index.keyword(profile) for profile in index.resolve(source.profiles)
+        }
         ranks = [i for i, keyword in enumerate(precedence) if keyword in keywords]
         return min(ranks, default=len(precedence))
 
@@ -779,7 +887,9 @@ def export_files(
     generated: list[SourceFile] = []
     if create_missing_profiles:
         loaded_profiles = {
-            profile for source in instances for profile in source.profiles
+            profile
+            for source in instances
+            for profile in index.resolve(source.profiles)
         }
         template = next(
             (source for source in instances if source.header_subject is not None),
@@ -882,7 +992,7 @@ def _missing_profile_path(
 ) -> Path:
     """Name a new profile file alongside the loaded exchange files."""
     for source in instances:
-        for profile in source.profiles:
+        for profile in sorted(index.resolve(source.profiles)):
             loaded_keyword = index.keyword(profile)
             suffix = f"_{loaded_keyword}" if loaded_keyword else ""
             if suffix and source.path.stem.endswith(suffix):

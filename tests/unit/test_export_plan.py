@@ -535,3 +535,44 @@ def test_the_refusal_lists_each_statement_with_the_files_it_tied_between():
         f"  urn:x:s1 urn:x:p1 {Literal('v1')!r} (candidates: a.xml, b.xml)\n"
         f"  urn:x:s2 urn:x:p2 {Literal('v2')!r} (candidates: none)"
     )
+
+
+# ======================================================
+# Network Code files
+#
+# An NC file conforms to an application profile, not to its vocabulary's IRI;
+# the DX-PROF descriptor loaded alongside is what ties the two together.
+# ======================================================
+
+
+def test_a_new_network_code_object_lands_in_the_file_of_its_profile():
+    from ..fixtures.nc_mini import CU, nc_backend
+
+    backend = nc_backend()
+    sources = backend.sources
+    index = ProfileIndex.from_sources(sources)
+    created = URIRef("urn:uuid:7a000000-0000-4000-8000-000000000002")
+    backend.graph.add((created, RDF_TYPE, URIRef(f"{CU}ContingencyEquipment")))
+    backend.graph.add(
+        (created, URIRef(f"{CU}IdentifiedObject.name"), Literal("LINE-1 again"))
+    )
+    backend.graph.add(
+        (created, URIRef(f"{CU}ContingencyEquipment.Equipment"), URIRef(LINE))
+    )
+
+    planned = {
+        source.path.name: graph
+        for source, graph in plan_export(backend.graph, sources, index).items()
+    }
+
+    assert (created, URIRef(f"{CU}ContingencyEquipment.Equipment"), URIRef(LINE)) in (
+        planned["mini_CO.xml"]
+    )
+    assert (created, RDF_TYPE, URIRef(f"{CU}ContingencyEquipment")) in planned[
+        "mini_CO.xml"
+    ]
+    assert not any(
+        (created, None, None) in planned[name]
+        for name in planned
+        if name != "mini_CO.xml"
+    )

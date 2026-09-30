@@ -22,3 +22,5 @@
 # tests, so no checkout may rewrite its line endings.
 tests/fixtures/cgmes_mini/*.xml -text
 tests/fixtures/cgmes_mini/*.rdf -text
+tests/fixtures/nc_mini/*.xml -text
+tests/fixtures/nc_mini/*.rdf -text

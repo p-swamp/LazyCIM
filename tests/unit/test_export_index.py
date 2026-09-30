@@ -28,6 +28,17 @@ from ..fixtures.cgmes_mini import (
     TP_PROFILE,
     VOCABULARY_FILES,
 )
+from ..fixtures.nc_mini import (
+    CO_APPLICATION_PROFILE,
+    CO_DESCRIPTOR,
+    CO_PRIOR_VERSION,
+    CO_PROFILE_IRI,
+    CO_VOCABULARY,
+    CO_VOCABULARY_IRI,
+    EQ_APPLICATION_PROFILE,
+    EQ_DESCRIPTOR,
+    NC_NAMESPACE_CONFORMANCE,
+)
 
 CIMS = "http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#"
 
@@ -370,3 +381,84 @@ def test_a_vocabulary_without_an_ontology_has_no_keyword(tmp_path):
 
     assert source.keyword is None
     assert source.profiles == frozenset()
+
+
+# Which vocabulary an instance file's profile names
+#
+# W3C first: a DX-PROF descriptor ties an application profile -- what a
+# Network Code file conforms to -- to the vocabulary it is made of. Without a
+# descriptor, a profile names a vocabulary only by being its versionIRI, the
+# way a CGMES md:Model.profile does.
+# ======================================================
+
+
+def nc_index(*paths) -> ProfileIndex:
+    return ProfileIndex.from_sources(vocabulary_source(path) for path in paths)
+
+
+def test_a_prof_descriptor_ties_an_application_profile_to_its_vocabulary():
+    index = nc_index(CO_VOCABULARY, CO_DESCRIPTOR)
+
+    assert index.resolve({CO_APPLICATION_PROFILE}) == {CO_VOCABULARY_IRI}
+
+
+def test_a_profile_is_found_by_its_iri_or_prior_version_too():
+    index = nc_index(CO_VOCABULARY, CO_DESCRIPTOR)
+
+    assert index.resolve({CO_PROFILE_IRI}) == {CO_VOCABULARY_IRI}
+    assert index.resolve({CO_PRIOR_VERSION}) == {CO_VOCABULARY_IRI}
+
+
+def test_a_descriptor_can_name_its_vocabulary_by_file_name():
+    # ENTSO-E's CGMES descriptors give the vocabulary resource an IRI of its
+    # own; only the artifact's file name says which RDFS document it is.
+    index = nc_index(VOCABULARY_FILES[0], EQ_DESCRIPTOR)
+
+    assert index.resolve({EQ_APPLICATION_PROFILE}) == {EQ_PROFILE}
+
+
+def test_without_a_descriptor_a_profile_names_the_vocabulary_directly():
+    index = mini_index()
+
+    assert index.resolve({EQ_PROFILE, SSH_PROFILE}) == {EQ_PROFILE, SSH_PROFILE}
+
+
+def test_a_conformance_that_names_no_vocabulary_is_ignored():
+    # NC files also "conform to" the nc namespace and CIM100; neither is a
+    # profile any vocabulary declares.
+    index = nc_index(CO_VOCABULARY, CO_DESCRIPTOR)
+
+    assert index.resolve({CO_APPLICATION_PROFILE, NC_NAMESPACE_CONFORMANCE}) == {
+        CO_VOCABULARY_IRI
+    }
+    assert index.resolve({"http://example.org/unknown/1.0"}) == frozenset()
+
+
+def test_a_descriptor_is_not_a_vocabulary_of_its_own():
+    descriptor = vocabulary_source(CO_DESCRIPTOR)
+
+    assert descriptor.kind == "vocabulary"
+    assert descriptor.profiles == frozenset()
+    assert descriptor.keyword is None
+
+
+def test_an_application_profile_has_its_vocabularys_keyword():
+    index = nc_index(CO_VOCABULARY, CO_DESCRIPTOR)
+
+    assert index.keyword(CO_APPLICATION_PROFILE) == "CO"
+    assert index.keyword(NC_NAMESPACE_CONFORMANCE) is None
+
+
+def test_a_profile_without_a_vocabulary_resource_names_nothing(tmp_path):
+    # Only the constraints resource is left: the profile names no vocabulary.
+    text = CO_DESCRIPTOR.read_text(encoding="utf-8").replace(
+        '<prof:hasResource rdf:resource="https://ap-voc.cim4.eu/Contingency/2.3"/>',
+        "",
+    )
+    descriptor = tmp_path / "constraints-only-PROF.rdf"
+    descriptor.write_text(text, encoding="utf-8")
+
+    assert vocabulary_source(descriptor).profile_vocabularies == {}
+    assert nc_index(CO_VOCABULARY, descriptor).resolve({CO_APPLICATION_PROFILE}) == (
+        frozenset()
+    )

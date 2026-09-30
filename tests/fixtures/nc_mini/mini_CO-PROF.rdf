@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:owl="http://www.w3.org/2002/07/owl#"
+         xmlns:dcat="http://www.w3.org/ns/dcat#"
+         xmlns:prof="http://www.w3.org/ns/dx/prof/"
+         xmlns:dcterms="http://purl.org/dc/terms/"
+         xml:base="http://www.w3.org/ns/dx/prof">
+  <rdf:Description rdf:about="https://ap.cim4.eu/Contingency">
+    <dcat:keyword>CO</dcat:keyword>
+    <dcterms:title>Contingency Profile (LazyCIM mini)</dcterms:title>
+    <rdf:type rdf:resource="http://www.w3.org/ns/dx/prof/Profile"/>
+    <owl:versionIRI rdf:resource="https://ap.cim4.eu/Contingency/2.3"/>
+    <owl:priorVersion rdf:resource="http://entsoe.eu/ns/CIM/Contingency-EU/2.2"/>
+    <prof:hasResource rdf:resource="https://ap-voc.cim4.eu/Contingency/2.3"/>
+    <prof:hasResource rdf:resource="https://ap-con.cim4.eu/Contingency-Simple/2.3"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://ap-voc.cim4.eu/Contingency/2.3">
+    <prof:hasRole rdf:resource="http://www.w3.org/ns/dx/prof/role/vocabulary"/>
+    <prof:hasArtifact rdf:resource="https://ap-voc.cim4.eu/Contingency/2.3/Contingency-AP-Voc-RDFS2020.rdf"/>
+    <rdf:type rdf:resource="http://www.w3.org/ns/dx/prof/ResourceDescriptor"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://ap-con.cim4.eu/Contingency-Simple/2.3">
+    <prof:hasRole rdf:resource="http://www.w3.org/ns/dx/prof/role/constraints"/>
+    <prof:hasArtifact rdf:resource="https://ap-con.cim4.eu/Contingency-Simple/2.3/Contingency-AP-Con-Simple-SHACL.ttl"/>
+    <rdf:type rdf:resource="http://www.w3.org/ns/dx/prof/ResourceDescriptor"/>
+  </rdf:Description>
+</rdf:RDF>
