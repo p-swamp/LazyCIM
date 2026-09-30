@@ -8,7 +8,7 @@ reverse-collection naming is made here, where it can be tested on plain rows.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from lazycim._names import local_name, pluralize, property_name
@@ -55,6 +55,8 @@ class ForwardFields:
     references: dict[str, list[str]]
     #: Every rdf:type the resource declares.
     rdf_types: list[str]
+    #: Field name -> the predicates it was read from, for cache expiry rules.
+    predicates: dict[str, set[str]] = field(default_factory=dict)
 
 
 def forward_fields(rows: list[dict[str, str]]) -> ForwardFields:
@@ -62,17 +64,21 @@ def forward_fields(rows: list[dict[str, str]]) -> ForwardFields:
     literals: dict[str, Any] = {}
     references: dict[str, list[str]] = {}
     rdf_types: list[str] = []
+    predicates: dict[str, set[str]] = {}
 
     for row in rows:
         predicate, obj = row["p"], row["o"]
         if predicate == RDF_TYPE:
             rdf_types.append(obj)
-        elif looks_like_uri(obj):
-            references.setdefault(property_name(predicate), []).append(obj)
+            continue
+        name = property_name(predicate)
+        predicates.setdefault(name, set()).add(predicate)
+        if looks_like_uri(obj):
+            references.setdefault(name, []).append(obj)
         else:
-            literals[property_name(predicate)] = coerce_literal(obj)
+            literals[name] = coerce_literal(obj)
 
-    return ForwardFields(literals, references, rdf_types)
+    return ForwardFields(literals, references, rdf_types, predicates)
 
 
 def reverse_collections(rows: list[dict[str, str]]) -> dict[str, list[str]]:
@@ -91,6 +97,17 @@ def reverse_collections(rows: list[dict[str, str]]) -> dict[str, list[str]]:
         if row["s"] not in subjects:
             subjects.append(row["s"])
     return collections
+
+
+def reverse_collection_predicates(rows: list[dict[str, str]]) -> dict[str, set[str]]:
+    """The predicates behind each collection `reverse_collections` names."""
+    predicates: dict[str, set[str]] = {}
+    for row in rows:
+        if row["p"] == RDF_TYPE:
+            continue
+        name = reverse_collection_name(row["p"], row.get("type"))
+        predicates.setdefault(name, set()).add(row["p"])
+    return predicates
 
 
 def reverse_collection_name(predicate: str, subject_type: str | None) -> str:

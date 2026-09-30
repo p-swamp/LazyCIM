@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import groupby
 from operator import itemgetter
-from time import perf_counter
+from time import monotonic, perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -17,7 +17,13 @@ from loguru import logger
 from lazycim._catalog import PredicateCatalog
 from lazycim._names import local_name
 from lazycim._ontology import Ontology
-from lazycim._rows import forward_fields, looks_like_uri, reverse_collections
+from lazycim._rows import (
+    forward_fields,
+    looks_like_uri,
+    reverse_collection_predicates,
+    reverse_collections,
+)
+from lazycim.cache import TOMBSTONE, CachePolicy, Clock, _ExpiryTracker
 from lazycim.changes import ChangeStatus
 from lazycim.constants import (
     DEFAULT_BATCH_SIZE,
@@ -34,6 +40,7 @@ from lazycim.export import (
 from lazycim.extensions import ExtensionRegistry
 from lazycim.lazy import (
     CIMClass,
+    CIMField,
     LazyGraphClasses,
     LazyList,
     LazyObject,
@@ -70,6 +77,14 @@ class CIMRepository:
         How many resources are loaded per round trip. Larger batches mean
         fewer round trips but bigger VALUES blocks; the default keeps a block
         well inside the request-size limits of typical SPARQL endpoints.
+    cache_policy : CachePolicy | None
+        How long each loaded field may be served from the cache before it is
+        read again. ``None`` reads the default TTL from ``LAZYCIM_CACHE_TTL``
+        and, when that is unset, nothing ever expires. See
+        :class:`~lazycim.cache.CachePolicy`.
+    clock : Callable[[], float]
+        Where expiry reads the time, in seconds; :func:`time.monotonic` unless
+        a test drives time by hand.
     """
 
     def __init__(
@@ -77,9 +92,18 @@ class CIMRepository:
         cim_db: Any,
         default_namespace: str | None = None,
         batch_size: int = DEFAULT_BATCH_SIZE,
+        *,
+        cache_policy: CachePolicy | None = None,
+        clock: Clock = monotonic,
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+        if cache_policy is None:
+            cache_policy = CachePolicy.from_env()
+        elif not isinstance(cache_policy, CachePolicy):
+            raise TypeError(
+                f"cache_policy must be a CachePolicy, got {type(cache_policy).__name__}"
+            )
         self.db = cim_db
         self.batch_size = batch_size
         self.models = DynamicModelFactory()
@@ -96,6 +120,24 @@ class CIMRepository:
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
         self._extensions = ExtensionRegistry(self)
+        self._expiry = _ExpiryTracker(self, cache_policy, clock)
+
+    @property
+    def cache_policy(self) -> CachePolicy:
+        """How long loaded fields may be served from the cache.
+
+        Assigning a new policy applies at once, to objects already loaded as
+        well as to those loaded later.
+        """
+        return self._expiry.policy
+
+    @cache_policy.setter
+    def cache_policy(self, policy: CachePolicy) -> None:
+        if not isinstance(policy, CachePolicy):
+            raise TypeError(
+                f"cache_policy must be a CachePolicy, got {type(policy).__name__}"
+            )
+        self._expiry.policy = policy
 
     @property
     def schema_cache(self) -> dict[str, dict[str, type]]:
@@ -137,6 +179,8 @@ class CIMRepository:
             self._empty_collection_cache.clear()
             self._predicates.clear()
             self._extensions.clear_cache()
+            # TTLs were resolved against the class chains just dropped.
+            self._expiry.forget_resolution()
 
         if instances:
             # Anything with uncommitted work stays, or committing it later
@@ -188,6 +232,7 @@ class CIMRepository:
             If no matching entity with the specified `mRID` is found.
         """
         if mrid in self.object_cache:
+            self.stats.cache_hits += 1
             return self.object_cache[mrid]
 
         uri = self._uri_from_mrid(mrid)
@@ -209,7 +254,11 @@ class CIMRepository:
         DynamicCIMObject
             The dynamically constructed CIM object instance.
         """
-        if uri not in self.object_cache:
+        if uri in self.object_cache:
+            # Expired fields are not checked here but when they are read, so
+            # holding an object costs nothing until its data is used.
+            self.stats.cache_hits += 1
+        else:
             self._load([uri])
         return self.object_cache[uri]
 
@@ -224,37 +273,358 @@ class CIMRepository:
         return [self.from_uri(uri) for uri in requested]
 
     def prefetch(self, uris: Iterable[str]) -> None:
-        """Load every not-yet-cached resource in `uris` in bounded queries.
+        """Load every resource in `uris` that is missing or expired, in bounded queries.
 
-        Idempotent, and never reloads something already in the cache: doing so
-        would replace an object a caller still holds, discarding any pending
-        edits on it.
+        Missing resources are loaded; cached ones whose fields expired under
+        the :attr:`cache_policy` are refreshed in place, in the same batch.
+        A cached object is never replaced -- a caller may still hold it, with
+        pending edits on it -- so the call is idempotent.
         """
-        pending: list[str] = []
+        missing: list[str] = []
+        expired: list[DynamicCIMObject] = []
         seen: set[str] = set()
+        now = self._expiry.clock()
 
         for uri in uris:
-            if uri in seen or uri in self.object_cache or not looks_like_uri(uri):
+            if uri in seen or not looks_like_uri(uri):
                 continue
             seen.add(uri)
-            pending.append(uri)
+            cached = self.object_cache.get(uri)
+            if cached is None:
+                missing.append(uri)
+            elif self._expiry.is_stale(cached, now):
+                expired.append(cached)
 
-        if pending:
-            self._load(pending)
+        if not missing and not expired:
+            return
+
+        logger.trace(
+            "Prefetching {missing} CIM resources and refreshing {expired}",
+            missing=len(missing),
+            expired=len(expired),
+        )
+        self.stats.objects_expired += len(expired)
+        self._load_batch(missing, expired)
+
+    # ======================================================
+    # Refreshing
+    # ======================================================
+
+    # ======================================================
+    # Refreshing
+    # ======================================================
+
+    def refresh(self, *targets: Any) -> None:
+        """Reload objects from the store and update them in place, in one batch.
+
+        Whatever holds these objects sees the new values: they keep their
+        identity. Fields with pending, uncommitted edits keep the edit, which
+        is rebased onto the value the store now holds. Objects pending
+        creation or deletion are skipped. An object the store no longer holds
+        is evicted from the cache, and reading its fields raises
+        :class:`~lazycim.cache.ObjectDeletedError`; this method itself does
+        not raise for it.
+
+        Parameters
+        ----------
+        *targets : DynamicCIMObject | LazyObject | LazyList | Iterable
+            Objects, or proxies whose resolved objects should be refreshed.
+            A proxy that never loaded has nothing stale and costs nothing.
+        """
+        objects: list[DynamicCIMObject] = []
+
+        def collect(target: Any) -> None:
+            if isinstance(target, DynamicCIMObject):
+                objects.append(target)
+            elif isinstance(target, LazyObject):
+                if target._cached is not None:
+                    objects.append(target._cached)
+            elif isinstance(target, LazyList):
+                objects.extend(item for item in target._cached if item is not None)
+            elif isinstance(target, Iterable) and not isinstance(target, str):
+                for item in target:
+                    collect(item)
+            else:
+                raise TypeError(f"Cannot refresh {target!r}")
+
+        for target in targets:
+            collect(target)
+        self._refresh_objects(objects)
+
+    def expire(self, *targets: Any, profile: str | None = None) -> None:
+        """Treat fields as expired now, so their next read refetches.
+
+        Useful when something outside the store says data changed, such as a
+        message that a new SV snapshot was written. Nothing is queried here.
+
+        Parameters
+        ----------
+        *targets : DynamicCIMObject | CIMClass | CIMField
+            An object; ``L.Class``, every loaded instance of it or of its
+            subclasses; or ``L.Class.field``, that field on those. With no
+            target, every loaded object.
+        profile : str | None
+            Only the fields the profile declares, by keyword (``"SV"``) or IRI.
+
+        Raises
+        ------
+        TypeError
+            For a target that is none of the above.
+        """
+        loaded = list({id(obj): obj for obj in self.object_cache.values()}.values())
+        selected: list[tuple[DynamicCIMObject, set[str] | None]] = []
+
+        if not targets:
+            selected = [(obj, None) for obj in loaded]
+        for target in targets:
+            if isinstance(target, DynamicCIMObject):
+                selected.append((target, None))
+            elif isinstance(target, CIMClass):
+                selected.extend(
+                    (obj, None)
+                    for obj in loaded
+                    if target.class_name in self._expiry.class_names(obj)
+                )
+            elif isinstance(target, CIMField):
+                selected.extend(
+                    (obj, {target.field_name})
+                    for obj in loaded
+                    if target.class_name in self._expiry.class_names(obj)
+                )
+            else:
+                raise TypeError(
+                    f"expire() takes objects, L.Class or L.Class.field, not {target!r}"
+                )
+
+        self._expiry.expire(selected, profile=profile)
+
+    def _refresh_objects(self, objects: Iterable[DynamicCIMObject]) -> None:
+        """Refetch `objects` in one batch, skipping pending work and repeats."""
+        targets: list[DynamicCIMObject] = []
+        seen: set[int] = set()
+        for obj in objects:
+            uri = obj._uri
+            if (
+                uri is None
+                or id(obj) in seen
+                or uri in self._created
+                or uri in self._deleted
+            ):
+                continue
+            seen.add(id(obj))
+            targets.append(obj)
+
+        if targets:
+            self._load_batch([], targets)
+
+    def _load_batch(self, missing: list[str], expired: list[DynamicCIMObject]) -> None:
+        """Load `missing` and refresh `expired` with one fetch.
+
+        Everything fetched together shares one fetch group, so a later read
+        of an expired field can refresh the group's other members with it.
+        """
+        refreshing = [obj._uri for obj in expired]
+        uris = missing + refreshing
+        group = tuple(uris)
+
+        self._expiry.refreshing.update(refreshing)
+        try:
+            forward, reverse = self._fetch_instance_rows(
+                uris, kind="instance" if missing else "refresh"
+            )
+
+            for uri in missing:
+                if uri in self.object_cache:
+                    continue
+                field_predicates: dict[str, set[str]] = {}
+                reverse_fields: set[str] = set()
+                values, rdf_types = self._group_instance_rows(
+                    uri,
+                    forward.get(uri, []),
+                    reverse.get(uri, []),
+                    field_predicates=field_predicates,
+                    reverse_fields=reverse_fields,
+                )
+                self._materialize(
+                    uri,
+                    values,
+                    rdf_types,
+                    field_predicates=field_predicates,
+                    reverse_fields=reverse_fields,
+                    group=group,
+                )
+
+            for obj in expired:
+                uri = obj._uri
+                self._apply_refresh(
+                    obj, forward.get(uri, []), reverse.get(uri, []), group
+                )
+        finally:
+            self._expiry.refreshing.difference_update(refreshing)
+
+    def _apply_refresh(
+        self,
+        obj: DynamicCIMObject,
+        forward_rows: list[dict[str, str]],
+        reverse_rows: list[dict[str, str]],
+        group: tuple[str, ...],
+    ) -> None:
+        """Update `obj` in place from freshly fetched rows, or evict it."""
+        uri = obj._uri
+        # A typed object with no statements left was deleted by someone else.
+        # One that never had a type is left alone: it was loaded from nothing
+        # in the first place, and "still nothing" is not a deletion.
+        if not forward_rows and obj._rdf_type is not None:
+            self._evict_deleted(obj)
+            return
+
+        field_predicates: dict[str, set[str]] = {}
+        reverse_fields: set[str] = set()
+        values, rdf_types = self._group_instance_rows(
+            uri,
+            forward_rows,
+            reverse_rows,
+            field_predicates=field_predicates,
+            reverse_fields=reverse_fields,
+        )
+        fresh = self._build_instance(uri, values, rdf_types)
+        self._transplant(obj, fresh)
+        self._expiry.stamp(
+            obj,
+            group=group,
+            field_predicates=field_predicates,
+            reverse_fields=reverse_fields,
+        )
+        self.stats.objects_refreshed += 1
+
+    def _transplant(self, obj: DynamicCIMObject, fresh: DynamicCIMObject) -> None:
+        """Copy `fresh`'s values into `obj`, keeping pending edits and proxies.
+
+        Written straight into the object's storage, so nothing is recorded as
+        a change and no ontology check runs: this is the store's state, not
+        the user's.
+        """
+        uri = obj._uri
+        pending = self._modified.get(uri, {})
+        old_mrid = obj.__dict__.get("mRID")
+        old_values = obj._field_values()
+
+        # The model may have widened to fit new fields; become that class so
+        # its field list matches what the object now holds. Every dynamic
+        # model shares DynamicCIMObject's layout, so the swap is safe.
+        if type(fresh) is not type(obj):
+            if type(fresh).__name__ != type(obj).__name__:
+                logger.warning(
+                    "{uri} changed type in the store: {old} -> {new}",
+                    uri=uri,
+                    old=type(obj).__name__,
+                    new=type(fresh).__name__,
+                )
+            object.__setattr__(obj, "__class__", type(fresh))
+        obj._rdf_type = fresh._rdf_type
+
+        fresh_fields = dict(fresh.__dict__)
+        fresh_extra = dict(fresh.__pydantic_extra__ or {})
+
+        for name, value in fresh_fields.items():
+            if name not in pending:
+                obj.__dict__[name] = self._keep_proxy(old_values.get(name), value)
+        extra = {
+            name: (
+                old_values.get(name)
+                if name in pending
+                else self._keep_proxy(old_values.get(name), value)
+            )
+            for name, value in fresh_extra.items()
+        }
+        for name in pending:
+            if name not in fresh_fields and name not in extra and name in old_values:
+                extra[name] = old_values[name]
+        object.__setattr__(obj, "__pydantic_extra__", extra)
+        object.__setattr__(
+            obj,
+            "__pydantic_fields_set__",
+            set(fresh.__pydantic_fields_set__) | set(pending),
+        )
+
+        # A pending edit now changes what the store holds *now*: rebase its
+        # recorded old value, so rollback restores it and commit replaces it.
+        for name in list(pending):
+            _recorded, new_value = pending[name]
+            store_value = fresh_fields.get(name, fresh_extra.get(name))
+            if store_value == new_value:
+                del pending[name]
+            else:
+                pending[name] = (store_value, new_value)
+        if uri in self._modified and not self._modified[uri]:
+            del self._modified[uri]
+
+        new_mrid = obj.__dict__.get("mRID")
+        if old_mrid != new_mrid and old_mrid and self.object_cache.get(old_mrid) is obj:
+            del self.object_cache[old_mrid]
+        # An object dropped by invalidate_caches() but still held comes back.
+        cached = self.object_cache.setdefault(uri, obj)
+        if cached is obj and new_mrid:
+            self.object_cache[new_mrid] = obj
+
+    @staticmethod
+    def _keep_proxy(old: Any, new: Any) -> Any:
+        """Keep an unchanged proxy, so what it already resolved stays resolved."""
+        if isinstance(new, LazyObject) and isinstance(old, LazyObject):
+            return old if old._target_uri == new._target_uri else new
+        if isinstance(new, LazyList) and isinstance(old, LazyList):
+            if old._uris == new._uris:
+                return old
+            # A new list, never the old one mutated: a caller may be iterating
+            # it. Members already resolved carry over by URI.
+            resolved = {
+                uri: item
+                for uri, item in zip(old._uris, old._cached, strict=True)
+                if item is not None
+            }
+            new._cached = [resolved.get(uri) for uri in new._uris]
+        return new
+
+    def _evict_deleted(self, obj: DynamicCIMObject) -> None:
+        """Forget an object the store no longer holds; its reads now raise."""
+        uri = obj._uri
+        if obj._ttl_fields is not TOMBSTONE:
+            self.stats.objects_evicted += 1
+        if self.object_cache.get(uri) is obj:
+            del self.object_cache[uri]
+        mrid = obj.__dict__.get("mRID")
+        if mrid and self.object_cache.get(mrid) is obj:
+            del self.object_cache[mrid]
+        obj._ttl_fields = TOMBSTONE
 
     def _load(self, uris: Sequence[str]) -> None:
         """Fetch and materialize every resource in `uris`, none of them cached."""
-        forward, reverse = self._fetch_instance_rows(uris)
-        for uri in uris:
-            values, rdf_types = self._group_instance_rows(
-                uri, forward[uri], reverse[uri]
-            )
-            self._materialize(uri, values, rdf_types)
+        self._load_batch(list(uris), [])
 
     def _materialize(
-        self, uri: str, values: dict[str, Any], rdf_types: list[str]
+        self,
+        uri: str,
+        values: dict[str, Any],
+        rdf_types: list[str],
+        *,
+        field_predicates: dict[str, set[str]] | None = None,
+        reverse_fields: set[str] | None = None,
+        group: tuple[str, ...] | None = None,
     ) -> None:
         """Build, validate and cache the object for one resource's field values."""
+        obj = self._build_instance(uri, values, rdf_types)
+        self._cache(obj)
+        self._expiry.stamp(
+            obj,
+            group=group,
+            field_predicates=field_predicates,
+            reverse_fields=reverse_fields or (),
+        )
+
+    def _build_instance(
+        self, uri: str, values: dict[str, Any], rdf_types: list[str]
+    ) -> DynamicCIMObject:
+        """Build and validate the object for one resource's field values, uncached."""
         rdf_type = self._ontology.resolve_rdf_type(rdf_types)
         class_name = local_name(rdf_type) if rdf_type else "DynamicCIMObject"
 
@@ -288,7 +658,7 @@ class CIMRepository:
         obj._uri = uri
         obj._rdf_type = rdf_type
         logger.trace("Materialized {} as {}", uri, class_name)
-        self._cache(obj)
+        return obj
 
     def _namespace_of(self, rdf_type: str | None, class_name: str) -> str | None:
         """The namespace ``rdf_type`` names ``class_name`` in; else the default."""
@@ -462,6 +832,11 @@ class CIMRepository:
                 self._write_triples(triples)
             else:
                 self._remove_triples(triples)
+
+        # Created objects are in the store now, so from here on they age like
+        # anything loaded from it.
+        for obj in self._created.values():
+            self._expiry.stamp(obj)
 
         self._created.clear()
         self._modified.clear()
@@ -941,13 +1316,14 @@ class CIMRepository:
     # ======================================================
 
     def _fetch_instance_rows(
-        self, uris: Sequence[str]
+        self, uris: Sequence[str], *, kind: str = "instance"
     ) -> tuple[dict[str, list[dict[str, str]]], dict[str, list[dict[str, str]]]]:
         """Fetch the forward and reverse triples of every URI, in chunks.
 
         Two queries per chunk regardless of how many resources it holds, which
         is what makes loading N objects cost a bounded number of round trips
-        instead of 3N.
+        instead of 3N. `kind` is ``"refresh"`` when every URI is already
+        cached and only being reloaded.
         """
         forward: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
@@ -965,7 +1341,7 @@ class CIMRepository:
                     ?s ?p ?o .
                 }}
                 """,
-                kind="instance",
+                kind=kind,
             ):
                 subject = row.get("s")
                 if subject in forward:
@@ -981,7 +1357,7 @@ class CIMRepository:
                         OPTIONAL {{ ?s <{RDF_TYPE}> ?type . }}
                     }}
                     """,
-                    kind="instance",
+                    kind=kind,
                 )
             except (ValueError, KeyError):
                 # Some backends reject the reverse pattern; forward fields must
@@ -1000,11 +1376,19 @@ class CIMRepository:
         uri: str,
         forward_rows: list[dict[str, str]],
         reverse_rows: list[dict[str, str]],
+        *,
+        field_predicates: dict[str, set[str]] | None = None,
+        reverse_fields: set[str] | None = None,
     ) -> tuple[dict[str, Any], list[str]]:
         """Turn one resource's rows into field values plus its rdf:type candidates.
 
         The decisions are made by the pure functions in `lazycim._rows`; this
         only wraps the references they find in lazy proxies.
+
+        When given, `field_predicates` is filled with the predicates each field
+        was read from -- for a reverse collection, the forward predicate -- and
+        `reverse_fields` with the names of the reverse collections. Cache
+        expiry resolves TTLs from them.
         """
         forward = forward_fields(forward_rows)
         values: dict[str, Any] = dict(forward.literals)
@@ -1014,7 +1398,15 @@ class CIMRepository:
                 if len(targets) == 1
                 else LazyList(self, targets)
             )
+        if field_predicates is not None:
+            for name, predicates in forward.predicates.items():
+                field_predicates.setdefault(name, set()).update(predicates)
+        reverse_predicates = reverse_collection_predicates(reverse_rows)
         for name, subjects in reverse_collections(reverse_rows).items():
             if name not in values:
                 values[name] = LazyList(self, subjects, owner_uri=uri, field_name=name)
+                if field_predicates is not None:
+                    field_predicates[name] = reverse_predicates[name]
+                if reverse_fields is not None:
+                    reverse_fields.add(name)
         return values, forward.rdf_types

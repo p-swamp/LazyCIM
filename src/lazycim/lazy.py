@@ -185,8 +185,19 @@ class LazyList:
             yield self[i]
 
     def _prefetch(self, indices) -> None:
-        """Load every not-yet-resolved element at `indices` in one batch."""
-        pending = [self._uris[i] for i in indices if self._cached[i] is None]
+        """Load every unresolved or expired element at `indices` in one batch.
+
+        Expired members are refreshed in place by the repository, so the
+        objects already held here stay the ones returned.
+        """
+        tracker = getattr(self._repo, "_expiry", None)
+        now = tracker.clock() if tracker is not None else 0.0
+        pending = [
+            self._uris[i]
+            for i in indices
+            if self._cached[i] is None
+            or (tracker is not None and tracker.is_stale(self._cached[i], now))
+        ]
         if pending:
             self._repo.prefetch(pending)
 

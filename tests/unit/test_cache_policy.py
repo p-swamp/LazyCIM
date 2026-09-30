@@ -13,7 +13,7 @@ import pytest
 from lazycim import L
 from lazycim.cache import CachePolicy, normalize_ttl
 from lazycim.config import MissingSettingError
-from lazycim.profiles import ProfileIndex
+from lazycim.export import ProfileIndex
 
 from ..fixtures.cgmes_mini import (
     CIM,

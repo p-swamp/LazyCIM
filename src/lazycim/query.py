@@ -113,7 +113,8 @@ class CIMQuery:
     def first(self) -> DynamicCIMObject | None:
         """Materialize the first matching resource, if present."""
         uris = self._matching_uris(limit=1)
-        return self.repository.from_uri(uris[0]) if uris else None
+        # Through the batch path, so an expired cached result is refreshed.
+        return self.repository.from_uris(uris)[0] if uris else None
 
     def count(self) -> int:
         """Return the count of matching resources without loading them."""
@@ -310,6 +311,14 @@ class CIMQuery:
             repository.prefetch(pending)
 
     @staticmethod
+    def _needs_loading(repository: Any, cached: Any) -> bool:
+        """Whether a proxy's target is unresolved, or resolved but expired."""
+        if cached is None:
+            return True
+        tracker = getattr(repository, "_expiry", None)
+        return tracker is not None and tracker.is_stale(cached)
+
+    @staticmethod
     def _collect_uris(
         values: list[Any], pending: list[str], index: int | None = None
     ) -> None:
@@ -321,18 +330,18 @@ class CIMQuery:
         """
         for value in values:
             if isinstance(value, LazyObject):
-                if value._cached is None:
+                if CIMQuery._needs_loading(value._repo, value._cached):
                     pending.append(value._target_uri)
             elif isinstance(value, LazyList):
                 if index is None:
                     pending.extend(
                         value._uris[position]
                         for position, cached in enumerate(value._cached)
-                        if cached is None
+                        if CIMQuery._needs_loading(value._repo, cached)
                     )
                 else:
                     try:
-                        if value._cached[index] is None:
+                        if CIMQuery._needs_loading(value._repo, value._cached[index]):
                             pending.append(value._uris[index])
                     except IndexError:
                         continue

@@ -17,14 +17,20 @@ refreshes the expired ones in the same batch as the missing ones.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+import warnings
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from types import MappingProxyType
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
+from lazycim._names import property_name
 from lazycim.config import MissingSettingError, env_key, env_str
+from lazycim.export import DEFAULT_PRECEDENCE, ProfileIndex
 from lazycim.lazy import CIMClass, CIMField
-from lazycim.profiles import DEFAULT_PRECEDENCE, ProfileIndex
+
+if TYPE_CHECKING:
+    from lazycim.models import DynamicCIMObject
+    from lazycim.repository import CIMRepository
 
 __all__ = [
     "TTL",
@@ -46,6 +52,25 @@ type RuleKey = CIMField | CIMClass | str
 
 #: The environment variable read by :meth:`CachePolicy.from_env`, as a setting.
 ENV_SETTING = "CACHE_TTL"
+
+
+#: Reads an attribute without going through ``DynamicCIMObject.__getattribute__``,
+#: so bookkeeping never triggers the expiry check it is part of.
+def _peek(obj: object, name: str) -> Any:
+    """Read an attribute of an object, bypassing its expiry and reverse hooks.
+
+    The cache bookkeeping is a pydantic private attribute, which lives in the
+    private store rather than the instance dict.
+    """
+    private = object.__getattribute__(obj, "__pydantic_private__")
+    if private is not None and name in private:
+        return private[name]
+    return object.__getattribute__(obj, name)
+
+
+def _poke(obj: object, name: str, value: Any) -> None:
+    """Set one of an object's private cache attributes, bypassing its hooks."""
+    object.__getattribute__(obj, "__pydantic_private__")[name] = value
 
 
 class ObjectDeletedError(LookupError):
@@ -127,7 +152,7 @@ class CachePolicy:
         Every field of a class and its subclasses.
     ``"SV"`` or a profile IRI
         Every field read from a predicate that CGMES profile declares. Needs a
-        :class:`~lazycim.profiles.ProfileIndex`, see ``profile_index``.
+        :class:`~lazycim.export.ProfileIndex`, see ``profile_index``.
 
     For each field the most specific rule wins: a field rule, then the class
     rule nearest the object's own class, then a profile rule, then
@@ -150,7 +175,7 @@ class CachePolicy:
         Where profile rules learn which profile declares a predicate.
         ``"store"`` reads it once from the repository's store, which works when
         each vocabulary is loaded into a named graph of its own; otherwise pass
-        :meth:`ProfileIndex.from_files(...) <lazycim.profiles.ProfileIndex.from_files>`.
+        :meth:`ProfileIndex.from_files(...) <lazycim.export.ProfileIndex.from_files>`.
     profile_precedence : Sequence[str]
         Which profile a predicate belongs to when several declare it, such as
         ``IdentifiedObject.name``: the first keyword listed. Keywords not
@@ -465,3 +490,390 @@ class CachePolicy:
             for key, ttl in self._rules.items()
         }
         return f"CachePolicy(rules={rules!r}, default={self._default!r})"
+
+
+# ======================================================
+# Runtime: what each loaded object may still serve
+# ======================================================
+
+
+class FieldTTLs(dict[str, float]):
+    """TTL per field of one class, holding only fields that can expire.
+
+    One table is shared by every loaded object of a class and changed in
+    place when the policy changes, so objects never need re-stamping. Reading
+    a field that is not in the table costs one dictionary miss.
+    """
+
+    __slots__ = ("shortest",)
+
+    def __init__(self, ttls: Mapping[str, float] | None = None) -> None:
+        super().__init__(ttls or {})
+        self.shortest = min(self.values(), default=math.inf)
+
+    def refill(self, ttls: Mapping[str, float]) -> None:
+        """Replace every entry, in place."""
+        self.clear()
+        self.update(ttls)
+        self.shortest = min(self.values(), default=math.inf)
+
+
+class _Tombstone(FieldTTLs):
+    """The table of an object the store no longer holds: every field is gone."""
+
+    __slots__ = ()
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and not name.startswith("_")
+
+
+#: The table of an object nothing can expire on: the class default.
+NO_EXPIRY = FieldTTLs()
+
+#: The table of an object deleted from the store.
+TOMBSTONE = _Tombstone()
+
+
+def _data_fields(obj: DynamicCIMObject) -> set[str]:
+    """The names of the values an object holds, model fields and extras."""
+    extra = _peek(obj, "__pydantic_extra__") or {}
+    return set(type(obj).model_fields) | set(extra)
+
+
+def _class_local_names(chain: Iterable[str]) -> tuple[str, ...]:
+    return tuple(_local_name(cls) for cls in chain)
+
+
+class _ExpiryTracker:
+    """A repository's view of which loaded fields have expired.
+
+    Kept apart from the policy so the policy stays a pure value: the tracker
+    holds what depends on the store -- class chains, the predicates each field
+    was read from, the profile index -- and the clock.
+
+    Every loaded object carries three attributes, stamped here:
+    ``_fetched_at`` (clock reading when it was fetched), ``_ttl_fields`` (the
+    shared :class:`FieldTTLs` of its class) and ``_fetch_group`` (the URIs it
+    was fetched with). A refetch reloads the whole object, so one timestamp
+    serves every field: a field expires ``ttl`` seconds after ``_fetched_at``.
+    """
+
+    def __init__(self, repo: CIMRepository, policy: CachePolicy, clock: Clock) -> None:
+        self.repo = repo
+        self.clock = clock
+        self._policy = policy
+        self._tables: dict[str | None, FieldTTLs] = {}
+        self._names: dict[str | None, set[str]] = {}
+        self._predicates: dict[str | None, dict[str, set[str]]] = {}
+        self._reverse: dict[str | None, set[str]] = {}
+        self._classes: dict[str | None, type] = {}
+        self._dirty: set[str | None] = set()
+        self._memo: dict[tuple, float | None] = {}
+        self._index: ProfileIndex | None = None
+        self._index_loaded = False
+        #: URIs being refreshed right now; reads of them never re-enter.
+        self.refreshing: set[str] = set()
+
+    # ------------------------------------------------------------------
+    # Policy
+    # ------------------------------------------------------------------
+
+    @property
+    def policy(self) -> CachePolicy:
+        return self._policy
+
+    @policy.setter
+    def policy(self, policy: CachePolicy) -> None:
+        if policy.profile_index is not self._policy.profile_index:
+            self._index, self._index_loaded = None, False
+        self._policy = policy
+        self._memo.clear()
+        for rdf_type, table in self._tables.items():
+            self._fill(rdf_type, table)
+
+    def forget_resolution(self) -> None:
+        """Drop everything learned from the ontology; tables rebuild on next use."""
+        self._memo.clear()
+        if self._policy.profile_index == "store":
+            self._index, self._index_loaded = None, False
+        self._dirty = set(self._tables)
+
+    # ------------------------------------------------------------------
+    # Stamping
+    # ------------------------------------------------------------------
+
+    def stamp(
+        self,
+        obj: DynamicCIMObject,
+        *,
+        group: tuple[str, ...] | None = None,
+        field_predicates: Mapping[str, set[str]] | None = None,
+        reverse_fields: Iterable[str] = (),
+    ) -> None:
+        """Record that ``obj`` was just fetched, and give it its class's table."""
+        table = self._table_for(
+            obj._rdf_type,
+            type(obj),
+            field_predicates or {},
+            reverse_fields,
+        )
+        _poke(obj, "_fetched_at", self.clock())
+        _poke(obj, "_fetch_group", group)
+        _poke(obj, "_ttl_fields", table)
+
+    def _table_for(
+        self,
+        rdf_type: str | None,
+        cls: type,
+        field_predicates: Mapping[str, set[str]],
+        reverse_fields: Iterable[str],
+    ) -> FieldTTLs:
+        changed = rdf_type in self._dirty
+        table = self._tables.get(rdf_type)
+        if table is None:
+            table = self._tables[rdf_type] = FieldTTLs()
+            changed = True
+
+        known = self._predicates.setdefault(rdf_type, {})
+        for name, predicates in field_predicates.items():
+            bucket = known.setdefault(name, set())
+            if not predicates <= bucket:
+                bucket |= predicates
+                changed = True
+
+        reverse = self._reverse.setdefault(rdf_type, set())
+        for name in reverse_fields:
+            if name not in reverse:
+                reverse.add(name)
+                changed = True
+
+        names = self._names.setdefault(rdf_type, set())
+        # The model only ever widens, so its fields need re-reading only when
+        # the class object itself changed.
+        if self._classes.get(rdf_type) is not cls:
+            self._classes[rdf_type] = cls
+            fields = set(cls.model_fields) | set(known)
+        else:
+            fields = set(known)
+        if not fields <= names:
+            names |= fields
+            changed = True
+
+        if changed:
+            self._dirty.discard(rdf_type)
+            self._fill(rdf_type, table)
+        return table
+
+    def _fill(self, rdf_type: str | None, table: FieldTTLs) -> None:
+        if not self._policy.active:
+            table.refill({})
+            return
+
+        chain = self._chain(rdf_type)
+        ontology = self._ontology_predicates(rdf_type)
+        known = self._predicates.get(rdf_type, {})
+        reverse = self._reverse.get(rdf_type, set())
+        ttls: dict[str, float] = {}
+        for name in self._names.get(rdf_type, ()):
+            predicates = frozenset(known.get(name, set()) | ontology.get(name, set()))
+            ttl = self._resolve(rdf_type, name, predicates, chain, name in reverse)
+            if ttl is not None:
+                ttls[name] = ttl
+        table.refill(ttls)
+
+    def _chain(self, rdf_type: str | None) -> tuple[str, ...]:
+        if rdf_type is None:
+            return ()
+        return _class_local_names(self.repo._ontology.chain(rdf_type))
+
+    def _ontology_predicates(self, rdf_type: str | None) -> dict[str, set[str]]:
+        """Field -> predicates, from domain declarations already discovered.
+
+        Read from the repository's cache only: schema discovery has asked
+        these questions by the time an object exists, so this costs nothing
+        and gives a TTL to fields the store has no value for yet.
+        """
+        if rdf_type is None:
+            return {}
+        found: dict[str, set[str]] = {}
+        ontology = self.repo._ontology
+        for cls in ontology.chain(rdf_type):
+            for predicate, _range in ontology.discovered_domain(cls):
+                name = property_name(predicate)
+                found.setdefault(name, set()).add(predicate)
+        return found
+
+    def _resolve(
+        self,
+        rdf_type: str | None,
+        name: str,
+        predicates: frozenset[str],
+        chain: tuple[str, ...],
+        is_reverse: bool,
+    ) -> float | None:
+        key = (rdf_type, name, predicates, is_reverse)
+        if key in self._memo:
+            return self._memo[key]
+
+        policy = self._policy
+        class_chain: Sequence[str] | None = None
+        if is_reverse:
+            # A reverse collection is made of the forward predicate's
+            # statements, so class rules come from that predicate's domain.
+            class_chain = ()
+            if policy.needs_classes and predicates:
+                predicate = min(predicates)
+                local = _local_name(predicate)
+                if "." in local:
+                    domain = predicate[: -len(local)] + local.split(".", 1)[0]
+                    class_chain = _class_local_names(self.repo._ontology.chain(domain))
+
+        index = self.profile_index() if policy.needs_profiles else None
+        ttl = policy.resolve(
+            name, predicates, chain, class_chain=class_chain, index=index
+        )
+        self._memo[key] = ttl
+        return ttl
+
+    def profile_index(self) -> ProfileIndex:
+        """The index profile rules use, read from the store at most once."""
+        if not self._index_loaded:
+            source = self._policy.profile_index
+            if source == "store":
+                index = ProfileIndex.from_store(self.repo)
+                if not index:
+                    warnings.warn(
+                        "The cache policy has profile rules, but the store holds "
+                        "no vocabulary named graphs, so no field matches them. "
+                        "Load each CGMES vocabulary into its own named graph, or "
+                        "pass profile_index=ProfileIndex.from_files(...).",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+            else:
+                index = source
+            self._index, self._index_loaded = index, True
+        assert self._index is not None
+        return self._index
+
+    # ------------------------------------------------------------------
+    # Questions
+    # ------------------------------------------------------------------
+
+    def is_stale(self, obj: DynamicCIMObject, now: float | None = None) -> bool:
+        """Whether any field of ``obj`` has expired, so a batch should reload it."""
+        table = _peek(obj, "_ttl_fields")
+        if not table:
+            return False
+        if now is None:
+            now = self.clock()
+        if now - _peek(obj, "_fetched_at") < table.shortest:
+            return False
+        uri = obj._uri
+        return uri not in self.repo._deleted and uri not in self.repo._created
+
+    def on_read(self, obj: DynamicCIMObject, name: str) -> None:
+        """Refetch ``obj`` if ``name`` has expired; raise if the store dropped it.
+
+        Called by ``DynamicCIMObject.__getattribute__`` only for names in the
+        object's table, so this is the slow path.
+        """
+        uri = obj._uri
+        if uri is None or uri in self.refreshing:
+            return
+
+        table = _peek(obj, "_ttl_fields")
+        if table is TOMBSTONE:
+            if name in _data_fields(obj):
+                raise ObjectDeletedError(uri)
+            return
+
+        ttl = table.get(name)
+        repo = self.repo
+        if ttl is None or uri in repo._created or uri in repo._deleted:
+            return
+        now = self.clock()
+        if now - _peek(obj, "_fetched_at") < ttl:
+            return
+
+        batch = [obj, *self._expired_siblings(obj, name, now)]
+        repo.stats.objects_expired += len(batch)
+        repo._refresh_objects(batch)
+        if _peek(obj, "_ttl_fields") is TOMBSTONE:
+            raise ObjectDeletedError(uri)
+
+    def _expired_siblings(
+        self, obj: DynamicCIMObject, name: str, now: float
+    ) -> list[DynamicCIMObject]:
+        """Objects fetched in the same batch as ``obj`` whose ``name`` expired too.
+
+        A loop reading one field across a result list then costs one batch
+        after expiry instead of one refetch per object.
+        """
+        group = _peek(obj, "_fetch_group")
+        if not group:
+            return []
+        repo = self.repo
+        siblings: list[DynamicCIMObject] = []
+        for uri in group:
+            other = repo.object_cache.get(uri)
+            if other is None or other is obj:
+                continue
+            if _peek(other, "_fetch_group") is not group:
+                continue
+            ttl = _peek(other, "_ttl_fields").get(name)
+            if ttl is None or uri in repo._created or uri in repo._deleted:
+                continue
+            if now - _peek(other, "_fetched_at") >= ttl:
+                siblings.append(other)
+        return siblings
+
+    # ------------------------------------------------------------------
+    # Forcing expiry
+    # ------------------------------------------------------------------
+
+    def class_names(self, obj: DynamicCIMObject) -> tuple[str, ...]:
+        """The local class names ``obj`` is an instance of, its own first."""
+        rdf_type = obj._rdf_type
+        return self._chain(rdf_type) if rdf_type else (type(obj).__name__,)
+
+    def expire(
+        self,
+        selected: Iterable[tuple[DynamicCIMObject, set[str] | None]],
+        profile: str | None = None,
+    ) -> None:
+        """Mark fields expired now; ``None`` names every field of the object.
+
+        The object gets a private copy of its table with those fields at zero,
+        so its next read refetches it; the refetch stamps the shared table back.
+        """
+        repo = self.repo
+        for obj, names in selected:
+            table = _peek(obj, "_ttl_fields")
+            uri = obj._uri
+            if table is TOMBSTONE or uri in repo._created or uri in repo._deleted:
+                continue
+            chosen = _data_fields(obj) if names is None else set(names)
+            if profile is not None:
+                chosen &= self._profile_fields(obj, profile)
+            chosen.discard("mRID")
+            if not chosen:
+                continue
+            marked = FieldTTLs(table)
+            marked.update(dict.fromkeys(chosen, 0.0))
+            marked.shortest = 0.0
+            _poke(obj, "_ttl_fields", marked)
+
+    def _profile_fields(self, obj: DynamicCIMObject, profile: str) -> set[str]:
+        """The fields of ``obj`` whose home profile is ``profile`` (keyword or IRI)."""
+        index = self.profile_index()
+        rdf_type = obj._rdf_type
+        known = self._predicates.get(rdf_type, {})
+        ontology = self._ontology_predicates(rdf_type)
+        fields: set[str] = set()
+        for name in _data_fields(obj):
+            for predicate in known.get(name, set()) | ontology.get(name, set()):
+                home = self._policy.home_profile(predicate, index)
+                if home is not None and profile in (home, index.keyword(home)):
+                    fields.add(name)
+        return fields

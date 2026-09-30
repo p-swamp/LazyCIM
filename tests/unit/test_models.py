@@ -223,13 +223,13 @@ def test_object_is_not_equal_to_an_unrelated_value(repo):
 # ======================================================
 
 
-def test_refresh_returns_the_object_by_mrid(repo):
+def test_refresh_returns_the_same_object(repo):
     line = repo.from_uri(LINE_URI)
 
     assert line.refresh() is line
 
 
-def test_refresh_returns_the_object_by_uri_when_there_is_no_mrid(repo):
+def test_refresh_works_for_an_object_without_an_mrid(repo):
     point = repo.from_uri(POINT_1_URI)
     assert point.mRID is None
 
