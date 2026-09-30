@@ -25,9 +25,11 @@ pip install LazyCIM
 
 ## Try it
 
-`lazycim.demo` ships three ready-made models, so there is nothing to set up.
-The Nordic44 grid model and ENTSO-E's MicroGrid test model are downloaded on
-first use; `load_toy()` needs no network at all.
+`lazycim.demo` ships four ready-made models, so there is nothing to set up.
+The Nordic44 grid model, ENTSO-E's MicroGrid test model and ReliCapGrid's
+Svedala — a grid with its Network Code datasets — are downloaded on first use;
+`load_toy()` needs no network at all. For a guided tour of a grid and its
+Network Codes, open [`examples/Svedala Grid.ipynb`](examples/Svedala%20Grid.ipynb).
 
 ```python
 from lazycim import F, L
