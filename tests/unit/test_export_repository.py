@@ -517,3 +517,21 @@ def test_an_object_created_in_a_namespace_is_typed_in_it(nc_exchange):
     # IdentifiedObject lives in the cim namespace, not in nc: the mRID is still stated.
     mrid = URIRef(f"{CU}IdentifiedObject.mRID")
     assert (URIRef(contingency.uri), mrid, None) in graph
+
+
+def test_a_loaded_object_in_another_namespace_can_be_edited(nc_exchange):
+    from ..fixtures.nc_mini import CONTINGENCY_EQUIPMENT, CU
+
+    repo, target = nc_exchange
+    element = repo.from_uri(CONTINGENCY_EQUIPMENT)
+
+    element.name = "LINE-1 out, reviewed"
+    repo.commit()
+
+    graph = repo.db.graph
+    name = URIRef(f"{CU}IdentifiedObject.name")
+    assert set(graph.objects(URIRef(CONTINGENCY_EQUIPMENT), name)) == {
+        Literal("LINE-1 out, reviewed")
+    }
+    report = repo.export(target)
+    assert [f.source.name for f in report.changed] == ["mini_CO.xml"]
