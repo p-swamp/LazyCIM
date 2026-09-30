@@ -12,10 +12,38 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class CIMClass:
-    """A queryable CIM class token used as a repository query entrypoint."""
+    """A queryable CIM class token used as a repository query entrypoint.
+
+    Reading an attribute off it names one of the class's fields, e.g.
+    ``L.ACLineSegment.r``, which is how a cache rule targets a single field.
+    """
 
     requested_name: str
     class_name: str
+
+    def __getattr__(self, name: str) -> CIMField:
+        # Only called for names the dataclass does not define. Private and
+        # dunder names still raise, or copy/pickle probes would get fields.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return CIMField(class_name=self.class_name, field_name=name)
+
+
+@dataclass(frozen=True)
+class CIMField:
+    """One field of a CIM class, such as ``L.ACLineSegment.r``.
+
+    Parameters
+    ----------
+    class_name : str
+        The singular class name, e.g. ``"ACLineSegment"``.
+    field_name : str
+        The field as objects expose it: a local property name such as ``"r"``,
+        or a reverse collection such as ``"Terminals"``.
+    """
+
+    class_name: str
+    field_name: str
 
 
 class LazyGraphClasses:
@@ -275,6 +303,7 @@ class _RepoBoundClasses:
 
 __all__ = [
     "CIMClass",
+    "CIMField",
     "LazyGraphClasses",
     "LazyList",
     "LazyObject",
