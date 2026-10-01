@@ -120,6 +120,7 @@ nav:
       - Bring your own model: start/your-data.md
   - Guide:
       - Backends: guide/backends.md
+      - Comparing tools: guide/comparison.md
       - Querying: guide/querying.md
       - Filtering with F: guide/filtering.md
       - Lazy navigation: guide/navigation.md
