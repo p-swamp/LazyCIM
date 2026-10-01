@@ -120,7 +120,8 @@ test suite.
 
     ```py
     import os
-    os.environ["CIMG_CIM_PROFILE"] = "cgmes_3_0_0"   # generated profile module
+
+    os.environ["CIMG_CIM_PROFILE"] = "cgmes_3_0_0"  # generated profile module
 
     from cimgraph.databases import XMLFile
     from cimgraph.models import FeederModel
@@ -129,9 +130,12 @@ test suite.
     network = FeederModel(container=None, connection=file)
     cim = network.cim
 
-    network.get_all_edges(cim.ACLineSegment)        # load this class's attributes
-    rows = [(line.name, line.r) for line in network.list_by_class(cim.ACLineSegment)
-            if "ARENDAL" in (line.name or "")]
+    network.get_all_edges(cim.ACLineSegment)  # load this class's attributes
+    rows = [
+        (line.name, line.r)
+        for line in network.list_by_class(cim.ACLineSegment)
+        if "ARENDAL" in (line.name or "")
+    ]
     ```
 
     Filtering happens in Python, after `get_all_edges()` has loaded a class.
@@ -144,8 +148,11 @@ test suite.
     import cimpy
 
     result = cimpy.cim_import(["EQ.xml", "TP.xml", "SSH.xml", "SV.xml"], "cgmes_v2_4_15")
-    lines = [o for o in result["topology"].values()
-             if type(o).__name__ == "ACLineSegment" and "ARENDAL" in o.name]
+    lines = [
+        o
+        for o in result["topology"].values()
+        if type(o).__name__ == "ACLineSegment" and "ARENDAL" in o.name
+    ]
     rows = [(line.name, line.r) for line in lines]
 
     cimpy.cim_export(result, "edited", "cgmes_v2_4_15", ["EQ", "TP", "SSH", "SV"])
@@ -164,7 +171,7 @@ test suite.
     model = get_single_client_model(
         ServiceConfig(server="127.0.0.1:7200", repo="nordic44", protocol="http")
     )
-    df = model.ac_lines()                                # index = mRID
+    df = model.ac_lines()  # index = mRID
     df = df[df["name"].str.contains("ARENDAL")][["name", "r"]]
     ```
 
@@ -179,8 +186,8 @@ test suite.
     import pandas as pd
     import triplets  # registers pd.read_RDF
 
-    data = pd.read_RDF(["Nordic44.zip"])                 # long ID / KEY / VALUE table
-    lines = data.type_tableview("ACLineSegment")         # pivot one class to columns
+    data = pd.read_RDF(["Nordic44.zip"])  # long ID / KEY / VALUE table
+    lines = data.type_tableview("ACLineSegment")  # pivot one class to columns
     df = lines[lines["IdentifiedObject.name"].str.contains("ARENDAL", na=False)]
     df = df[["IdentifiedObject.name", "ACLineSegment.r"]]
     ```
@@ -193,7 +200,7 @@ test suite.
     ```py
     from kgraphpy.utilities import load_graphs_from_cimxml
 
-    processor = load_graphs_from_cimxml(["EQ.xml"])[0]   # one CIMProcessor per file
+    processor = load_graphs_from_cimxml(["EQ.xml"])[0]  # one CIMProcessor per file
     rows = processor.graph.query("""
         PREFIX cim: <http://iec.ch/TC57/CIM100#>
         SELECT ?name ?r WHERE {
@@ -215,7 +222,7 @@ test suite.
     ```py
     import pypowsybl as pp
 
-    network = pp.network.load("Nordic44.zip")            # CGMES → IIDM
+    network = pp.network.load("Nordic44.zip")  # CGMES → IIDM
     lines = network.get_lines(attributes=["name", "r"])  # index = CGMES id
     df = lines[lines["name"].str.contains("ARENDAL")]
     ```
