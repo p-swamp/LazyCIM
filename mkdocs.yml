@@ -120,7 +120,6 @@ nav:
       - Bring your own model: start/your-data.md
   - Guide:
       - Backends: guide/backends.md
-      - Comparing tools: guide/comparison.md
       - Querying: guide/querying.md
       - Filtering with F: guide/filtering.md
       - Lazy navigation: guide/navigation.md
@@ -155,4 +154,5 @@ nav:
       - Testing: project/testing.md
       - Deploying the docs: project/deploying-docs.md
       - Data licensing: project/data-licensing.md
+      - Related tools: project/related-tools.md
       - About: project/about.md
