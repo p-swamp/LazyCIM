@@ -85,12 +85,15 @@ in-memory backend is UUID canonicalisation — it rewrites resource URIs into
 `urn:uuid:` form.
 
 ```bash
+pip install 'kgraphpy @ git+https://github.com/statnett/KGraphPy.git'
 pip install 'LazyCIM[kgraphpy]'
 ```
 
-Note that `kgraphpy` resolves from GitHub rather than PyPI, so it needs a
-VCS-capable installer. Prefer `InMemoryGraphBackend` unless you specifically
-need the canonicalisation.
+!!! warning "KGraphPy is not on PyPI"
+    `pip install 'LazyCIM[kgraphpy]'` on its own fails, because the extra
+    cannot point at a git repository from PyPI. Install `kgraphpy` from GitHub
+    first, as above. Prefer `InMemoryGraphBackend` unless you specifically
+    need the canonicalisation.
 
 KGraphPy does more than loading: it also handles model headers, profile
 bundles and DifferenceSets. See

@@ -1,0 +1,69 @@
+{
+    "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+    "bootstrap-sha": "2e3cf0c9e43d8ae16c80e2236345dba7b77a46ee",
+    "include-v-in-tag": true,
+    "packages": {
+        ".": {
+            "release-type": "python",
+            "package-name": "lazycim",
+            "bump-minor-pre-major": true,
+            "bump-patch-for-minor-pre-major": true,
+            "changelog-sections": [
+                {
+                    "type": "feat",
+                    "section": "Features"
+                },
+                {
+                    "type": "fix",
+                    "section": "Bug Fixes"
+                },
+                {
+                    "type": "perf",
+                    "section": "Performance"
+                },
+                {
+                    "type": "revert",
+                    "section": "Reverts"
+                },
+                {
+                    "type": "deps",
+                    "section": "Dependencies"
+                },
+                {
+                    "type": "docs",
+                    "section": "Documentation"
+                },
+                {
+                    "type": "chore",
+                    "section": "Miscellaneous",
+                    "hidden": true
+                },
+                {
+                    "type": "refactor",
+                    "section": "Refactoring",
+                    "hidden": true
+                },
+                {
+                    "type": "test",
+                    "section": "Tests",
+                    "hidden": true
+                },
+                {
+                    "type": "ci",
+                    "section": "CI",
+                    "hidden": true
+                },
+                {
+                    "type": "build",
+                    "section": "Build",
+                    "hidden": true
+                },
+                {
+                    "type": "style",
+                    "section": "Style",
+                    "hidden": true
+                }
+            ]
+        }
+    }
+}
