@@ -120,3 +120,12 @@
 .mermaid {
   text-align: center;
 }
+
+/* Tool comparison (project/related-tools.md): coloured yes / partial / no marks,
+   and a denser type size so the wide matrices fit without much scrolling. */
+.cmp-yes { color: #2e9e5b; }
+.cmp-part { color: #d08a00; }
+.cmp-no { color: var(--md-default-fg-color--lighter); }
+
+.cmp-table .md-typeset__table table:not([class]) { font-size: 0.68rem; }
+.cmp-table td:first-child { white-space: nowrap; font-weight: 600; }

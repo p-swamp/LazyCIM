@@ -74,6 +74,16 @@ GraphDB endpoint for production, and a small Protocol if you need another.
 
 ---
 
+## How it compares
+
+LazyCIM is one tool among several. CIM-Graph, CIMpy, PyCGMES, cimsparql,
+triplets, KGraphPy, pypowsybl and others each cover a different part of a CIM
+workflow, and several of them cover jobs LazyCIM does not, such as writing a
+conformant CGMES profile set. [Related tools](project/related-tools.md)
+compares them feature by feature and shows the same task in each.
+
+---
+
 ## Where it comes from
 
 LazyCIM is developed for the **p-SWAMP** project, hosted by

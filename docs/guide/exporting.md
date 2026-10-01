@@ -1,7 +1,8 @@
 <!--
   REVISE WITH PROFILE-AWARE EXPORT.
   This page and guide/profiles.md both document the same limitation. When
-  `serialize_profiles()` lands, both must be updated together.
+  `serialize_profiles()` lands, both must be updated together, along with
+  the export rows in project/related-tools.md.
 -->
 
 # Exporting
@@ -83,6 +84,9 @@ format you control.
     Profile-aware export is planned — the profile of every predicate is already
     stated in the RDFS you load, so the information is there. See
     [CGMES profiles](profiles.md).
+
+    Until then, [Related tools](../project/related-tools.md#object-apis) lists
+    the tools that do write CGMES profile sets.
 
 Two consequences worth being explicit about:
 

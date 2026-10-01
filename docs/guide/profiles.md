@@ -1,7 +1,8 @@
 <!--
   REVISE WITH PROFILE-AWARE EXPORT.
   This page and guide/exporting.md both document the limitation below. When
-  `serialize_profiles()` lands, both must be updated together.
+  `serialize_profiles()` lands, both must be updated together, along with
+  the export rows in project/related-tools.md.
 -->
 
 # CGMES profiles
@@ -108,6 +109,8 @@ profiles, which matters the moment you try to write the model out again.
       as a GraphDB repository the rest of your tooling reads from.
     - **Round-tripping CGMES files**: not supported. Edit the profile files
       with a CGMES-aware tool, or keep the model in a triple store.
+      [Related tools](../project/related-tools.md#object-apis) lists the
+      tools that can write a profile set.
 
 See [Exporting](exporting.md) for what `serialize()` does do.
 

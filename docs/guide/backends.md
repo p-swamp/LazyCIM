@@ -95,6 +95,11 @@ pip install 'LazyCIM[kgraphpy]'
     first, as above. Prefer `InMemoryGraphBackend` unless you specifically
     need the canonicalisation.
 
+KGraphPy does more than loading: it also handles model headers, profile
+bundles and DifferenceSets. See
+[Related tools](../project/related-tools.md#dataops) for how it complements
+LazyCIM.
+
 !!! warning "`RdflibGraphBackend` is deprecated"
     The class used to be named `RdflibGraphBackend`, even though it always
     loaded through KGraphPy rather than plain rdflib. The old name still works
