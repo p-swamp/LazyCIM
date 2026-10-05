@@ -740,56 +740,31 @@ class CIMRepository:
         issue. The catalog it reads is already cached, so binding costs nothing.
         """
         value = sparql_literal(mrid)
-        predicate_pattern, predicate_variable = self._mrid_predicate_pattern()
-
-        # Plain-literal match first: it is the case an index can serve.
-        rows = self._query(
-            f"""
-            SELECT ?s
-            WHERE {{
-                {predicate_pattern}
-                ?s {predicate_variable} {value} .
-            }}
-            LIMIT 1
-            """,
-            kind="lookup",
-        )
-        if rows:
-            return rows[0]["s"]
-
-        # Fall back to a string comparison, which also matches typed literals.
-        rows = self._query(
-            f"""
-            SELECT ?s
-            WHERE {{
-                {predicate_pattern}
-                ?s {predicate_variable} ?val .
-                FILTER(STR(?val) = {value})
-            }}
-            LIMIT 1
-            """,
-            kind="lookup",
-        )
-        if rows:
-            return rows[0]["s"]
-
+        predicates = self._mrid_predicates()
+        # The plain-literal match first, since it is the one an index can
+        # serve; the string comparison also matches typed literals.
+        for match in (
+            f"?s ?p {value} .",
+            f"?s ?p ?value . FILTER(STR(?value) = {value})",
+        ):
+            rows = self._query(
+                f"SELECT ?s WHERE {{ {predicates} {match} }} LIMIT 1", kind="lookup"
+            )
+            if rows:
+                return rows[0]["s"]
         return None
 
-    def _mrid_predicate_pattern(self) -> tuple[str, str]:
-        """Return the `VALUES` block and variable binding the mRID predicates.
+    def _mrid_predicates(self) -> str:
+        """Return a `VALUES` block binding `?p` to the mRID predicates.
 
-        Falls back to an unconstrained `?p` when the namespace is unknown or
-        declares no mRID predicate, preserving the behaviour of an
-        ontology-less store at the cost of a full scan.
+        Empty, leaving `?p` free, when the namespace is unknown or declares no
+        mRID predicate: the behaviour of an ontology-less store, at the cost of
+        a full scan.
         """
         if self.default_namespace is None:
-            return "", "?p"
-
+            return ""
         predicates = self._predicates.named(self.default_namespace, "mRID")
-        if not predicates:
-            return "", "?p"
-
-        return values_block("?mrid_predicate", predicates), "?mrid_predicate"
+        return values_block("?p", predicates) if predicates else ""
 
     # ======================================================
     # Instance Loading
