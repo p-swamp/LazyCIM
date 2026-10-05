@@ -4,8 +4,6 @@ The serialization helpers are pure and tested directly; the HTTP surface is
 driven through ``requests_mock``, so no server is involved.
 """
 
-from datetime import date
-
 import pytest
 from rdflib import BNode, Literal, URIRef
 
@@ -173,80 +171,6 @@ def test_to_sparql_term_renders_plain_values_as_literals(value):
 
 def test_to_sparql_term_quotes_a_string_that_is_not_a_uri():
     assert GraphDBBackend._to_sparql_term("ftp://grid/a").startswith('"')
-
-
-# ======================================================
-# _convert_term
-# ======================================================
-
-
-def test_convert_term_returns_a_uriref():
-    result = GraphDBBackend._convert_term({"type": "uri", "value": "http://grid/a"})
-
-    assert result == URIRef("http://grid/a")
-    assert isinstance(result, URIRef)
-
-
-def test_convert_term_returns_a_bnode():
-    result = GraphDBBackend._convert_term({"type": "bnode", "value": "b0"})
-
-    assert isinstance(result, BNode)
-    assert str(result) == "b0"
-
-
-def test_convert_term_returns_a_plain_literal_as_text():
-    assert (
-        GraphDBBackend._convert_term({"type": "literal", "value": "hello"}) == "hello"
-    )
-
-
-def test_convert_term_maps_a_known_typed_literal():
-    result = GraphDBBackend._convert_term(
-        {
-            "type": "typed-literal",
-            "value": "2026-09-23",
-            "datatype": "http://www.w3.org/2001/XMLSchema#date",
-        }
-    )
-
-    assert result == date(2026, 9, 23)
-
-
-def test_convert_term_passes_through_an_unknown_datatype():
-    result = GraphDBBackend._convert_term(
-        {"type": "typed-literal", "value": "42", "datatype": "http://grid/custom"}
-    )
-
-    assert result == "42"
-
-
-def test_convert_term_passes_through_a_typed_literal_without_a_datatype():
-    """rdflib maps None to None, so a missing datatype must not be looked up."""
-    assert (
-        GraphDBBackend._convert_term({"type": "typed-literal", "value": "42"}) == "42"
-    )
-
-
-def test_convert_term_maps_a_typed_literal_given_as_a_plain_string_datatype():
-    """The datatype arrives from JSON as str, but rdflib keys its mapping by URIRef.
-
-    URIRef.__eq__ rejects plain str, so without wrapping the lookup silently
-    misses and every typed literal degrades to its lexical form.
-    """
-    result = GraphDBBackend._convert_term(
-        {
-            "type": "typed-literal",
-            "value": "42",
-            "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-        }
-    )
-
-    assert result == 42
-    assert isinstance(result, int)
-
-
-def test_convert_term_passes_through_an_unrecognised_term_type():
-    assert GraphDBBackend._convert_term({"type": "mystery", "value": "x"}) == "x"
 
 
 # ======================================================

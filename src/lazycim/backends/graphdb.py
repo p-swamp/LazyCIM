@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, ClassVar, Self
 
 import requests
 from rdflib import BNode, Literal, URIRef
-from rdflib.term import _toPythonMapping
 
 from lazycim.config import (
     EnvSetting,
@@ -257,41 +256,6 @@ class GraphDBBackend(GraphBackendModel):
             timeout=overrides.get("timeout", 60),
             name=name,
         )
-
-    @staticmethod
-    def _convert_term(term: dict) -> object:
-        """
-        Convert SPARQL JSON binding back to python value.
-        """
-
-        term_type = term["type"]
-        value = term["value"]
-
-        if term_type == "uri":
-            return URIRef(value)
-
-        if term_type == "bnode":
-            return BNode(value)
-
-        if term_type == "literal":
-            return value
-
-        if term_type == "typed-literal":
-            datatype = term.get("datatype")
-
-            # The datatype arrives from SPARQL JSON as a plain string, but
-            # `_toPythonMapping` is keyed by URIRef, whose __eq__ rejects str --
-            # so it has to be wrapped or the lookup never matches. The mapping
-            # also holds a None key whose value is None, hence both guards.
-            if datatype is not None:
-                converter = _toPythonMapping.get(URIRef(datatype))
-
-                if converter is not None:
-                    return converter(value)
-
-            return value
-
-        return value
 
     def to_CIMGraph_backend(self) -> SPARQLEndpointConnection:
         raise NotImplementedError(
