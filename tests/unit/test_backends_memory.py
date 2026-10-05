@@ -56,6 +56,14 @@ def topology_file(tmp_path):
 
 
 @pytest.fixture
+def turtle_txt(tmp_path):
+    """Turtle behind a suffix rdflib cannot infer a parser from."""
+    path = tmp_path / "grid.txt"
+    path.write_text('<#_a> <urn:p> "v" .\n', encoding="utf-8")
+    return path
+
+
+@pytest.fixture
 def loaded(cimxml_file):
     return InMemoryGraphBackend("grid", files=[str(cimxml_file)])
 
@@ -188,6 +196,14 @@ def test_remove_triple_removes_an_exact_match(loaded):
     assert list(loaded.graph.objects(None, URIRef(NAME))) == []
 
 
+def test_remove_triple_with_a_predicate_leaves_the_other_predicates(loaded):
+    loaded.remove_triple("urn:cim#_line1", NAME, None)
+
+    line = URIRef("urn:cim#_line1")
+    assert (line, URIRef(NAME), None) not in loaded.graph
+    assert (line, URIRef(f"{CIM}IdentifiedObject.mRID"), None) in loaded.graph
+
+
 def test_remove_triple_treats_none_as_a_wildcard(loaded):
     loaded.remove_triple("urn:cim#_line1", None, None)
 
@@ -202,6 +218,35 @@ def test_remove_triples_treats_patterns_as_alternatives(loaded):
     assert (URIRef("urn:cim#_a"), None, None) not in loaded.graph
     assert (URIRef("urn:cim#_b"), None, None) not in loaded.graph
     assert (URIRef("urn:cim#_line1"), None, None) in loaded.graph
+
+
+def test_remove_triples_removes_only_an_exact_pattern(loaded):
+    mrid = f"{CIM}IdentifiedObject.mRID"
+    loaded.add_triples([("urn:cim#_a", NAME, "A"), ("urn:cim#_a", mrid, "A")])
+
+    loaded.remove_triples([("urn:cim#_a", NAME, "A")])
+
+    assert (URIRef("urn:cim#_a"), URIRef(NAME), None) not in loaded.graph
+    assert (URIRef("urn:cim#_a"), URIRef(mrid), Literal("A")) in loaded.graph
+
+
+# ======================================================
+# Parser format and base URI
+# ======================================================
+
+
+def test_the_constructor_passes_the_format_to_the_parser(turtle_txt):
+    backend = InMemoryGraphBackend("grid", files=[str(turtle_txt)], format="turtle")
+
+    assert (URIRef(f"{DEFAULT_PUBLIC_ID}#_a"), None, None) in backend.graph
+
+
+def test_load_takes_its_own_format_and_public_id(turtle_txt):
+    backend = InMemoryGraphBackend("grid")
+
+    backend.load(turtle_txt, format="turtle", public_id="urn:other")
+
+    assert (URIRef("urn:other#_a"), None, None) in backend.graph
 
 
 # ======================================================
@@ -256,6 +301,28 @@ def test_from_env_overrides_win_over_the_environment(monkeypatch, cimxml_file):
     monkeypatch.setenv("GRID_FILES", "does-not-exist.xml")
 
     assert len(InMemoryGraphBackend.from_env("grid", files=[str(cimxml_file)])) > 0
+
+
+def test_from_env_reads_the_format_and_names_the_backend(monkeypatch, turtle_txt):
+    monkeypatch.setenv("GRID_FILES", str(turtle_txt))
+    monkeypatch.setenv("GRID_FORMAT", "turtle")
+
+    backend = InMemoryGraphBackend.from_env("grid")
+
+    assert backend.name == "grid"
+    assert (URIRef(f"{DEFAULT_PUBLIC_ID}#_a"), None, None) in backend.graph
+
+
+def test_from_env_format_and_public_id_overrides_win(monkeypatch, turtle_txt):
+    monkeypatch.setenv("GRID_FILES", str(turtle_txt))
+    monkeypatch.setenv("GRID_FORMAT", "xml")
+    monkeypatch.setenv("GRID_PUBLIC_ID", "urn:env")
+
+    backend = InMemoryGraphBackend.from_env(
+        "grid", format="turtle", public_id="urn:override"
+    )
+
+    assert (URIRef("urn:override#_a"), None, None) in backend.graph
 
 
 def test_from_env_requires_files(monkeypatch):
