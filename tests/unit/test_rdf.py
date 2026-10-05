@@ -236,6 +236,16 @@ def test_format_is_inferred_from_the_suffix_when_unset(tmp_path):
     assert (URIRef("urn:cim#_a"), URIRef("urn:p"), Literal("v")) in graph
 
 
+def test_an_explicit_format_overrides_the_suffix(tmp_path):
+    """A .txt file is not something rdflib can guess the syntax of."""
+    turtle = tmp_path / "extra.txt"
+    turtle.write_text('<urn:cim#_a> <urn:p> "v" .\n', encoding="utf-8")
+
+    graph = parse_into(Graph(), [str(turtle)], format="turtle")
+
+    assert (URIRef("urn:cim#_a"), URIRef("urn:p"), Literal("v")) in graph
+
+
 def test_parsing_accumulates_across_calls(split_profiles):
     graph = Graph()
 

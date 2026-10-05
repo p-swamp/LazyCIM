@@ -38,15 +38,15 @@ def test_attribute_access_extends_the_path():
 
 def test_private_attributes_are_not_path_segments():
     """Dunder and private lookups must raise, not silently become segments."""
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_private$"):
         F.name._private
 
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_not_a_root$"):
         F._not_a_root
 
 
 def test_field_builder_rejects_private_names():
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_nope$"):
         F._nope
 
 
@@ -61,7 +61,9 @@ def test_path_selects_a_query_scope_by_index():
 
 
 def test_path_requires_an_integer_index():
-    with pytest.raises(TypeError, match="integer query path index"):
+    with pytest.raises(
+        TypeError, match=r"^F\.Path\(\) expects an integer query path index\.$"
+    ):
         F.Path("2")
 
 
@@ -77,19 +79,32 @@ def test_indexing_applies_to_the_last_segment():
     assert path.indices == (1, None)
 
 
+def test_indexing_keeps_the_query_scope():
+    assert F.Path(1).Terminals[0].root == 1
+
+
+def test_a_path_built_without_indices_gets_one_per_segment():
+    assert Path(("Terminals",))[0].indices == (0,)
+    assert Path(("Terminals",)).name.indices == (None, None)
+
+
 def test_indexing_accepts_a_negative_index():
     assert F.Terminals[-1].indices == (-1,)
 
 
 def test_indexing_requires_a_preceding_field():
-    with pytest.raises(ValueError, match="requires a preceding field"):
+    with pytest.raises(
+        ValueError, match=r"^A CIM relationship index requires a preceding field\.$"
+    ):
         F._root[0]
 
 
 @pytest.mark.parametrize("index", ["0", 1.0, True, None])
 def test_indexing_requires_an_integer(index):
     """`bool` is explicitly excluded even though it is an int subclass."""
-    with pytest.raises(TypeError, match="indexes must be integers"):
+    with pytest.raises(
+        TypeError, match=r"^CIM relationship indexes must be integers\.$"
+    ):
         F.Terminals[index]
 
 
@@ -155,6 +170,7 @@ def test_string_predicates(method, operator):
     expression = getattr(F.name, method)("ARENDAL")
 
     assert isinstance(expression, StringExpression)
+    assert fields(expression.path) == fields(F.name)
     assert expression.operator == operator
     assert expression.value == "ARENDAL"
 
@@ -176,7 +192,9 @@ def test_any_builds_a_scoped_expression():
 
 
 def test_any_requires_an_expression():
-    with pytest.raises(TypeError, match="expects a CIM filter expression"):
+    with pytest.raises(
+        TypeError, match=r"^any\(\) expects a CIM filter expression built from F\.$"
+    ):
         F.Terminals.any("name == 'A'")
 
 
@@ -205,7 +223,10 @@ def test_and_or_and_invert_compose_expressions():
 
 def test_expressions_have_no_truth_value():
     """`and`/`or` would silently collapse an expression, so __bool__ refuses."""
-    with pytest.raises(TypeError, match="do not have a truth value"):
+    with pytest.raises(
+        TypeError,
+        match=r"^CIM filter expressions do not have a truth value; use & or \|\.$",
+    ):
         bool(F.name == "A")
 
 

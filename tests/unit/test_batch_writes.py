@@ -243,10 +243,11 @@ def test_the_protocol_loops_when_a_backend_only_writes_one_triple():
 
     backend = _Backend()
     backend.add_triples([("s1", "p", "o"), ("s2", "p", "o")])
-    backend.remove_triples([("s1", None, None)])
+    backend.remove_triples([("s1", None, None), ("s2", "p", "o")])
 
     assert calls == [
         ("add", "s1", "p", "o"),
         ("add", "s2", "p", "o"),
         ("remove", "s1", None, None),
+        ("remove", "s2", "p", "o"),
     ]
