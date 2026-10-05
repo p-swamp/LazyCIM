@@ -142,8 +142,70 @@ def test_query_handles_a_payload_without_results():
 
 
 def test_from_mrid_raises_when_nothing_matches(repo):
-    with pytest.raises(ValueError, match="Could not find object with mRID=NOPE"):
+    with pytest.raises(ValueError, match=r"^Could not find object with mRID=NOPE$"):
         repo.from_mRID("NOPE")
+
+
+def _mrid_store() -> RecordingRDFStore:
+    """One plain mRID, one typed mRID, and a name that looks like an mRID."""
+    from rdflib import Literal, URIRef
+
+    graph = graph_from_triples(
+        [
+            ("http://grid/plain", f"{CIM}IdentifiedObject.mRID", "PLAIN-1"),
+            ("http://grid/named", f"{CIM}IdentifiedObject.name", "SHARED"),
+        ]
+    )
+    graph.add(
+        (
+            URIRef("http://grid/typed"),
+            URIRef(f"{CIM}IdentifiedObject.mRID"),
+            Literal(12345),
+        )
+    )
+    return RecordingRDFStore(graph)
+
+
+@pytest.mark.parametrize(
+    ("mrid", "expected", "lookups"),
+    [
+        ("PLAIN-1", "http://grid/plain", 1),
+        ("12345", "http://grid/typed", 2),
+        ("MISSING", None, 2),
+    ],
+    ids=["plain-literal", "typed-literal", "missing"],
+)
+def test_an_mrid_lookup_tries_the_indexable_match_first(mrid, expected, lookups):
+    """A plain literal is one lookup; only a miss pays for the STR() comparison."""
+    repo = CIMRepository(_mrid_store(), default_namespace=CIM)
+    repo._predicates.named(CIM, "mRID")
+
+    with repo.measure() as work:
+        assert repo._uri_from_mrid(mrid) == expected
+
+    assert work.by_kind == {"lookup": lookups}
+
+
+def test_a_known_namespace_matches_only_its_mrid_predicates():
+    repo = CIMRepository(_mrid_store(), default_namespace=CIM)
+
+    assert repo._uri_from_mrid("SHARED") is None
+
+
+def test_without_a_namespace_any_predicate_can_carry_the_mrid():
+    """The documented cost of an ontology-less store: a scan over every triple."""
+    repo = CIMRepository(_mrid_store())
+
+    assert repo._uri_from_mrid("SHARED") == "http://grid/named"
+
+
+def test_a_namespace_declaring_no_mrid_predicate_falls_back_to_any_predicate():
+    graph = graph_from_triples(
+        [("http://grid/named", f"{CIM}IdentifiedObject.name", "SHARED")]
+    )
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    assert repo._uri_from_mrid("SHARED") == "http://grid/named"
 
 
 def test_from_mrid_uses_the_cache_on_the_second_call(
