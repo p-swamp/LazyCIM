@@ -251,18 +251,37 @@ def test_resolve_child_predicate_requires_a_namespace(repo):
         repo._resolve_child_predicate("Terminal", "Terminals", line)
 
 
-def test_warns_when_ontology_is_present_but_no_default_namespace(recwarn):
-    """Ontology is loaded and resolvable, but nothing tells the repo its namespace."""
+@pytest.mark.parametrize(
+    "load",
+    [
+        lambda repo: repo.from_uri(LINE_URI),
+        lambda repo: repo.from_uris([LINE_URI]),
+        lambda repo: list(repo.from_uri(LINE_URI).Terminals),
+    ],
+    ids=["from_uri", "prefetch", "lazy-list"],
+)
+def test_warns_once_at_the_caller_when_no_default_namespace_is_set(recwarn, load):
+    """Ontology is loaded and resolvable, but nothing tells the repo its namespace.
+
+    However deep in the library the object is built, the warning must point
+    at the code that asked for it, and be given once per repository.
+    """
     graph = sample_cim_graph()
     add_sample_ontology(graph)
     repo = CIMRepository(RecordingRDFStore(graph))
 
+    load(repo)
+    repo.invalidate_caches(ontology=False)
     repo.from_uri(LINE_URI)
 
-    assert any(
-        issubclass(w.category, UserWarning) and "default_namespace" in str(w.message)
-        for w in recwarn.list
+    assert len(recwarn.list) == 1
+    warning = recwarn.list[0]
+    assert warning.category is UserWarning
+    assert str(warning.message).startswith(
+        "Ontology definitions were found for 'ACLineSegment' but this "
+        "CIMRepository has no default_namespace set;"
     )
+    assert warning.filename == __file__
 
 
 def test_no_warning_when_default_namespace_is_set(recwarn):

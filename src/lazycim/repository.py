@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -34,6 +35,9 @@ from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
 from lazycim.sparql import values_block
 from lazycim.stats import QueryStats
+
+#: Warnings skip every frame under this directory to reach the user's code.
+_PACKAGE_DIR = os.path.dirname(__file__)
 
 
 class CIMRepository:
@@ -283,7 +287,9 @@ class CIMRepository:
                 "provenance and strict field validation will be unavailable. "
                 "Pass default_namespace=<namespace> to CIMRepository to enable them.",
                 UserWarning,
-                stacklevel=2,
+                # Objects are built at varying depths inside the library, so
+                # skip all of it rather than count frames to the caller.
+                skip_file_prefixes=(_PACKAGE_DIR,),
             )
 
         # 2. Augment schema based on discovered attributes if ontology is missing or incomplete
