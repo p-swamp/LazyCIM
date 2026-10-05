@@ -208,26 +208,14 @@ class Ontology:
     def schema(self, rdf_type: str) -> dict[str, type]:
         """Discover property names and types for an RDF type via ontology domain/range."""
         if rdf_type in self.schemas:
-            logger.trace(
-                "Ontology schema cache hit for {rdf_type}: {fields}",
-                rdf_type=rdf_type,
-                fields=sorted(self.schemas[rdf_type]),
-            )
             return self.schemas[rdf_type]
 
         schema: dict[str, type] = {"mRID": str}
         try:
             for property_uri, range_uri in self._chain_properties(rdf_type):
                 schema[property_name(property_uri)] = python_type(range_uri)
-            logger.trace(
-                "Ontology schema discovered for {rdf_type}: {fields}",
-                rdf_type=rdf_type,
-                fields=sorted(schema),
-            )
-        except (ValueError, KeyError):
-            logger.trace(
-                "Failed to discover ontology schema for {rdf_type}", rdf_type=rdf_type
-            )
+        except (ValueError, KeyError) as error:
+            logger.trace("No ontology schema for {}: {}", rdf_type, error)
 
         self.schemas[rdf_type] = schema
         return schema

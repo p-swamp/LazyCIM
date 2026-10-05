@@ -69,6 +69,16 @@ def test_get_or_create_no_duplicate_warning_on_cache_hit(captured_logs):
     assert not captured_logs.messages("WARNING")
 
 
+def test_building_a_model_is_traced(captured_logs):
+    factory = DynamicModelFactory()
+
+    factory.get_or_create("Widget", {"mRID": str, "extra": int})
+
+    assert captured_logs.messages("TRACE") == [
+        "Built model Widget with fields ['extra', 'mRID']"
+    ]
+
+
 def test_get_or_create_ontology_only_stamps_strict_fields():
     """`get_or_create_ontology_only` marks exactly the ontology fields, plus mRID."""
     factory = DynamicModelFactory()

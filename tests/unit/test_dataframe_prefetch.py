@@ -185,8 +185,8 @@ def test_an_automatic_projection_still_has_the_right_columns(synthetic):
 # ======================================================
 
 
-def test_an_unresolvable_path_does_not_break_the_projection(synthetic):
-    """The walker must swallow anything a speculative traversal raises."""
+def test_an_unresolvable_path_does_not_break_the_projection(synthetic, captured_logs):
+    """The walker must swallow anything a speculative traversal raises, and say so."""
     repo, _store = synthetic(3)
 
     frame = repo.query(L.ACLineSegments).to_dataframe(
@@ -195,6 +195,10 @@ def test_an_unresolvable_path_does_not_break_the_projection(synthetic):
 
     assert set(frame["good"]) == {"LINE 0", "LINE 1", "LINE 2"}
     assert frame["bad"].isna().all()
+    assert any(
+        message.startswith("Not prefetching 'nonsense': ")
+        for message in captured_logs.messages("TRACE")
+    )
 
 
 def test_a_projection_over_no_rows_costs_nothing_extra(synthetic):

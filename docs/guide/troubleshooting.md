@@ -190,5 +190,6 @@ logger.remove()
 logger.add(sys.stderr, level="INFO")
 ```
 
-`TRACE` shows every query plan and traversal, which is verbose but definitive
-when a filter is not doing what you meant.
+`TRACE` shows every SPARQL query sent, labelled with what it is for, and every
+object and model built from the answers. It is verbose but definitive when a
+filter is not doing what you meant.

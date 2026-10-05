@@ -194,7 +194,6 @@ class CIMRepository:
             The dynamically constructed CIM object instance.
         """
         if uri in self.object_cache:
-            logger.trace("Returning cached object for URI {uri}", uri=uri)
             return self.object_cache[uri]
 
         forward, reverse = self._fetch_instance_rows([uri])
@@ -232,7 +231,6 @@ class CIMRepository:
         if not pending:
             return
 
-        logger.trace("Prefetching {count} CIM resources", count=len(pending))
         forward, reverse = self._fetch_instance_rows(pending)
 
         for uri in pending:
@@ -676,7 +674,7 @@ class CIMRepository:
             with a default so existing call sites keep working; see
             :data:`lazycim.stats.QUERY_KINDS`.
         """
-        logger.trace("Executing CIM SPARQL query:\n{}", sparql)
+        logger.trace("Executing {} query:\n{}", kind, sparql)
         started = perf_counter()
         result = self.db.execute(sparql)
 

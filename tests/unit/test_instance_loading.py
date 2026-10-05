@@ -212,14 +212,22 @@ def test_a_loaded_object_is_bound_to_its_resource():
     assert repo.object_cache["LINE-NIDAROS-STJORDAL"] is line
 
 
-def test_materializing_an_object_is_traced(captured_logs):
+def test_loading_an_object_traces_its_queries_and_materialization(captured_logs):
     repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
 
     repo.from_uri(LINE_URI)
 
-    assert f"Materialized {LINE_URI} as ACLineSegment" in captured_logs.messages(
-        "TRACE"
-    )
+    traces = captured_logs.messages("TRACE")
+    assert f"Materialized {LINE_URI} as ACLineSegment" in traces
+    # Each query is logged with its kind, then its text on the following lines.
+    executed = [message.partition("\n") for message in traces if "query:" in message]
+    assert [heading for heading, _, _ in executed] == [
+        "Executing instance query:",
+        "Executing instance query:",
+        "Executing ontology query:",
+        "Executing ontology query:",
+    ]
+    assert "SELECT ?s ?p ?o" in executed[0][2]
 
 
 def test_an_untyped_resource_asks_the_ontology_nothing():
@@ -335,7 +343,7 @@ def test_objects_are_cached_by_uri_and_mrid():
 # ======================================================
 
 
-def test_schema_discovery_survives_a_failing_ontology_query():
+def test_schema_discovery_survives_a_failing_ontology_query(captured_logs):
     """An ontology-less store still yields a usable, discovery-built model."""
     store = _FailingStore(
         sample_cim_graph(), "SELECT ?cls ?property ?range", ValueError("no ontology")
@@ -346,6 +354,10 @@ def test_schema_discovery_survives_a_failing_ontology_query():
 
     assert line.mRID == "LINE-NIDAROS-STJORDAL"
     assert line.r == 0.052
+    assert (
+        f"No ontology schema for {CIM}ACLineSegment: no ontology"
+        in captured_logs.messages("TRACE")
+    )
 
 
 def test_inheritance_discovery_survives_a_failing_query():

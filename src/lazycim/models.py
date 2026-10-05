@@ -297,19 +297,7 @@ class DynamicModelFactory:
                 widened_fields.append(field_name)
 
         if class_name in self.cache and not new_fields:
-            logger.trace(
-                "Dynamic model cache hit for {class_name} with {field_count} known fields",
-                class_name=class_name,
-                field_count=len(known),
-            )
             return self.cache[class_name]
-
-        if widened_fields:
-            logger.trace(
-                "Widening discovered field(s) on {class_name} from int to float: {fields}",
-                class_name=class_name,
-                fields=widened_fields,
-            )
 
         discovered_new_fields = sorted(
             name
@@ -322,19 +310,6 @@ class DynamicModelFactory:
                 "not declared in the ontology: {fields}",
                 class_name=class_name,
                 fields=discovered_new_fields,
-            )
-
-        if new_fields:
-            logger.trace(
-                "Expanding dynamic model {class_name} with {new_field_count} new fields from {source}",
-                class_name=class_name,
-                new_field_count=len(new_fields),
-                source="ontology + instance discovery",
-            )
-        else:
-            logger.trace(
-                "Creating dynamic model {class_name} from cached schema",
-                class_name=class_name,
             )
 
         known.update(new_fields)
@@ -352,9 +327,5 @@ class DynamicModelFactory:
         )
 
         self.cache[class_name] = model
-        logger.trace(
-            "Dynamic model created for {class_name} with {field_count} fields",
-            class_name=class_name,
-            field_count=len(model_fields),
-        )
+        logger.trace("Built model {} with fields {}", class_name, sorted(known))
         return model

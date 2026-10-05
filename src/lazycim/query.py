@@ -65,7 +65,6 @@ class CIMQuery:
         if name.startswith("_"):
             raise AttributeError(name)
         traversal = (*self.traversal, name)
-        logger.trace("Extended CIM query traversal: {}", traversal)
         return CIMQuery(
             self.repository,
             self.uris,
@@ -83,9 +82,6 @@ class CIMQuery:
             raise ValueError(
                 "Indexed CIM paths are supported only in dataframe projections."
             )
-        logger.trace(
-            "Added CIM query filter at traversal {}: {}", self.traversal, expression
-        )
         return CIMQuery(
             self.repository,
             self.uris,
@@ -284,9 +280,7 @@ class CIMQuery:
                 # This walk is a performance hint, so a segment that does not
                 # resolve here simply is not prefetched; evaluation will report
                 # it properly. Nothing is swallowed that a caller would see.
-                logger.trace(
-                    "Not prefetching {segment!r}: {error}", segment=segment, error=error
-                )
+                logger.trace("Not prefetching {!r}: {}", segment, error)
 
         return containers
 
@@ -551,14 +545,6 @@ class CIMQuery:
         return [row["resource"] for row in rows if "resource" in row]
 
     def _compile_plan(self) -> _CompiledPlan:
-        logger.trace(
-            "Compiling CIM query: root_class={}, namespace={}, uris={}, traversal={}, filters={}",
-            self.root_class,
-            self.root_namespace,
-            len(self.uris),
-            self.traversal,
-            len(self.expressions),
-        )
         compiler = _SparqlCompiler(
             self.repository, self.root_namespace, self.root_class
         )
@@ -581,11 +567,6 @@ class CIMQuery:
             )
 
         plan = "\n".join(patterns)
-        logger.trace(
-            "Compiled CIM query plan with result variable {}:\n{}",
-            current_variable,
-            plan,
-        )
         return _CompiledPlan(plan, current_variable, tuple(scope_variables))
 
     def _root_pattern(self, root_variable: str, compiler: _SparqlCompiler) -> str:
