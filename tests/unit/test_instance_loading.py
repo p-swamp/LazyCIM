@@ -212,6 +212,29 @@ def test_a_loaded_object_is_bound_to_its_resource():
     assert repo.object_cache["LINE-NIDAROS-STJORDAL"] is line
 
 
+def test_materializing_an_object_is_traced(captured_logs):
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
+
+    repo.from_uri(LINE_URI)
+
+    assert f"Materialized {LINE_URI} as ACLineSegment" in captured_logs.messages(
+        "TRACE"
+    )
+
+
+def test_an_untyped_resource_asks_the_ontology_nothing():
+    """There is no class to look up, even when a namespace is configured."""
+    graph = graph_from_triples([("http://grid/orphan", f"{CIM}Thing.value", "1")])
+    add_sample_ontology(graph)
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    with repo.measure() as work:
+        orphan = repo.from_uri("http://grid/orphan")
+
+    assert type(orphan).__name__ == "DynamicCIMObject"
+    assert work.by_kind == {"instance": 2}
+
+
 def test_a_class_is_named_after_its_type_in_a_slash_namespace():
     graph = graph_from_triples(
         [("http://grid/b", RDF_TYPE, "http://example.org/model/Breaker")]

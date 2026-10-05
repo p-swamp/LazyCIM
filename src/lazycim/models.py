@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from loguru import logger
@@ -236,10 +237,20 @@ class DynamicModelFactory:
         model = self.get_or_create(
             class_name, ontology_fields, ontology_field_names=frozenset(ontology_fields)
         )
-        fields = frozenset(ontology_fields) | {"mRID"}
-        self.ontology_fields[class_name] = fields
-        model._ontology_fields = fields
+        self.stamp_ontology_fields(class_name, ontology_fields)
         return model
+
+    def stamp_ontology_fields(
+        self, class_name: str, field_names: Iterable[str]
+    ) -> None:
+        """Record the fields the ontology declares for `class_name`, plus mRID.
+
+        Creation and modification are validated against exactly these, so they
+        must never include a field that was only discovered in the data.
+        """
+        fields = frozenset(field_names) | {"mRID"}
+        self.ontology_fields[class_name] = fields
+        self.cache[class_name]._ontology_fields = fields
 
     def get_or_create(
         self,

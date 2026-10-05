@@ -248,97 +248,68 @@ class CIMRepository:
     ) -> DynamicCIMObject:
         """Build, validate and cache the object for one resource's field values."""
         rdf_type = self._ontology.resolve_rdf_type(rdf_types)
-        if rdf_type:
-            class_name = local_name(rdf_type)
-            logger.trace(
-                "Resolved RDF type for {uri}: {rdf_type} -> class {class_name}",
-                uri=uri,
-                rdf_type=rdf_type,
-                class_name=class_name,
-            )
-        else:
-            class_name = "DynamicCIMObject"
-            logger.trace(
-                "No RDF type available for {uri}; falling back to generic DynamicCIMObject",
-                uri=uri,
-            )
+        class_name = local_name(rdf_type) if rdf_type else "DynamicCIMObject"
 
-        # 1. Discover schema from ontology if present. Copied, because the
-        # discovered fields added below belong to this object, not the class.
+        # Copied, because the fields discovered below belong to this object,
+        # not to its class.
         schema = dict(self._ontology.schema(rdf_type)) if rdf_type else {}
-
-        # Fields present before discovery augmentation are ontology-sourced and
-        # must never be retyped once known (unlike discovered fields, which may
-        # be safely widened from int to float).
+        # Ontology fields are never retyped once known; discovered ones may
+        # still widen from int to float.
         ontology_field_names = frozenset(schema)
-
-        # Ontology info was resolvable (more than the always-present mRID), yet
-        # there is no namespace to stamp `_ontology_fields` with below -- warn
-        # once so debug_object()'s UNKNOWN provenance isn't a silent surprise.
-        if (
-            not self._namespace_warning_emitted
-            and not self.default_namespace
-            and ontology_field_names - {"mRID"}
-        ):
-            self._namespace_warning_emitted = True
-            warnings.warn(
-                f"Ontology definitions were found for {class_name!r} but this "
-                "CIMRepository has no default_namespace set; debug_object() "
-                "provenance and strict field validation will be unavailable. "
-                "Pass default_namespace=<namespace> to CIMRepository to enable them.",
-                UserWarning,
-                # Objects are built at varying depths inside the library, so
-                # skip all of it rather than count frames to the caller.
-                skip_file_prefixes=(_PACKAGE_DIR,),
-            )
-
-        # 2. Augment schema based on discovered attributes if ontology is missing or incomplete
-        new_fields = []
+        if ontology_field_names - {"mRID"}:
+            self._warn_if_no_namespace(class_name)
         for field_name, value in values.items():
             if field_name not in schema:
                 schema[field_name] = self._infer_python_type(value)
-                new_fields.append(field_name)
 
-        if new_fields:
-            logger.trace(
-                "Ontology schema incomplete for {class_name}; added discovered fields: {fields}",
-                class_name=class_name,
-                fields=new_fields,
-            )
-
-        # 3. Create or fetch dynamic Pydantic model
         model_cls = self.models.get_or_create(
             class_name, schema, ontology_field_names=ontology_field_names
         )
-
-        # Stamp strict ontology-only fields (never discovered ones) when a default
-        # namespace is configured, so later modifications can be validated against it.
         if self.default_namespace and rdf_type:
-            ontology_schema = self._ontology.ontology_schema(
-                class_name, self.default_namespace
+            self.models.stamp_ontology_fields(
+                class_name,
+                self._ontology.ontology_schema(class_name, self.default_namespace),
             )
-            ontology_fields = frozenset(ontology_schema) | {"mRID"}
-            self.models.ontology_fields[class_name] = ontology_fields
-            model_cls._ontology_fields = ontology_fields
 
-        # 4. Instantiate and validate
         obj = model_cls.model_validate(values)
         obj._repo = self
         obj._uri = uri
         obj._rdf_type = rdf_type
-        logger.trace(
-            "Validated object {class_name} for {uri} with {field_count} values",
-            class_name=class_name,
-            uri=uri,
-            field_count=len(values),
+        logger.trace("Materialized {} as {}", uri, class_name)
+        self._cache(obj)
+        return obj
+
+    def _warn_if_no_namespace(self, class_name: str) -> None:
+        """Warn, once, that the ontology was found but cannot be stamped.
+
+        Without a namespace there is nothing to stamp `_ontology_fields` with,
+        and debug_object()'s UNKNOWN provenance would be a silent surprise.
+        """
+        if self.default_namespace or self._namespace_warning_emitted:
+            return
+        self._namespace_warning_emitted = True
+        warnings.warn(
+            f"Ontology definitions were found for {class_name!r} but this "
+            "CIMRepository has no default_namespace set; debug_object() "
+            "provenance and strict field validation will be unavailable. "
+            "Pass default_namespace=<namespace> to CIMRepository to enable them.",
+            UserWarning,
+            # Objects are built at varying depths inside the library, so skip
+            # all of it rather than count frames to the caller.
+            skip_file_prefixes=(_PACKAGE_DIR,),
         )
 
-        self.object_cache[uri] = obj
-        mrid = getattr(obj, "mRID", None)
-        if mrid:
-            self.object_cache[mrid] = obj
+    def _cache(self, obj: DynamicCIMObject) -> None:
+        """Make `obj` reachable by its URI and, when it has one, its mRID."""
+        self.object_cache[obj.uri] = obj
+        if obj.mRID:
+            self.object_cache[obj.mRID] = obj
 
-        return obj
+    def _uncache(self, obj: DynamicCIMObject) -> None:
+        """Forget `obj` under both of the keys `_cache` may have used."""
+        self.object_cache.pop(obj.uri, None)
+        if obj.mRID:
+            self.object_cache.pop(obj.mRID, None)
 
     def query(self, cim_class: CIMClass, namespace: str | None = None) -> CIMQuery:
         """Create a lazy query rooted in all instances of a CIM class."""
@@ -373,9 +344,7 @@ class CIMRepository:
             raise ValueError("Cannot track an object without a URI.")
         obj._repo = self
         self._created[uri] = obj
-        self.object_cache[uri] = obj
-        if obj.mRID:
-            self.object_cache[obj.mRID] = obj
+        self._cache(obj)
         return obj
 
     def delete(self, obj: DynamicCIMObject) -> None:
@@ -422,8 +391,8 @@ class CIMRepository:
         operations.extend(modification_removals)
         operations.extend(modification_additions)
 
-        for uri in list(self._deleted):
-            operations.extend(self._deletion_operations(uri))
+        for obj in list(self._deleted.values()):
+            operations.extend(self._deletion_operations(obj))
 
         for kind, run in groupby(operations, key=itemgetter(0)):
             triples = [operation for _kind, operation in run]
@@ -471,10 +440,8 @@ class CIMRepository:
             for name, (old_value, _new_value) in field_changes.items():
                 self._set_field_untracked(obj, name, old_value)
 
-        for uri, obj in self._created.items():
-            self.object_cache.pop(uri, None)
-            if obj.mRID:
-                self.object_cache.pop(obj.mRID, None)
+        for obj in self._created.values():
+            self._uncache(obj)
 
         self._created.clear()
         self._modified.clear()
@@ -512,8 +479,7 @@ class CIMRepository:
         obj._uri = uri
 
         self._created[uri] = obj
-        self.object_cache[uri] = obj
-        self.object_cache[mrid] = obj
+        self._cache(obj)
         return obj
 
     def _resolve_child_predicate(
@@ -663,10 +629,7 @@ class CIMRepository:
                 continue
             operations.append(("add", (uri, predicate, self._triple_value(value))))
 
-        self.object_cache[uri] = obj
-        if obj.mRID:
-            self.object_cache[obj.mRID] = obj
-
+        self._cache(obj)
         return operations
 
     def _modification_operations(
@@ -692,14 +655,10 @@ class CIMRepository:
             operations.append(("add", (uri, predicate, self._triple_value(new_value))))
         return operations
 
-    def _deletion_operations(self, uri: str) -> list[tuple[str, tuple]]:
+    def _deletion_operations(self, obj: DynamicCIMObject) -> list[tuple[str, tuple]]:
         """Return the removals that erase an object and every reference to it."""
-        obj = self._deleted.get(uri)
-        self.object_cache.pop(uri, None)
-        if obj is not None and obj.mRID:
-            self.object_cache.pop(obj.mRID, None)
-
-        return [("remove", (uri, None, None)), ("remove", (None, None, uri))]
+        self._uncache(obj)
+        return [("remove", (obj.uri, None, None)), ("remove", (None, None, obj.uri))]
 
     # ======================================================
     # Query wrapper
