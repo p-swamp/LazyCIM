@@ -55,9 +55,9 @@ flowchart LR
 | `GraphBackendModel` | `backend.py` | The Protocol a store satisfies. |
 
 Supporting modules: `sparql.py` (escaping, the single chokepoint), `stats.py`
-(round-trip instrumentation), `constants.py`, `changes.py`, `config.py`,
-`_names.py`, `_rows.py` (turning a resource's rows into field values),
-`_rdf.py`, `_corpora.py`, `demo.py`.
+(round-trip instrumentation), `debug.py` (`debug_object`), `_rows.py` (turning
+a resource's rows into field values), `_names.py`, `constants.py`,
+`changes.py`, `config.py`, `_rdf.py`, `_corpora.py`, `demo.py`.
 
 ## The separation that matters
 
