@@ -1053,37 +1053,6 @@ class CIMRepository:
     # RDF Type
     # ======================================================
 
-    def _get_rdf_type(self, uri: str) -> str:
-        """Get the primary rdf:type URI for a given resource."""
-        query = f"""
-        SELECT ?type
-        WHERE {{
-            <{uri}> <{RDF_TYPE}> ?type .
-        }}
-        """
-        rows = self._query(query, kind="instance")
-        if not rows:
-            query_alt = f"""
-            SELECT ?type
-            WHERE {{
-                <{uri}> a ?type .
-            }}
-            """
-            rows = self._query(query_alt, kind="instance")
-
-        if not rows:
-            raise ValueError(f"No rdf:type found for {uri}")
-
-        types = [r["type"] for r in rows if "type" in r]
-        # Filter out root OWL/RDFS generic types if a more specific CIM type exists
-        meaningful_types = [
-            t
-            for t in types
-            if not t.endswith(("#Thing", "#Resource", "/Thing", "/Resource"))
-        ]
-        candidates = meaningful_types or types
-        return self._most_specific_type(candidates)
-
     def _most_specific_type(self, candidates: list[str]) -> str:
         """Pick the leaf/most-derived type among candidates sharing an rdfs:subClassOf chain.
 
@@ -1235,17 +1204,6 @@ class CIMRepository:
     # ======================================================
     # Instance Loading
     # ======================================================
-
-    def _load_instance(self, uri: str) -> dict[str, Any]:
-        """Load direct outgoing and incoming CIM links for a resource.
-
-        Retained as the single-resource form of the batch path.
-        """
-        forward, reverse = self._fetch_instance_rows([uri])
-        values, _types = self._group_instance_rows(
-            uri, forward.get(uri, []), reverse.get(uri, [])
-        )
-        return values
 
     def _fetch_instance_rows(
         self, uris: Sequence[str]
