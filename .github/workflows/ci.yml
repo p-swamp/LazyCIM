@@ -218,16 +218,19 @@ jobs:
     needs: [lint, coverage, docs-build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
+    # The action authenticates with the PAT below, so GITHUB_TOKEN needs nothing.
+    permissions: {}
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
+      # A PR opened with GITHUB_TOKEN does not trigger workflows, so CI would
+      # never run on the release PR. A fine-grained PAT (contents, pull
+      # requests and issues: read & write, this repo only) avoids that.
       - id: release
         uses: googleapis/release-please-action@v4
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
