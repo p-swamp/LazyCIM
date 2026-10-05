@@ -9,12 +9,15 @@ library itself grows.
 
 from __future__ import annotations
 
+import warnings
+from pathlib import Path
 from typing import Any
 
 import pytest
 from loguru import logger
 from rdflib import Graph
 
+import lazycim
 from lazycim import CIMRepository
 from lazycim.backends.memory import InMemoryGraphBackend
 
@@ -104,6 +107,18 @@ class RecordingRDFStore(InMemoryGraphBackend):
         self.write_calls = 0
         self.triples_written = 0
         self.triples_removed = 0
+
+
+_LAZYCIM_DIR = Path(lazycim.__file__).parent
+
+
+def reported_outside_lazycim(warning: warnings.WarningMessage) -> bool:
+    """Whether a warning names a frame outside the library, as a user needs.
+
+    Not compared with the test's own file: under mutation testing, mutmut's
+    trampoline sits between the library and whoever called it.
+    """
+    return not Path(warning.filename).is_relative_to(_LAZYCIM_DIR)
 
 
 class LogCapture:

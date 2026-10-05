@@ -10,7 +10,7 @@ from lazycim.constants import RDF_TYPE
 from lazycim.lazy import LazyList, LazyObject
 from lazycim.models import DynamicCIMObject
 
-from ..conftest import RecordingRDFStore
+from ..conftest import RecordingRDFStore, reported_outside_lazycim
 from ..fixtures.graphs import (
     CIM,
     XSD_FLOAT,
@@ -345,7 +345,7 @@ def test_warns_once_at_the_caller_when_no_default_namespace_is_set(recwarn, load
         "provenance and strict field validation will be unavailable. "
         "Pass default_namespace=<namespace> to CIMRepository to enable them."
     )
-    assert warning.filename == __file__
+    assert reported_outside_lazycim(warning)
 
 
 def test_no_warning_when_default_namespace_is_set(recwarn):
