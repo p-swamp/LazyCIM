@@ -224,19 +224,30 @@ def test_the_predicate_catalog_is_cached_per_namespace():
     store = RecordingRDFStore(sample_cim_graph())
     repo = CIMRepository(store)
 
-    repo._predicates_for(CIM, "name")
+    repo._predicates.named(CIM, "name")
     store.reset_counts()
-    repo._predicates_for(CIM, "mRID")
+    repo._predicates.named(CIM, "mRID")
 
     assert store.query_count == 0
+
+
+def test_invalidating_caches_rereads_the_predicate_catalog():
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
+    repo._predicates.named(CIM, "name")
+
+    repo.invalidate_caches(instances=False)
+    with repo.measure() as work:
+        repo._predicates.named(CIM, "name")
+
+    assert work.by_kind == {"catalog": 1}
 
 
 def test_the_predicate_catalog_is_one_catalog_query():
     repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
 
     with repo.measure() as work:
-        repo._predicates_for(CIM, "name")
-        repo._collection_predicates_for(CIM, "Terminal")
+        repo._predicates.named(CIM, "name")
+        repo._predicates.owned_by(CIM, "Terminal")
 
     assert work.by_kind == {"catalog": 1}
 
@@ -252,21 +263,23 @@ def test_predicates_are_grouped_by_local_name_across_owners():
     )
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    assert repo._predicates_for(CIM, "name") == (
+    assert repo._predicates.named(CIM, "name") == (
         f"{CIM}IdentifiedObject.name",
         f"{CIM}Terminal.name",
     )
-    assert repo._predicates_for(CIM, "unknown") == ()
+    assert repo._predicates.named(CIM, "unknown") == ()
 
 
 def test_collection_predicates_can_be_filtered_by_target_class():
     repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
 
-    everything = repo._collection_predicates_for(CIM, "Terminal")
-    targeted = repo._collection_predicates_for(CIM, "Terminal", "ConnectivityNode")
+    everything = repo._predicates.owned_by(CIM, "Terminal")
+    targeted = repo._predicates.owned_by(CIM, "Terminal", "ConnectivityNode")
 
     assert f"{CIM}Terminal.ConnectivityNode" in everything
     assert targeted == (f"{CIM}Terminal.ConnectivityNode",)
+    # The target is the whole name after the dot, not any suffix of it.
+    assert repo._predicates.owned_by(CIM, "Terminal", "Node") == ()
 
 
 def test_collection_predicates_ignore_predicates_without_an_owner():
@@ -280,8 +293,8 @@ def test_collection_predicates_ignore_predicates_without_an_owner():
     )
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    assert repo._collection_predicates_for(CIM, "Terminal") == (f"{CIM}Terminal.name",)
-    assert repo._collection_predicates_for(CIM, "undotted") == ()
+    assert repo._predicates.owned_by(CIM, "Terminal") == (f"{CIM}Terminal.name",)
+    assert repo._predicates.owned_by(CIM, "undotted") == ()
 
 
 def test_collection_predicates_survive_an_undotted_predicate_of_the_same_name():
@@ -295,7 +308,7 @@ def test_collection_predicates_survive_an_undotted_predicate_of_the_same_name():
     )
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    assert repo._collection_predicates_for(CIM, "Terminal") == (
+    assert repo._predicates.owned_by(CIM, "Terminal") == (
         f"{CIM}Terminal.A",
         f"{CIM}Terminal.Nested.b",
     )

@@ -774,14 +774,14 @@ class _SparqlCompiler:
     def _predicates_for(self, property_name: str) -> tuple[str, ...]:
         if self._namespace is None:
             return ()
-        return self._repository._predicates_for(self._namespace, property_name)
+        return self._repository._predicates.named(self._namespace, property_name)
 
     def _collection_predicates_for(
         self, source_class: str, target_class: str | None
     ) -> tuple[str, ...]:
         if self._namespace is None:
             return ()
-        return self._repository._collection_predicates_for(
+        return self._repository._predicates.owned_by(
             self._namespace, source_class, target_class
         )
 

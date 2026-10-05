@@ -34,7 +34,7 @@ def measure(synthetic_repository, n_lines, operation, *, warm: bool = True) -> i
     repo, store = synthetic_repository(n_lines, default_namespace=CIM)
     if warm:
         repo.query(L.ACLineSegments).count()
-        repo._predicates_for(CIM, "name")
+        repo._predicates.named(CIM, "name")
     store.reset_counts()
     operation(repo)
     return store.query_count

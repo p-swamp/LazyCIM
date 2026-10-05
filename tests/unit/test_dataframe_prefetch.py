@@ -27,7 +27,7 @@ def synthetic():
         repo = CIMRepository(store, default_namespace=CIM, **kwargs)
         # Warm the ontology so the measurement is about row count alone.
         repo.query(L.ACLineSegments).count()
-        repo._predicates_for(CIM, "name")
+        repo._predicates.named(CIM, "name")
         store.reset_counts()
         return repo, store
 

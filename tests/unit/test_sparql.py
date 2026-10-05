@@ -212,7 +212,7 @@ def test_mrid_lookup_binds_the_predicate_when_the_namespace_is_known():
     )
     store = RecordingRDFStore(graph)
     repo = CIMRepository(store, default_namespace=CIM)
-    repo._predicates_for(CIM, "mRID")
+    repo._predicates.named(CIM, "mRID")
     store.reset_counts()
 
     assert repo._uri_from_mrid("LINE-1") == "http://grid/a"

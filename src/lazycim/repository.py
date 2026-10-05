@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from loguru import logger
 
+from lazycim._catalog import PredicateCatalog
 from lazycim._names import property_name
 from lazycim._ontology import Ontology
 from lazycim.changes import ChangeStatus
@@ -71,10 +72,7 @@ class CIMRepository:
         self.models = DynamicModelFactory()
         self._ontology = Ontology(self._query)
         self.object_cache: dict[str, DynamicCIMObject] = {}
-        self._namespace_predicates: dict[str, dict[str, tuple[str, ...]]] = {}
-        self._namespace_collection_predicates: dict[
-            str, dict[str, tuple[str, ...]]
-        ] = {}
+        self._predicates = PredicateCatalog(self._query)
         self.default_namespace = self._normalize_namespace(default_namespace)
         self._namespace_warning_emitted = False
         self._empty_collection_cache: dict[tuple[str, str], str | None] = {}
@@ -122,8 +120,7 @@ class CIMRepository:
         if ontology:
             self._ontology.clear()
             self._empty_collection_cache.clear()
-            self._namespace_predicates.clear()
-            self._namespace_collection_predicates.clear()
+            self._predicates.clear()
 
         if instances:
             # Anything with uncommitted work stays, or committing it later
@@ -741,81 +738,6 @@ class CIMRepository:
         self.stats.record_query(kind, len(rows), perf_counter() - started)
         return rows
 
-    def _predicates_for(self, namespace: str, name: str) -> tuple[str, ...]:
-        """Return cached predicate URIs with a CIM local property name."""
-        predicates = self._namespace_predicates.get(namespace)
-        if predicates is None:
-            logger.trace("Discovering CIM predicates for namespace {}", namespace)
-            namespace_literal = sparql_literal(namespace)
-            rows = self._query(
-                f"""
-                SELECT DISTINCT ?predicate
-                WHERE {{
-                    ?subject ?predicate ?object .
-                    FILTER(STRSTARTS(STR(?predicate), {namespace_literal}))
-                }}
-                """,
-                kind="catalog",
-            )
-            grouped: dict[str, list[str]] = {}
-            for row in rows:
-                predicate = row.get("predicate")
-                if predicate is None:
-                    continue
-                grouped.setdefault(property_name(predicate), []).append(predicate)
-            predicates = {
-                name: tuple(sorted(set(uris))) for name, uris in grouped.items()
-            }
-            self._namespace_predicates[namespace] = predicates
-            logger.trace(
-                "Cached {} CIM predicate names for namespace {}",
-                len(predicates),
-                namespace,
-            )
-        else:
-            logger.trace("Reusing CIM predicate catalog for namespace {}", namespace)
-        return predicates.get(name, ())
-
-    def _collection_predicates_for(
-        self, namespace: str, source_class: str, target_class: str | None = None
-    ) -> tuple[str, ...]:
-        """Return cached collection predicates, optionally targeting a CIM class."""
-        collections = self._namespace_collection_predicates.get(namespace)
-        if collections is None:
-            logger.trace(
-                "Building CIM collection predicate catalog for namespace {}", namespace
-            )
-            self._predicates_for(namespace, "")
-            collections = {}
-            for predicates in self._namespace_predicates[namespace].values():
-                for predicate in predicates:
-                    local_name = predicate.removeprefix(namespace)
-                    if "." not in local_name:
-                        continue
-                    owner, _ = local_name.split(".", maxsplit=1)
-                    collections.setdefault(owner, []).append(predicate)
-            collections = {
-                owner: tuple(sorted(set(uris))) for owner, uris in collections.items()
-            }
-            self._namespace_collection_predicates[namespace] = collections
-            logger.trace(
-                "Cached {} CIM collection predicate owners for namespace {}",
-                len(collections),
-                namespace,
-            )
-        else:
-            logger.trace(
-                "Reusing CIM collection predicate catalog for namespace {}", namespace
-            )
-        predicates = collections.get(source_class, ())
-        if target_class is None:
-            return predicates
-        return tuple(
-            predicate
-            for predicate in predicates
-            if predicate.removeprefix(namespace).endswith(f".{target_class}")
-        )
-
     # ======================================================
     # Helpers
     # ======================================================
@@ -942,7 +864,7 @@ class CIMRepository:
         if self.default_namespace is None:
             return "", "?p"
 
-        predicates = self._predicates_for(self.default_namespace, "mRID")
+        predicates = self._predicates.named(self.default_namespace, "mRID")
         if not predicates:
             return "", "?p"
 
