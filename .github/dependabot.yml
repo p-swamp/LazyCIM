@@ -11,6 +11,11 @@ updates:
     schedule:
       interval: "weekly"
 
+    # Hold back freshly published versions, the window in which a compromised
+    # release is usually caught and yanked.
+    cooldown:
+      default-days: 7
+
     open-pull-requests-limit: 10
 
     groups:
@@ -25,6 +30,30 @@ updates:
 
     commit-message:
       prefix: "deps"
+
+    reviewers:
+      - lazycim-admins
+
+  # Actions are pinned to commit SHAs; this keeps the SHAs and their version
+  # comments current.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+    cooldown:
+      default-days: 7
+
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+    labels:
+      - dependencies
+
+    commit-message:
+      prefix: "ci"
 
     reviewers:
       - lazycim-admins
