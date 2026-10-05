@@ -138,4 +138,10 @@ do_not_mutate = [
     # mutmut's trampoline replaces, so even the unmutated run fails.
     "src/lazycim/utils.py",
 ]
-pytest_add_cli_args_test_selection = ["tests/unit/", "tests/performance/"]
+pytest_add_cli_args_test_selection = [
+    "tests/unit/",
+    "tests/performance/",
+    # Checks the release configuration rather than lazycim, so it cannot kill a
+    # mutant, and it reads a root file that mutmut does not copy into mutants/.
+    "--ignore=tests/unit/test_release_config.py",
+]
