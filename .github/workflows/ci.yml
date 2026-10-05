@@ -20,6 +20,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -38,6 +39,7 @@ jobs:
   unit:
     name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
@@ -80,6 +82,7 @@ jobs:
   integration:
     name: Integration (real CGMES corpora)
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -130,6 +133,7 @@ jobs:
   docs-examples:
     name: Documentation examples
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -179,6 +183,7 @@ jobs:
   coverage:
     name: Coverage gate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     needs: [unit, integration, docs-examples]
@@ -219,6 +224,7 @@ jobs:
   docs-build:
     name: Docs build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -241,6 +247,7 @@ jobs:
     needs: [lint, coverage, docs-build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # The action authenticates with the PAT below, so GITHUB_TOKEN needs nothing.
     permissions: {}
     outputs:
@@ -262,6 +269,7 @@ jobs:
     needs: [lint, coverage, docs-build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -280,7 +288,7 @@ jobs:
         run: uv version --frozen --bump patch --bump dev=${{ github.run_number }}
 
       - run: uv build
-      - run: uvx twine check --strict dist/*
+      - run: uvx twine@7.0.0 check --strict dist/*
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
@@ -292,6 +300,7 @@ jobs:
     name: Publish to TestPyPI
     needs: build-dev
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: pypi_dlcnbrw_test
       url: https://test.pypi.org/p/lazycim
@@ -312,6 +321,7 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -327,7 +337,7 @@ jobs:
           python-version: "3.12"
 
       - run: uv build
-      - run: uvx twine check --strict dist/*
+      - run: uvx twine@7.0.0 check --strict dist/*
 
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
@@ -339,6 +349,7 @@ jobs:
     name: Publish to PyPI
     needs: build-release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: pypi_DLCNBRW
       url: https://pypi.org/p/lazycim
