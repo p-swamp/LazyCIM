@@ -231,6 +231,34 @@ def test_the_predicate_catalog_is_cached_per_namespace():
     assert store.query_count == 0
 
 
+def test_the_predicate_catalog_is_one_catalog_query():
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
+
+    with repo.measure() as work:
+        repo._predicates_for(CIM, "name")
+        repo._collection_predicates_for(CIM, "Terminal")
+
+    assert work.by_kind == {"catalog": 1}
+
+
+def test_predicates_are_grouped_by_local_name_across_owners():
+    graph = graph_from_triples(
+        [
+            ("http://grid/a", f"{CIM}Terminal.name", "A"),
+            ("http://grid/b", f"{CIM}IdentifiedObject.name", "B"),
+            ("http://grid/b", f"{CIM}IdentifiedObject.mRID", "B"),
+            ("http://grid/c", "http://other/ns#Thing.name", "C"),
+        ]
+    )
+    repo = CIMRepository(RecordingRDFStore(graph))
+
+    assert repo._predicates_for(CIM, "name") == (
+        f"{CIM}IdentifiedObject.name",
+        f"{CIM}Terminal.name",
+    )
+    assert repo._predicates_for(CIM, "unknown") == ()
+
+
 def test_collection_predicates_can_be_filtered_by_target_class():
     repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
 
@@ -254,6 +282,23 @@ def test_collection_predicates_ignore_predicates_without_an_owner():
 
     assert repo._collection_predicates_for(CIM, "Terminal") == (f"{CIM}Terminal.name",)
     assert repo._collection_predicates_for(CIM, "undotted") == ()
+
+
+def test_collection_predicates_survive_an_undotted_predicate_of_the_same_name():
+    """`cim:A` sorts before `cim:Terminal.A` and must not hide it."""
+    graph = graph_from_triples(
+        [
+            ("http://grid/a", f"{CIM}A", "x"),
+            ("http://grid/a", f"{CIM}Terminal.A", "y"),
+            ("http://grid/a", f"{CIM}Terminal.Nested.b", "z"),
+        ]
+    )
+    repo = CIMRepository(RecordingRDFStore(graph))
+
+    assert repo._collection_predicates_for(CIM, "Terminal") == (
+        f"{CIM}Terminal.A",
+        f"{CIM}Terminal.Nested.b",
+    )
 
 
 # ======================================================
