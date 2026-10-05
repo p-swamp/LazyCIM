@@ -242,7 +242,7 @@ def test_resolving_a_deep_hierarchy_is_bounded(synthetic_repository):
 
     with repo.measure() as work:
         for _ in range(20):
-            repo._inheritance_chain(f"{CIM}ACLineSegment")
-            repo._get_schema(f"{CIM}ACLineSegment")
+            repo._ontology.chain(f"{CIM}ACLineSegment")
+            repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert work.queries == 0

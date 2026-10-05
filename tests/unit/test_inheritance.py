@@ -37,7 +37,7 @@ def deep_hierarchy() -> tuple[CIMRepository, RecordingRDFStore]:
 def test_the_chain_runs_from_the_leaf_to_the_root(deep_hierarchy):
     repo, _ = deep_hierarchy
 
-    chain = repo._inheritance_chain(f"{CIM}ACLineSegment")
+    chain = repo._ontology.chain(f"{CIM}ACLineSegment")
 
     assert chain == ACLINESEGMENT_CHAIN
 
@@ -45,7 +45,7 @@ def test_the_chain_runs_from_the_leaf_to_the_root(deep_hierarchy):
 def test_a_class_with_no_parent_is_its_own_chain(deep_hierarchy):
     repo, _ = deep_hierarchy
 
-    assert repo._inheritance_chain(f"{CIM}Unknown") == [f"{CIM}Unknown"]
+    assert repo._ontology.chain(f"{CIM}Unknown") == [f"{CIM}Unknown"]
 
 
 def test_multiple_inheritance_includes_every_ancestor():
@@ -57,7 +57,7 @@ def test_multiple_inheritance_includes_every_ancestor():
     graph.add((URIRef(f"{CIM}Right"), subclass_of, URIRef(f"{CIM}Root")))
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    chain = repo._inheritance_chain(f"{CIM}Hybrid")
+    chain = repo._ontology.chain(f"{CIM}Hybrid")
 
     assert chain[0] == f"{CIM}Hybrid"
     assert set(chain) == {
@@ -83,7 +83,7 @@ def test_a_cyclic_hierarchy_terminates():
     graph.add((URIRef(f"{CIM}B"), subclass_of, URIRef(f"{CIM}A")))
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    chain = repo._inheritance_chain(f"{CIM}A")
+    chain = repo._ontology.chain(f"{CIM}A")
 
     assert chain == [f"{CIM}A", f"{CIM}B"]
 
@@ -95,9 +95,9 @@ def test_a_cycle_is_not_cached_as_the_truncated_chain():
     graph.add((URIRef(f"{CIM}A"), subclass_of, URIRef(f"{CIM}B")))
     graph.add((URIRef(f"{CIM}B"), subclass_of, URIRef(f"{CIM}A")))
     repo = CIMRepository(RecordingRDFStore(graph))
-    repo._inheritance_chain(f"{CIM}A")
+    repo._ontology.chain(f"{CIM}A")
 
-    assert repo._inheritance_chain(f"{CIM}B") == [f"{CIM}B", f"{CIM}A"]
+    assert repo._ontology.chain(f"{CIM}B") == [f"{CIM}B", f"{CIM}A"]
 
 
 def test_a_self_referential_class_terminates():
@@ -105,7 +105,7 @@ def test_a_self_referential_class_terminates():
     graph.add((URIRef(f"{CIM}A"), URIRef(RDFS_SUBCLASS_OF), URIRef(f"{CIM}A")))
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    assert repo._inheritance_chain(f"{CIM}A") == [f"{CIM}A"]
+    assert repo._ontology.chain(f"{CIM}A") == [f"{CIM}A"]
 
 
 # ======================================================
@@ -115,10 +115,10 @@ def test_a_self_referential_class_terminates():
 
 def test_the_chain_is_cached(deep_hierarchy):
     repo, store = deep_hierarchy
-    first = repo._inheritance_chain(f"{CIM}ACLineSegment")
+    first = repo._ontology.chain(f"{CIM}ACLineSegment")
 
     store.reset_counts()
-    second = repo._inheritance_chain(f"{CIM}ACLineSegment")
+    second = repo._ontology.chain(f"{CIM}ACLineSegment")
 
     assert second == first
     assert store.query_count == 0
@@ -129,7 +129,7 @@ def test_resolving_a_chain_costs_one_query_per_class(deep_hierarchy):
     repo, store = deep_hierarchy
     store.reset_counts()
 
-    repo._inheritance_chain(f"{CIM}ACLineSegment")
+    repo._ontology.chain(f"{CIM}ACLineSegment")
 
     assert store.query_count == len(ACLINESEGMENT_CHAIN)
 
@@ -137,10 +137,10 @@ def test_resolving_a_chain_costs_one_query_per_class(deep_hierarchy):
 def test_ancestors_are_cached_too(deep_hierarchy):
     """Resolving a leaf resolves its ancestors, so those are free afterwards."""
     repo, store = deep_hierarchy
-    repo._inheritance_chain(f"{CIM}ACLineSegment")
+    repo._ontology.chain(f"{CIM}ACLineSegment")
 
     store.reset_counts()
-    chain = repo._inheritance_chain(f"{CIM}Equipment")
+    chain = repo._ontology.chain(f"{CIM}Equipment")
 
     assert chain[0] == f"{CIM}Equipment"
     assert store.query_count == 0
@@ -148,11 +148,11 @@ def test_ancestors_are_cached_too(deep_hierarchy):
 
 def test_a_chain_that_reaches_a_cached_ancestor_is_cached(deep_hierarchy):
     repo, store = deep_hierarchy
-    repo._inheritance_chain(f"{CIM}Equipment")
-    repo._inheritance_chain(f"{CIM}ACLineSegment")
+    repo._ontology.chain(f"{CIM}Equipment")
+    repo._ontology.chain(f"{CIM}ACLineSegment")
 
     store.reset_counts()
-    repo._inheritance_chain(f"{CIM}ACLineSegment")
+    repo._ontology.chain(f"{CIM}ACLineSegment")
 
     assert store.query_count == 0
 
@@ -167,10 +167,10 @@ def test_a_diamond_hierarchy_is_cached():
     graph.add((URIRef(f"{CIM}Right"), subclass_of, URIRef(f"{CIM}Root")))
     store = RecordingRDFStore(graph)
     repo = CIMRepository(store)
-    repo._inheritance_chain(f"{CIM}Hybrid")
+    repo._ontology.chain(f"{CIM}Hybrid")
 
     store.reset_counts()
-    repo._inheritance_chain(f"{CIM}Hybrid")
+    repo._ontology.chain(f"{CIM}Hybrid")
 
     assert store.query_count == 0
 
@@ -179,7 +179,7 @@ def test_hierarchy_queries_are_reported_as_ontology_work(deep_hierarchy):
     repo, _ = deep_hierarchy
 
     with repo.measure() as work:
-        repo._inheritance_chain(f"{CIM}ACLineSegment")
+        repo._ontology.chain(f"{CIM}ACLineSegment")
 
     assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN)}
 
@@ -188,10 +188,10 @@ def test_the_cache_returns_an_isolated_list(deep_hierarchy):
     """Callers must not be able to corrupt the cache by mutating a result."""
     repo, _ = deep_hierarchy
 
-    first = repo._inheritance_chain(f"{CIM}ACLineSegment")
+    first = repo._ontology.chain(f"{CIM}ACLineSegment")
     first.append("http://grid/injected")
 
-    assert "http://grid/injected" not in repo._inheritance_chain(f"{CIM}ACLineSegment")
+    assert "http://grid/injected" not in repo._ontology.chain(f"{CIM}ACLineSegment")
 
 
 def test_schema_discovery_stops_re_resolving_the_chain(deep_hierarchy):
@@ -200,7 +200,7 @@ def test_schema_discovery_stops_re_resolving_the_chain(deep_hierarchy):
     repo.from_uri("http://grid/line-1")
 
     store.reset_counts()
-    repo._get_schema(f"{CIM}ACLineSegment")
+    repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert store.query_count == 0
 
@@ -223,14 +223,16 @@ def test_the_most_specific_type_is_the_descendant(deep_hierarchy, candidates):
     """Reasoners also assert every ancestor type, in no promised order."""
     repo, _ = deep_hierarchy
 
-    assert repo._most_specific_type(candidates) == f"{CIM}ACLineSegment"
+    assert repo._ontology.most_specific_type(candidates) == f"{CIM}ACLineSegment"
 
 
 def test_a_single_type_is_taken_without_querying(deep_hierarchy):
     repo, _ = deep_hierarchy
 
     with repo.measure() as work:
-        assert repo._most_specific_type([f"{CIM}Conductor"]) == f"{CIM}Conductor"
+        assert (
+            repo._ontology.most_specific_type([f"{CIM}Conductor"]) == f"{CIM}Conductor"
+        )
 
     assert work.queries == 0
 
@@ -247,11 +249,14 @@ def test_a_single_type_is_taken_without_querying(deep_hierarchy):
 def test_generic_root_types_lose_to_a_cim_type(deep_hierarchy, generic):
     repo, _ = deep_hierarchy
 
-    assert repo._resolve_rdf_type([generic, f"{CIM}Conductor"]) == f"{CIM}Conductor"
-    assert repo._resolve_rdf_type([generic]) == generic
+    assert (
+        repo._ontology.resolve_rdf_type([generic, f"{CIM}Conductor"])
+        == f"{CIM}Conductor"
+    )
+    assert repo._ontology.resolve_rdf_type([generic]) == generic
 
 
 def test_a_resource_without_types_has_none(deep_hierarchy):
     repo, _ = deep_hierarchy
 
-    assert repo._resolve_rdf_type([]) is None
+    assert repo._ontology.resolve_rdf_type([]) is None

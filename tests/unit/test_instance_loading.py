@@ -188,7 +188,7 @@ def test_inheritance_discovery_survives_a_failing_query():
     store = _FailingStore(sample_cim_graph(), "SELECT ?parent", ValueError("no rdfs"))
     repo = CIMRepository(store)
 
-    assert repo._inheritance_chain(f"{CIM}ACLineSegment") == [f"{CIM}ACLineSegment"]
+    assert repo._ontology.chain(f"{CIM}ACLineSegment") == [f"{CIM}ACLineSegment"]
 
 
 def test_the_ontology_schema_is_cached_per_class():
@@ -200,9 +200,9 @@ def test_the_ontology_schema_is_cached_per_class():
     store = RecordingRDFStore(graph)
     repo = CIMRepository(store, default_namespace=CIM)
 
-    first = repo._get_ontology_schema("ACLineSegment", CIM)
+    first = repo._ontology.ontology_schema("ACLineSegment", CIM)
     store.reset_counts()
-    second = repo._get_ontology_schema("ACLineSegment", CIM)
+    second = repo._ontology.ontology_schema("ACLineSegment", CIM)
 
     assert second is first
     assert store.query_count == 0
@@ -212,9 +212,9 @@ def test_the_discovered_schema_is_cached_per_rdf_type():
     store = RecordingRDFStore(sample_cim_graph())
     repo = CIMRepository(store)
 
-    first = repo._get_schema(f"{CIM}ACLineSegment")
+    first = repo._ontology.schema(f"{CIM}ACLineSegment")
     store.reset_counts()
-    second = repo._get_schema(f"{CIM}ACLineSegment")
+    second = repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert second is first
     assert store.query_count == 0

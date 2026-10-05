@@ -162,7 +162,7 @@ For your own, start with these:
 - **No transactions.** `commit()` is a batched flush.
 - **No reasoning.** It walks `rdfs:subClassOf` itself. If your store *does*
   reason and materialises every ancestor type, that is handled —
-  `_most_specific_type` picks the leaf.
+  `Ontology.most_specific_type` picks the leaf.
 - **No prefixes.** Every query is emitted with full IRIs, since SPARQL 1.1
   predefines none.
 - **No result ordering.** Anything order-dependent is sorted explicitly.

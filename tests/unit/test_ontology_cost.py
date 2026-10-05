@@ -61,10 +61,10 @@ def cim_model() -> tuple[CIMRepository, RecordingRDFStore]:
 def test_a_predicate_range_is_cached(cim_model):
     repo, store = cim_model
     predicate = f"{CIM}Terminal.ConductingEquipment"
-    first = repo._predicate_range(predicate)
+    first = repo._ontology.range_of(predicate)
 
     store.reset_counts()
-    second = repo._predicate_range(predicate)
+    second = repo._ontology.range_of(predicate)
 
     assert second == first == f"{CIM}ConductingEquipment"
     assert store.query_count == 0
@@ -74,10 +74,10 @@ def test_an_undeclared_range_is_cached_as_absent(cim_model):
     """A negative result must be remembered too, or it is re-queried forever."""
     repo, store = cim_model
 
-    assert repo._predicate_range(f"{CIM}Nothing.declared") is None
+    assert repo._ontology.range_of(f"{CIM}Nothing.declared") is None
 
     store.reset_counts()
-    assert repo._predicate_range(f"{CIM}Nothing.declared") is None
+    assert repo._ontology.range_of(f"{CIM}Nothing.declared") is None
     assert store.query_count == 0
 
 
@@ -89,10 +89,10 @@ def test_an_undeclared_range_is_cached_as_absent(cim_model):
 def test_discovering_a_schema_costs_one_domain_query(cim_model):
     """The whole inheritance chain is asked for in one query, not one per class."""
     repo, store = cim_model
-    repo._inheritance_chain(f"{CIM}ACLineSegment")  # Isolate the domain cost.
+    repo._ontology.chain(f"{CIM}ACLineSegment")  # Isolate the domain cost.
 
     store.reset_counts()
-    schema = repo._get_schema(f"{CIM}ACLineSegment")
+    schema = repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert {"mRID", "name", "r", "x"} <= set(schema)
     assert store.query_count == 1
@@ -100,10 +100,10 @@ def test_discovering_a_schema_costs_one_domain_query(cim_model):
 
 def test_the_ontology_schema_costs_one_domain_query(cim_model):
     repo, store = cim_model
-    repo._inheritance_chain(f"{CIM}ACLineSegment")
+    repo._ontology.chain(f"{CIM}ACLineSegment")
 
     store.reset_counts()
-    schema = repo._get_ontology_schema("ACLineSegment", CIM)
+    schema = repo._ontology.ontology_schema("ACLineSegment", CIM)
 
     assert schema["r"][1] == f"{CIM}Conductor.r"
     assert store.query_count == 1
@@ -113,8 +113,8 @@ def test_ontology_lookups_are_reported_as_ontology_work(cim_model):
     repo, _ = cim_model
 
     with repo.measure() as work:
-        repo._get_ontology_schema("ACLineSegment", CIM)
-        repo._predicate_range(f"{CIM}Terminal.ConductingEquipment")
+        repo._ontology.ontology_schema("ACLineSegment", CIM)
+        repo._ontology.range_of(f"{CIM}Terminal.ConductingEquipment")
 
     # One subClassOf query per class, one domain query, one range query.
     assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN) + 2}
@@ -123,7 +123,7 @@ def test_ontology_lookups_are_reported_as_ontology_work(cim_model):
 def test_domain_properties_carry_their_range_for_every_class_asked(cim_model):
     repo, _ = cim_model
 
-    by_class = repo._domain_properties([f"{CIM}Conductor", f"{CIM}Equipment"])
+    by_class = repo._ontology.domain_properties([f"{CIM}Conductor", f"{CIM}Equipment"])
 
     assert by_class == {
         f"{CIM}Conductor": [
@@ -141,7 +141,7 @@ def test_the_ontology_schema_types_each_field_and_always_has_an_mrid():
     add_property(graph, f"{CIM}Switch.ratedCurrent", f"{CIM}Switch", XSD_FLOAT)
     repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
 
-    schema = repo._get_ontology_schema("Breaker", CIM)
+    schema = repo._ontology.ontology_schema("Breaker", CIM)
 
     assert schema == {
         "mRID": (str, f"{CIM}IdentifiedObject.mRID"),
@@ -163,7 +163,7 @@ def test_an_ancestor_property_wins_over_a_leaf_of_the_same_name():
     )
     repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
 
-    schema = repo._get_ontology_schema("Breaker", CIM)
+    schema = repo._ontology.ontology_schema("Breaker", CIM)
 
     assert schema["name"][1] == f"{CIM}IdentifiedObject.name"
 
@@ -240,12 +240,12 @@ def test_resolving_an_absent_collection_still_returns_an_attachable_list(cim_mod
 
 def test_invalidate_caches_forces_rediscovery(cim_model):
     repo, store = cim_model
-    repo._get_schema(f"{CIM}ACLineSegment")
-    repo._predicate_range(f"{CIM}Terminal.ConductingEquipment")
+    repo._ontology.schema(f"{CIM}ACLineSegment")
+    repo._ontology.range_of(f"{CIM}Terminal.ConductingEquipment")
 
     repo.invalidate_caches()
     store.reset_counts()
-    repo._get_schema(f"{CIM}ACLineSegment")
+    repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert store.query_count > 0
 

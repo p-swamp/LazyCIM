@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from lazycim import CIMRepository, L
+from lazycim._ontology import python_type
 from lazycim.constants import RDF_TYPE
 from lazycim.lazy import LazyList, LazyObject
 from lazycim.models import DynamicCIMObject
@@ -45,19 +46,6 @@ def repo() -> CIMRepository:
 def test_normalize_namespace(namespace, expected):
     """A namespace without a terminator gets '#', matching CIM convention."""
     assert CIMRepository._normalize_namespace(namespace) == expected
-
-
-@pytest.mark.parametrize(
-    ("uri", "expected"),
-    [
-        (f"{CIM}IdentifiedObject.mRID", "mRID"),
-        (f"{CIM}Terminal", "Terminal"),
-        ("http://example.org/cim/Conductor.r", "r"),
-        ("http://example.org/cim/Conductor", "Conductor"),
-    ],
-)
-def test_cim_property_name(uri, expected):
-    assert CIMRepository._cim_property_name(uri) == expected
 
 
 @pytest.mark.parametrize(
@@ -125,11 +113,11 @@ def test_coerce_literal(value, expected):
     assert CIMRepository._coerce_literal(value) == expected
 
 
-def test_python_type_maps_xsd_datatypes(repo):
-    assert repo._python_type(XSD_FLOAT) is float
-    assert repo._python_type("http://www.w3.org/2001/XMLSchema#string") is str
-    assert repo._python_type("http://grid/unknown") is Any
-    assert repo._python_type(None) is Any
+def test_python_type_maps_xsd_datatypes():
+    assert python_type(XSD_FLOAT) is float
+    assert python_type("http://www.w3.org/2001/XMLSchema#string") is str
+    assert python_type("http://grid/unknown") is Any
+    assert python_type(None) is Any
 
 
 @pytest.mark.parametrize(
@@ -266,7 +254,7 @@ def test_most_specific_type_falls_back_when_no_candidate_dominates(repo):
     """Unrelated types share no chain, so the first candidate is kept."""
     candidates = [f"{CIM}Terminal", f"{CIM}Location"]
 
-    assert repo._most_specific_type(candidates) == f"{CIM}Terminal"
+    assert repo._ontology.most_specific_type(candidates) == f"{CIM}Terminal"
 
 
 def test_generic_owl_types_are_ignored_when_a_cim_type_exists():
@@ -390,7 +378,7 @@ def test_resolve_empty_collection_returns_none_without_a_namespace(repo):
 
 
 def test_range_matches_is_false_for_an_undeclared_range(repo):
-    assert repo._range_matches(None, f"{CIM}Terminal") is False
+    assert repo._ontology.range_matches(None, f"{CIM}Terminal") is False
 
 
 # ======================================================

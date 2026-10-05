@@ -1,0 +1,261 @@
+"""What the store's RDFS ontology says about CIM classes, read once and cached.
+
+Every lookup here is against triples that do not change while a repository
+is open, so each answer is paid for once and then served from a cache until
+:meth:`Ontology.clear`. The failure mode these caches guard against is
+invisible: the answers stay correct, only the query count grows.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from loguru import logger
+
+from lazycim._names import property_name
+from lazycim.constants import RDFS_DOMAIN, RDFS_RANGE, RDFS_SUBCLASS_OF, XSD_TYPE_MAP
+from lazycim.sparql import iri, values_block
+
+#: Runs one SPARQL query and returns its rows, counting it under ``kind``.
+QueryFunction = Callable[..., list[dict[str, str]]]
+
+#: Root OWL/RDFS types a resource may carry that never name its CIM class.
+GENERIC_TYPE_SUFFIXES = ("#Thing", "#Resource", "/Thing", "/Resource")
+
+
+def python_type(range_uri: str | None) -> type:
+    """Map an XSD datatype URI to the Python type of a field with that range."""
+    return XSD_TYPE_MAP.get(range_uri, Any)
+
+
+class Ontology:
+    """Class hierarchy, properties and schemas, as declared in RDFS."""
+
+    def __init__(self, query: QueryFunction) -> None:
+        self._query = query
+        #: rdf:type -> field types, including fields discovered on instances.
+        self.schemas: dict[str, dict[str, type]] = {}
+        self._ontology_schemas: dict[str, dict[str, tuple[type, str]]] = {}
+        self._chains: dict[str, tuple[str, ...]] = {}
+        self._ranges: dict[str, str | None] = {}
+        self._domains: dict[str, list[tuple[str, str | None]]] = {}
+
+    def clear(self) -> None:
+        """Forget everything, so the next lookup re-reads the ontology."""
+        self.schemas.clear()
+        self._ontology_schemas.clear()
+        self._chains.clear()
+        self._ranges.clear()
+        self._domains.clear()
+
+    # ======================================================
+    # Types
+    # ======================================================
+
+    def resolve_rdf_type(self, candidates: list[str]) -> str | None:
+        """Pick the most specific rdf:type among those declared on a resource."""
+        if not candidates:
+            return None
+        meaningful = [c for c in candidates if not c.endswith(GENERIC_TYPE_SUFFIXES)]
+        return self.most_specific_type(meaningful or candidates)
+
+    def most_specific_type(self, candidates: list[str]) -> str:
+        """Pick the leaf/most-derived type among candidates sharing an rdfs:subClassOf chain.
+
+        Reasoners (e.g. GraphDB) often materialize rdf:type triples for every
+        ancestor class of an instance, and SPARQL row order is not guaranteed,
+        so the first candidate cannot be trusted as the leaf type.
+        """
+        if len(candidates) <= 1:
+            return candidates[0]
+
+        chains = {t: set(self.chain(t)) for t in candidates}
+        for candidate, chain in chains.items():
+            if all(other in chain for other in candidates if other != candidate):
+                return candidate
+
+        return candidates[0]
+
+    def chain(self, rdf_type: str) -> list[str]:
+        """Discover the full rdfs:subClassOf inheritance hierarchy for an RDF class.
+
+        The result is memoized per class, including every ancestor resolved
+        along the way. This is the hottest ontology lookup in the library --
+        schema discovery, leaf-type resolution and range matching all walk it --
+        and without the cache each walk costs one query per class, every time.
+
+        Returns a fresh list, so a caller mutating it cannot corrupt the cache.
+        """
+        chain, _complete = self._resolve_chain(rdf_type, set())
+        return list(chain)
+
+    def _resolve_chain(
+        self, rdf_type: str, visited: set[str]
+    ) -> tuple[tuple[str, ...], bool]:
+        """Resolve one class's chain, reporting whether it is safe to cache.
+
+        `visited` holds every class met during this resolution, so a cyclic
+        `rdfs:subClassOf` terminates. A class met again is either cached by
+        then, or part of a cycle and already in the chain being built.
+
+        A chain that ran into a cycle is returned but never cached, because it
+        is truncated at the point the cycle was cut and is therefore not the
+        answer a standalone lookup should get.
+        """
+        cached = self._chains.get(rdf_type)
+        if cached is not None:
+            return cached, True
+
+        if rdf_type in visited:
+            return (), False
+
+        visited.add(rdf_type)
+        chain = [rdf_type]
+        complete = True
+        try:
+            rows = self._query(
+                f"SELECT ?parent WHERE {{ <{rdf_type}> <{RDFS_SUBCLASS_OF}> ?parent . }}",
+                kind="ontology",
+            )
+            for row in rows:
+                ancestors, ancestors_complete = self._resolve_chain(
+                    row["parent"], visited
+                )
+                chain.extend(ancestors)
+                complete = complete and ancestors_complete
+        except (ValueError, KeyError):
+            pass
+
+        resolved = tuple(dict.fromkeys(chain))
+        if complete:
+            self._chains[rdf_type] = resolved
+        return resolved, complete
+
+    # ======================================================
+    # Properties
+    # ======================================================
+
+    def domain_properties(
+        self, classes: Sequence[str]
+    ) -> dict[str, list[tuple[str, str | None]]]:
+        """Return `{class: [(property, range), ...]}` for every class given.
+
+        Asked for the whole inheritance chain in one query rather than one per
+        class: a CGMES leaf sits six levels deep, so the per-class form costs
+        six round trips to learn one schema.
+        """
+        unknown = [cls for cls in classes if cls not in self._domains]
+
+        if unknown:
+            rows = self._query(
+                f"""
+                SELECT ?cls ?property ?range
+                WHERE {{
+                    {values_block("?cls", unknown)}
+                    ?property <{RDFS_DOMAIN}> ?cls .
+                    OPTIONAL {{ ?property <{RDFS_RANGE}> ?range . }}
+                }}
+                """,
+                kind="ontology",
+            )
+
+            discovered: dict[str, list[tuple[str, str | None]]] = {
+                cls: [] for cls in unknown
+            }
+            for row in rows:
+                discovered[row["cls"]].append((row["property"], row.get("range")))
+
+            for cls, properties in discovered.items():
+                # Sorted so a colliding local name resolves the same way on
+                # every run; SPARQL does not promise an order.
+                self._domains[cls] = sorted(properties)
+
+        return {cls: self._domains[cls] for cls in classes}
+
+    def range_of(self, predicate_uri: str) -> str | None:
+        """Return the rdfs:range URI declared for `predicate_uri`, if any.
+
+        Memoized including the absent case: this is called once per ontology
+        predicate while resolving a relationship, so an uncached miss is
+        re-queried on every attribute access.
+        """
+        if predicate_uri in self._ranges:
+            return self._ranges[predicate_uri]
+
+        rows = self._query(
+            f"SELECT ?range WHERE {{ {iri(predicate_uri)} <{RDFS_RANGE}> ?range . }}",
+            kind="ontology",
+        )
+        declared = rows[0]["range"] if rows else None
+        self._ranges[predicate_uri] = declared
+        return declared
+
+    def range_matches(self, range_uri: str | None, concrete_rdf_type: str) -> bool:
+        """Return True if `concrete_rdf_type` is (or is a subclass of) `range_uri`.
+
+        Real ontologies often declare a relationship's range as an ancestor class
+        (e.g. `Measurement.Terminal` ranges over `ACDCTerminal`, not `Terminal`).
+        """
+        if range_uri is None:
+            return False
+        return range_uri in self.chain(concrete_rdf_type)
+
+    # ======================================================
+    # Schemas
+    # ======================================================
+
+    def schema(self, rdf_type: str) -> dict[str, type]:
+        """Discover property names and types for an RDF type via ontology domain/range."""
+        if rdf_type in self.schemas:
+            logger.trace(
+                "Ontology schema cache hit for {rdf_type}: {fields}",
+                rdf_type=rdf_type,
+                fields=sorted(self.schemas[rdf_type]),
+            )
+            return self.schemas[rdf_type]
+
+        schema: dict[str, type] = {"mRID": str}
+        try:
+            for property_uri, range_uri in self._chain_properties(rdf_type):
+                schema[property_name(property_uri)] = python_type(range_uri)
+            logger.trace(
+                "Ontology schema discovered for {rdf_type}: {fields}",
+                rdf_type=rdf_type,
+                fields=sorted(schema),
+            )
+        except (ValueError, KeyError):
+            logger.trace(
+                "Failed to discover ontology schema for {rdf_type}", rdf_type=rdf_type
+            )
+
+        self.schemas[rdf_type] = schema
+        return schema
+
+    def ontology_schema(
+        self, class_name: str, namespace: str
+    ) -> dict[str, tuple[type, str]]:
+        """Discover field -> (type, predicate) strictly from the ontology (no discovered fields)."""
+        rdf_type = f"{namespace}{class_name}"
+        if rdf_type in self._ontology_schemas:
+            return self._ontology_schemas[rdf_type]
+
+        schema: dict[str, tuple[type, str]] = {
+            "mRID": (str, f"{namespace}IdentifiedObject.mRID"),
+        }
+        for property_uri, range_uri in self._chain_properties(rdf_type):
+            schema[property_name(property_uri)] = (python_type(range_uri), property_uri)
+
+        self._ontology_schemas[rdf_type] = schema
+        return schema
+
+    def _chain_properties(self, rdf_type: str) -> list[tuple[str, str | None]]:
+        """Every `(property, range)` declared on the class and its ancestors.
+
+        Leaf first, ancestors after, so a caller writing them into a dict lets
+        the most distant ancestor win a colliding local name. Preserved
+        deliberately -- it is what makes `name` resolve to IdentifiedObject.name.
+        """
+        chain = self.chain(rdf_type)
+        by_class = self.domain_properties(chain)
+        return [prop for cls in chain for prop in by_class[cls]]
