@@ -24,6 +24,9 @@ env:
 jobs:
   mutmut:
     name: Mutation testing
+    # A release-please pull request only bumps the version in pyproject.toml,
+    # which would otherwise trigger a full run over code already reported on.
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-latest
     # A full run is about 20,000 test-seconds (the repository internals are
     # reached by nearly every test), so on a 4-CPU runner it takes 1.5-2 hours.

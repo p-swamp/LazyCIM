@@ -158,7 +158,8 @@ integration, the docs examples, then the combined coverage gate.
 `.github/workflows/mutation.yml` runs the mutation tier. On a pull request it
 mutates only the modules the pull request changes, or everything when it
 touches `pyproject.toml` or the workflow itself, and posts the score and the
-surviving mutants as a single comment that each push updates. Every Monday and
+surviving mutants as a single comment that each push updates. Release-please's
+pull requests are skipped, since they only bump the version. Every Monday and
 on demand it mutates everything. Either way the report is also in the job
 summary and the `mutation-report` artifact, and survivors never fail the job.
 
