@@ -196,6 +196,71 @@ def test_a_forward_field_is_not_overwritten_by_a_reverse_collection():
     assert node.Terminals._target_uri == "http://grid/marker"
 
 
+# ======================================================
+# Materialization
+# ======================================================
+
+
+def test_a_loaded_object_is_bound_to_its_resource():
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
+
+    line = repo.from_uri(LINE_URI)
+
+    assert line.repo is repo
+    assert line._rdf_type == f"{CIM}ACLineSegment"
+    assert repo.object_cache[LINE_URI] is line
+    assert repo.object_cache["LINE-NIDAROS-STJORDAL"] is line
+
+
+def test_a_class_is_named_after_its_type_in_a_slash_namespace():
+    graph = graph_from_triples(
+        [("http://grid/b", RDF_TYPE, "http://example.org/model/Breaker")]
+    )
+    repo = CIMRepository(RecordingRDFStore(graph))
+
+    assert type(repo.from_uri("http://grid/b")).__name__ == "Breaker"
+
+
+def test_discovered_fields_are_typed_from_their_values():
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
+
+    repo.from_uri(LINE_URI)
+
+    known = repo.models.known_fields["ACLineSegment"]
+    assert known["name"] is str
+    assert known["r"] is float
+    assert known["Terminals"] is Any
+
+
+def test_fields_the_ontology_declares_are_not_reported_as_discovered(captured_logs):
+    graph = graph_from_triples(
+        [
+            ("http://grid/l", RDF_TYPE, f"{CIM}ACLineSegment"),
+            ("http://grid/l", f"{CIM}IdentifiedObject.name", "L"),
+            ("http://grid/l", f"{CIM}Conductor.r", "0.5"),
+        ]
+    )
+    add_sample_ontology(graph)
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    repo.from_uri("http://grid/l")
+
+    assert captured_logs.messages("WARNING") == []
+
+
+def test_a_namespaced_repository_stamps_the_ontology_fields_on_the_class():
+    """Writes are validated against exactly these, so discovered ones must not leak."""
+    graph = sample_cim_graph()
+    add_sample_ontology(graph)
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    line = repo.from_uri(LINE_URI)
+
+    expected = frozenset({"mRID", "name", "r", "x"})
+    assert type(line)._ontology_fields == expected
+    assert repo.models.ontology_fields["ACLineSegment"] == expected
+
+
 @pytest.mark.parametrize("with_ontology", [False, True])
 def test_a_discovered_field_widens_on_a_later_object_of_the_class(with_ontology):
     """A field found on one object must stay discovered for the next one.

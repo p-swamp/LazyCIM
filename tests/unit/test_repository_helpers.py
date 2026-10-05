@@ -277,9 +277,11 @@ def test_warns_once_at_the_caller_when_no_default_namespace_is_set(recwarn, load
     assert len(recwarn.list) == 1
     warning = recwarn.list[0]
     assert warning.category is UserWarning
-    assert str(warning.message).startswith(
+    assert str(warning.message) == (
         "Ontology definitions were found for 'ACLineSegment' but this "
-        "CIMRepository has no default_namespace set;"
+        "CIMRepository has no default_namespace set; debug_object() "
+        "provenance and strict field validation will be unavailable. "
+        "Pass default_namespace=<namespace> to CIMRepository to enable them."
     )
     assert warning.filename == __file__
 

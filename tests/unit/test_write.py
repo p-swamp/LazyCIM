@@ -7,7 +7,8 @@ from rdflib import URIRef
 
 from lazycim import CIMRepository
 
-from ..fixtures.graphs import CIM
+from ..conftest import RecordingRDFStore
+from ..fixtures.graphs import CIM, add_write_instances, write_ontology_graph
 
 
 def test_default_namespace_normalizes_and_stores(write_repository) -> None:
@@ -279,3 +280,115 @@ def test_created_associations_are_written_as_references(write_repository) -> Non
 
     assert values == [URIRef(node.uri)]
     assert isinstance(values[0], URIRef)
+
+
+# ======================================================
+# Identity and the object cache
+# ======================================================
+
+
+def test_created_objects_are_cached_by_uri_and_mrid(write_repository) -> None:
+    repo, _ = write_repository
+
+    analog = repo.L.Analog(mRID="M1", name="Flow")
+
+    assert analog.repo is repo
+    assert repo.object_cache["urn:uuid:M1"] is analog
+    assert repo.object_cache["M1"] is analog
+
+
+def test_adding_an_object_built_elsewhere_tracks_it(write_repository) -> None:
+    repo, _ = write_repository
+    analog = repo.models.get_or_create("Analog", {}).model_validate({"mRID": "M2"})
+    analog._uri = "urn:uuid:M2"
+
+    assert repo.add(analog) is analog
+
+    assert analog.repo is repo
+    assert repo.object_cache["urn:uuid:M2"] is analog
+    assert repo.object_cache["M2"] is analog
+    assert analog in repo.status().created
+
+
+def test_an_object_without_a_uri_cannot_be_added_or_deleted(write_repository) -> None:
+    repo, _ = write_repository
+    detached = repo.models.get_or_create("Analog", {}).model_validate({"mRID": "M3"})
+
+    with pytest.raises(ValueError, match=r"^Cannot track an object without a URI\.$"):
+        repo.add(detached)
+    with pytest.raises(ValueError, match=r"^Cannot delete an object without a URI\.$"):
+        repo.delete(detached)
+
+
+def test_committing_a_delete_forgets_the_object(write_repository) -> None:
+    repo, _ = write_repository
+    breaker = repo.from_mRID("BRK-1")
+
+    breaker.delete()
+    repo.commit()
+
+    assert breaker.uri not in repo.object_cache
+    assert "BRK-1" not in repo.object_cache
+
+
+def test_rollback_forgets_created_objects(write_repository) -> None:
+    repo, _ = write_repository
+    analog = repo.L.Analog(mRID="M4", name="Flow")
+
+    repo.rollback()
+
+    assert analog.uri not in repo.object_cache
+    assert "M4" not in repo.object_cache
+
+
+def test_rollback_restores_every_object_still_cached(write_repository) -> None:
+    """An evicted object is skipped; the ones after it are still restored."""
+    repo, store = write_repository
+    breaker = repo.from_mRID("BRK-1")
+    node = repo.from_mRID("CN-1")
+    breaker.name = "Evicted"
+    node.name = "Changed"
+    repo.object_cache.pop(breaker.uri)
+    store.reset_counts()
+
+    repo.rollback()
+
+    assert node.name == "CN 1"
+    assert breaker.name == "Evicted"
+    assert not repo.status().has_changes
+    assert store.write_calls == 0
+
+
+# ======================================================
+# Commit ordering
+# ======================================================
+
+
+class _OrderRecordingStore(RecordingRDFStore):
+    """Records which kind of batch call reached the backend, in order."""
+
+    def __init__(self, graph) -> None:
+        super().__init__(graph)
+        self.calls: list[str] = []
+
+    def add_triples(self, triples) -> None:
+        self.calls.append("add")
+        super().add_triples(triples)
+
+    def remove_triples(self, patterns) -> None:
+        self.calls.append("remove")
+        super().remove_triples(patterns)
+
+
+def test_modifications_remove_old_values_before_adding_new_ones() -> None:
+    graph = write_ontology_graph()
+    add_write_instances(graph)
+    store = _OrderRecordingStore(graph)
+    repo = CIMRepository(store, default_namespace=CIM)
+    breaker = repo.from_mRID("BRK-1")
+    breaker.open = False
+    breaker.name = "Renamed"
+
+    repo.commit()
+
+    assert store.calls == ["remove", "add"]

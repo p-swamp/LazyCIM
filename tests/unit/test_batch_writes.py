@@ -6,13 +6,14 @@ meant a thousand round trips.
 """
 
 import pytest
-from rdflib import URIRef
+from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository
 from lazycim.backend import GraphBackendModel
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import (
+    BREAKER_URI,
     CIM,
     add_write_instances,
     write_ontology_graph,
@@ -194,6 +195,25 @@ def test_a_single_triple_backend_still_deletes():
     repo.commit()
 
     assert not any(str(subject) == uri for subject, _, _ in store.graph)
+    # Only the breaker's triples went, one exact pattern at a time.
+    assert repo.from_mRID("CN-1").name == "CN 1"
+
+
+def test_a_single_triple_backend_replaces_only_the_modified_predicate():
+    """Removing the old value must not take a same-valued sibling with it."""
+    repo, store = build_repository(SingleTripleStore)
+    sibling = (
+        URIRef(BREAKER_URI),
+        URIRef(f"{CIM}IdentifiedObject.description"),
+        Literal("Breaker 1"),
+    )
+    store.graph.add(sibling)
+    breaker = repo.from_mRID("BRK-1")
+
+    breaker.name = "Renamed"
+    repo.commit()
+
+    assert sibling in store.graph
 
 
 # ======================================================
