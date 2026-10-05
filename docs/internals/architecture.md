@@ -56,7 +56,8 @@ flowchart LR
 
 Supporting modules: `sparql.py` (escaping, the single chokepoint), `stats.py`
 (round-trip instrumentation), `constants.py`, `changes.py`, `config.py`,
-`_names.py`, `_rdf.py`, `_corpora.py`, `demo.py`.
+`_names.py`, `_rows.py` (turning a resource's rows into field values),
+`_rdf.py`, `_corpora.py`, `demo.py`.
 
 ## The separation that matters
 

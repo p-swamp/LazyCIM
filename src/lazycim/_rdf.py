@@ -52,7 +52,7 @@ def to_term(value: Any) -> URIRef | Literal | BNode:
 
     Notes
     -----
-    The scheme test mirrors ``CIMRepository._looks_like_uri``. The two must
+    The scheme test mirrors ``lazycim._rows.looks_like_uri``. The two must
     agree: one decides how a value is written, the other how it is read back, so
     a value that round trips through the store has to be classified identically
     on both sides.

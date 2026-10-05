@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -15,8 +14,9 @@ from uuid import uuid4
 from loguru import logger
 
 from lazycim._catalog import PredicateCatalog
-from lazycim._names import property_name
+from lazycim._names import local_name
 from lazycim._ontology import Ontology
+from lazycim._rows import forward_fields, looks_like_uri, reverse_collections
 from lazycim.changes import ChangeStatus
 from lazycim.constants import (
     DEFAULT_BATCH_SIZE,
@@ -34,10 +34,6 @@ from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
 from lazycim.sparql import values_block
 from lazycim.stats import QueryStats
-
-# Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
-# such as RDFStore that emit file:// resource URIs are still treated as references.
-_URI_SCHEME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
 
 class CIMRepository:
@@ -224,7 +220,7 @@ class CIMRepository:
         seen: set[str] = set()
 
         for uri in uris:
-            if uri in seen or uri in self.object_cache or not self._looks_like_uri(uri):
+            if uri in seen or uri in self.object_cache or not looks_like_uri(uri):
                 continue
             seen.add(uri)
             pending.append(uri)
@@ -249,9 +245,7 @@ class CIMRepository:
         """Build, validate and cache the object for one resource's field values."""
         rdf_type = self._ontology.resolve_rdf_type(rdf_types)
         if rdf_type:
-            class_name = (
-                rdf_type.split("#")[-1] if "#" in rdf_type else rdf_type.split("/")[-1]
-            )
+            class_name = local_name(rdf_type)
             logger.trace(
                 "Resolved RDF type for {uri}: {rdf_type} -> class {class_name}",
                 uri=uri,
@@ -751,34 +745,6 @@ class CIMRepository:
         return f"{namespace}#"
 
     @staticmethod
-    def _looks_like_uri(value: Any) -> bool:
-        """Check if a value looks like a URI or URN reference (any scheme, not just http/https)."""
-        if not isinstance(value, str):
-            return False
-        if value.startswith("urn:"):
-            return True
-        return bool(_URI_SCHEME_PATTERN.match(value))
-
-    @staticmethod
-    def _coerce_literal(value: Any) -> Any:
-        """Coerce RDF string literals to native Python bool, int, or float when possible."""
-        if not isinstance(value, str):
-            return value
-
-        lower = value.lower()
-        if lower == "true":
-            return True
-        if lower == "false":
-            return False
-
-        try:
-            if "." in value or "e" in lower:
-                return float(value)
-            return int(value)
-        except (ValueError, TypeError):
-            return value
-
-    @staticmethod
     def _infer_python_type(value: Any) -> type:
         """Infer basic Python type from an instance value."""
         if isinstance(value, bool):
@@ -796,15 +762,6 @@ class CIMRepository:
         if isinstance(value, dict):
             return dict
         return Any
-
-    @staticmethod
-    def _pluralize(name: str) -> str:
-        """Compute canonical English plural for a CIM class name."""
-        if name.endswith(("s", "x", "ch", "sh")):
-            return f"{name}es"
-        if name.endswith("y") and not name.endswith(("ay", "ey", "oy", "uy")):
-            return f"{name[:-1]}ies"
-        return f"{name}s"
 
     # ======================================================
     # Lookup by MRID
@@ -937,80 +894,21 @@ class CIMRepository:
     ) -> tuple[dict[str, Any], list[str]]:
         """Turn one resource's rows into field values plus its rdf:type candidates.
 
-        Pure: no I/O, so the single and batch paths share every decision about
-        literal coercion, reference detection and reverse-collection naming.
+        The decisions are made by the pure functions in `lazycim._rows`; this
+        only wraps the references they find in lazy proxies.
         """
-        result: dict[str, Any] = {}
-        references: dict[str, list[str]] = {}
-        rdf_types: list[str] = []
-
-        for row in forward_rows:
-            p = row.get("p")
-            o = row.get("o")
-            if not p or o is None:
-                continue
-
-            if p == RDF_TYPE:
-                rdf_types.append(o)
-                continue
-
-            field_name = property_name(p)
-
-            if self._looks_like_uri(o):
-                references.setdefault(field_name, []).append(o)
-            else:
-                result[field_name] = self._coerce_literal(o)
-
-        for field_name, values in references.items():
-            if len(values) == 1:
-                result[field_name] = LazyObject(self, values[0])
-            else:
-                result[field_name] = LazyList(self, values)
-
-        logger.trace(
-            "Loaded {forward_count} forward fields for {uri} (plus {ref_count} linked references)",
-            forward_count=len(result),
-            uri=uri,
-            ref_count=len(references),
-        )
-
-        reverse_references: dict[str, list[str]] = {}
-
-        for row in reverse_rows:
-            s = row.get("s")
-            p = row.get("p")
-            t = row.get("type")
-            if not s or not p or p == RDF_TYPE:
-                continue
-
-            # Derive canonical plural name for reverse collection
-            p_name = p.split("#")[-1] if "#" in p else p.split("/")[-1]
-            if "." in p_name:
-                source_class = p_name.split(".")[0]
-            elif t:
-                source_class = t.split("#")[-1] if "#" in t else t.split("/")[-1]
-            else:
-                source_class = p_name
-
-            canonical_plural = self._pluralize(source_class)
-
-            if s not in reverse_references.setdefault(canonical_plural, []):
-                reverse_references[canonical_plural].append(s)
-
-        for field_name, uris in reverse_references.items():
-            if field_name not in result:
-                result[field_name] = LazyList(
-                    self, uris, owner_uri=uri, field_name=field_name
-                )
-
-        if reverse_references:
-            logger.trace(
-                "Discovered reverse links for {uri}: {fields}",
-                uri=uri,
-                fields=sorted(reverse_references),
+        forward = forward_fields(forward_rows)
+        values: dict[str, Any] = dict(forward.literals)
+        for name, targets in forward.references.items():
+            values[name] = (
+                LazyObject(self, targets[0])
+                if len(targets) == 1
+                else LazyList(self, targets)
             )
-
-        return result, rdf_types
+        for name, subjects in reverse_collections(reverse_rows).items():
+            if name not in values:
+                values[name] = LazyList(self, subjects, owner_uri=uri, field_name=name)
+        return values, forward.rdf_types
 
 
 def debug_object(obj: Any) -> None:

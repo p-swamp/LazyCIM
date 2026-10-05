@@ -30,7 +30,7 @@ def repo() -> CIMRepository:
 
 
 # ======================================================
-# Namespace and name helpers
+# Namespace helpers
 # ======================================================
 
 
@@ -46,71 +46,6 @@ def repo() -> CIMRepository:
 def test_normalize_namespace(namespace, expected):
     """A namespace without a terminator gets '#', matching CIM convention."""
     assert CIMRepository._normalize_namespace(namespace) == expected
-
-
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [
-        ("Terminal", "Terminals"),
-        ("Bus", "Buses"),
-        ("Box", "Boxes"),
-        ("Branch", "Branches"),
-        ("Bush", "Bushes"),
-        ("Battery", "Batteries"),
-        ("Day", "Days"),
-        ("Key", "Keys"),
-        ("Toy", "Toys"),
-        ("Buy", "Buys"),
-    ],
-)
-def test_pluralize(name, expected):
-    assert CIMRepository._pluralize(name) == expected
-
-
-# ======================================================
-# Value coercion
-# ======================================================
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("http://grid/a", True),
-        ("https://grid/a", True),
-        ("urn:uuid:1234", True),
-        ("file:///models/grid.xml", True),
-        ("ftp://grid/a", True),
-        ("plain text", False),
-        ("not:a:scheme", False),
-        (42, False),
-        (None, False),
-    ],
-)
-def test_looks_like_uri(value, expected):
-    """Any RFC 3986 scheme counts, not just http, so file:// backends work."""
-    assert CIMRepository._looks_like_uri(value) is expected
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("true", True),
-        ("TRUE", True),
-        ("false", False),
-        ("False", False),
-        ("42", 42),
-        ("-7", -7),
-        ("3.5", 3.5),
-        ("1e5", 100000.0),
-        ("1E5", 100000.0),
-        ("not a number", "not a number"),
-        ("", ""),
-        (42, 42),
-        (None, None),
-    ],
-)
-def test_coerce_literal(value, expected):
-    assert CIMRepository._coerce_literal(value) == expected
 
 
 def test_python_type_maps_xsd_datatypes():
