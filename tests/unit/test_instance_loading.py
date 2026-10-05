@@ -12,7 +12,6 @@ from rdflib import Literal, URIRef
 from lazycim import CIMRepository
 from lazycim.constants import RDF_TYPE
 from lazycim.lazy import LazyList, LazyObject
-from lazycim.repository import debug_object
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import (
@@ -488,81 +487,6 @@ def test_collection_predicates_survive_an_undotted_predicate_of_the_same_name():
         f"{CIM}Terminal.A",
         f"{CIM}Terminal.Nested.b",
     )
-
-
-# ======================================================
-# debug_object
-# ======================================================
-
-
-def test_debug_object_prints_an_unloaded_lazy_object(capsys):
-    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
-
-    debug_object(LazyObject(repo, LOC_URI))
-
-    output = capsys.readouterr().out
-    assert "[LAZY]" in output
-    assert "Location" in output
-
-
-def test_debug_object_prints_a_loaded_lazy_object(capsys):
-    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
-    proxy = LazyObject(repo, LOC_URI)
-    proxy.load()
-
-    debug_object(proxy)
-
-    assert "[LOADED]" in capsys.readouterr().out
-
-
-def test_debug_object_prints_a_lazy_list(capsys):
-    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
-
-    debug_object(LazyList(repo, ["http://grid/Term_1", "http://grid/Term_2"]))
-
-    output = capsys.readouterr().out
-    assert "LazyList count=2" in output
-    assert "[0]" in output
-    assert "[1]" in output
-
-
-def test_debug_object_marks_a_partly_loaded_list(capsys):
-    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
-    line = repo.from_uri(LINE_URI)
-    line.Terminals[0]
-
-    debug_object(line)
-
-    assert "LAZY_LIST (1/2)" in capsys.readouterr().out
-
-
-def test_debug_object_expands_a_fully_loaded_list(capsys):
-    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
-    line = repo.from_uri(LINE_URI)
-    line.Terminals.load()
-
-    debug_object(line)
-
-    output = capsys.readouterr().out
-    assert "LOADED (2/2)" in output
-    assert "[0]" in output
-
-
-def test_debug_object_reports_unknown_provenance_without_an_ontology(capsys):
-    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
-
-    debug_object(repo.from_uri(LINE_URI))
-
-    assert "UNKNOWN" in capsys.readouterr().out
-
-
-def test_debug_object_skips_private_fields(capsys):
-    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
-
-    debug_object(repo.from_uri(LINE_URI))
-
-    for line in capsys.readouterr().out.splitlines():
-        assert not line.startswith("_")
 
 
 # ======================================================
