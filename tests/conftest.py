@@ -9,6 +9,8 @@ library itself grows.
 
 from __future__ import annotations
 
+import sys
+import types
 import warnings
 from pathlib import Path
 from typing import Any
@@ -146,6 +148,28 @@ def captured_logs():
         yield capture
     finally:
         logger.remove(sink_id)
+
+
+@pytest.fixture
+def cimgraph_stub(monkeypatch):
+    """Install a minimal ``cimgraph.databases.rdflib`` in place of the real one.
+
+    CIMGraph is an optional extra the unit tier does not install, and the
+    backends only need its ``RDFlibConnection`` to hold their graph.
+    """
+
+    class RDFlibConnection:
+        def __init__(self) -> None:
+            self.connection_obj = None
+
+    module = types.ModuleType("cimgraph.databases.rdflib")
+    module.RDFlibConnection = RDFlibConnection
+    monkeypatch.setitem(sys.modules, "cimgraph", types.ModuleType("cimgraph"))
+    monkeypatch.setitem(
+        sys.modules, "cimgraph.databases", types.ModuleType("cimgraph.databases")
+    )
+    monkeypatch.setitem(sys.modules, "cimgraph.databases.rdflib", module)
+    return RDFlibConnection
 
 
 # ======================================================

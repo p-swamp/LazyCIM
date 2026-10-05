@@ -5,7 +5,6 @@ directly rather than through the test suite's own store.
 """
 
 import sys
-import types
 
 import pytest
 from rdflib import BNode, Graph, Literal, URIRef
@@ -353,19 +352,8 @@ def test_to_cimgraph_backend_explains_a_missing_package(monkeypatch, loaded):
         loaded.to_CIMGraph_backend()
 
 
-def test_to_cimgraph_backend_wraps_the_graph(monkeypatch, loaded):
-    class RDFlibConnection:
-        def __init__(self):
-            self.connection_obj = None
-
-    module = types.ModuleType("cimgraph.databases.rdflib")
-    module.RDFlibConnection = RDFlibConnection
-    monkeypatch.setitem(sys.modules, "cimgraph", types.ModuleType("cimgraph"))
-    monkeypatch.setitem(
-        sys.modules, "cimgraph.databases", types.ModuleType("cimgraph.databases")
-    )
-    monkeypatch.setitem(sys.modules, "cimgraph.databases.rdflib", module)
-
+def test_to_cimgraph_backend_wraps_the_graph(cimgraph_stub, loaded):
     connection = loaded.to_CIMGraph_backend()
 
+    assert isinstance(connection, cimgraph_stub)
     assert connection.connection_obj is loaded.graph

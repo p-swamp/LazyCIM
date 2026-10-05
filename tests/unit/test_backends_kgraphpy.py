@@ -20,6 +20,30 @@ RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 
 
 @pytest.fixture
+def ontology_file(tmp_path):
+    """An RDFS profile declaring one class."""
+    path = tmp_path / "Equipment-RDFS.rdf"
+    path.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <rdfs:Class rdf:about="{CIM}ACLineSegment">
+        <rdfs:subClassOf rdf:resource="{CIM}Conductor"/>
+    </rdfs:Class>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+SUBCLASS = (
+    URIRef(f"{CIM}ACLineSegment"),
+    URIRef("http://www.w3.org/2000/01/rdf-schema#subClassOf"),
+    URIRef(f"{CIM}Conductor"),
+)
+
+
+@pytest.fixture
 def cimxml_file(tmp_path):
     """One small CIM/XML profile file on disk."""
     path = tmp_path / "grid_EQ.xml"
@@ -66,8 +90,19 @@ def test_loading_a_cimxml_file_populates_the_graph(cimxml_file):
 def test_loading_merges_namespace_bindings(cimxml_file):
     backend = KGraphPyBackend("grid", files=[str(cimxml_file)])
 
-    bound = {str(uri) for _prefix, uri in backend.graph.namespace_manager.namespaces()}
-    assert CIM in bound
+    bound = {
+        prefix: str(uri) for prefix, uri in backend.graph.namespace_manager.namespaces()
+    }
+    assert bound["cim"] == CIM
+
+
+def test_ontology_files_are_loaded_alongside_the_instances(ontology_file, cimxml_file):
+    backend = KGraphPyBackend(
+        "grid", files=[str(cimxml_file)], ontology=[str(ontology_file)]
+    )
+
+    assert SUBCLASS in backend.graph
+    assert (None, URIRef(f"{CIM}IdentifiedObject.name"), None) in backend.graph
 
 
 # ======================================================
@@ -163,6 +198,17 @@ def test_remove_triple_treats_none_as_a_wildcard():
     backend.remove_triple("http://grid/a", None, None)
 
     assert len(backend.graph) == 1
+
+
+def test_remove_triple_keeps_triples_differing_in_a_bound_term():
+    backend = KGraphPyBackend()
+    backend.add_triple("http://grid/a", f"{CIM}IdentifiedObject.name", "A")
+    backend.add_triple("http://grid/a", f"{CIM}IdentifiedObject.mRID", "A")
+    backend.add_triple("http://grid/a", f"{CIM}IdentifiedObject.name", "B")
+
+    backend.remove_triple("http://grid/a", f"{CIM}IdentifiedObject.name", "A")
+
+    assert len(backend.graph) == 2
 
 
 def test_remove_triple_can_wildcard_the_subject():
@@ -262,6 +308,22 @@ def test_from_env_overrides_take_precedence(monkeypatch, cimxml_file):
     assert len(backend.graph) > 0
 
 
+def test_from_env_loads_the_ontology_files(monkeypatch, cimxml_file, ontology_file):
+    monkeypatch.setenv("GRID_CIM_FILES", str(cimxml_file))
+    monkeypatch.setenv("GRID_ONTOLOGY_FILES", str(ontology_file))
+
+    assert SUBCLASS in KGraphPyBackend.from_env("grid").graph
+
+
+def test_from_env_an_ontology_override_wins(monkeypatch, cimxml_file, ontology_file):
+    monkeypatch.setenv("GRID_CIM_FILES", str(cimxml_file))
+    monkeypatch.setenv("GRID_ONTOLOGY_FILES", "does-not-exist.rdf")
+
+    backend = KGraphPyBackend.from_env("grid", ontology=[str(ontology_file)])
+
+    assert SUBCLASS in backend.graph
+
+
 def test_from_env_requires_the_files_setting(monkeypatch):
     monkeypatch.delenv("GRID_CIM_FILES", raising=False)
 
@@ -288,12 +350,10 @@ def test_show_config_lists_the_files_variable(capsys):
 # ======================================================
 
 
-def test_to_cimgraph_backend_wraps_the_graph():
-    pytest.importorskip(
-        "cimgraph", reason="CIMGraph interop needs the cimgraph package"
-    )
+def test_to_cimgraph_backend_wraps_the_graph(cimgraph_stub):
     backend = KGraphPyBackend()
 
     connection = backend.to_CIMGraph_backend()
 
+    assert isinstance(connection, cimgraph_stub)
     assert connection.connection_obj is backend.graph
