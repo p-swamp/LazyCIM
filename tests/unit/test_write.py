@@ -110,6 +110,25 @@ def test_collection_add_is_equivalent(write_repository) -> None:
     assert analog.PowerSystemResource == cn
 
 
+def test_collection_add_attaches_each_object_once(write_repository) -> None:
+    """`add` points the object at the cached owner and lists it exactly once."""
+    repo, _ = write_repository
+    cn = repo.from_mRID("CN-1")
+    measurements = cn.measurements
+    analog = repo.L.Analog(name="MW Flow 2")
+    size_before = len(measurements)
+    loaded_before = measurements.loaded_count
+
+    assert measurements.add(analog) is analog
+    measurements.add(analog)
+
+    assert analog.PowerSystemResource is cn
+    assert len(measurements) == size_before + 1
+    # Attached already loaded: reading it back costs no fetch.
+    assert measurements.loaded_count == loaded_before + 1
+    assert measurements[size_before] is analog
+
+
 def test_declared_empty_relationship_is_attachable(write_repository) -> None:
     """A declared relationship with a None value resolves to an empty collection."""
     repo, _ = write_repository
