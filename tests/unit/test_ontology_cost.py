@@ -109,6 +109,46 @@ def test_the_ontology_schema_costs_one_domain_query(cim_model):
     assert store.query_count == 1
 
 
+def test_ontology_lookups_are_reported_as_ontology_work(cim_model):
+    repo, _ = cim_model
+
+    with repo.measure() as work:
+        repo._get_ontology_schema("ACLineSegment", CIM)
+        repo._predicate_range(f"{CIM}Terminal.ConductingEquipment")
+
+    # One subClassOf query per class, one domain query, one range query.
+    assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN) + 2}
+
+
+def test_domain_properties_carry_their_range_for_every_class_asked(cim_model):
+    repo, _ = cim_model
+
+    by_class = repo._domain_properties([f"{CIM}Conductor", f"{CIM}Equipment"])
+
+    assert by_class == {
+        f"{CIM}Conductor": [
+            (f"{CIM}Conductor.r", XSD_FLOAT),
+            (f"{CIM}Conductor.x", XSD_FLOAT),
+        ],
+        f"{CIM}Equipment": [],
+    }
+
+
+def test_the_ontology_schema_types_each_field_and_always_has_an_mrid():
+    """mRID is implied even when the ontology does not declare it."""
+    graph = graph_from_triples([])
+    add_subclass_chain(graph, [f"{CIM}Breaker", f"{CIM}Switch"])
+    add_property(graph, f"{CIM}Switch.ratedCurrent", f"{CIM}Switch", XSD_FLOAT)
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    schema = repo._get_ontology_schema("Breaker", CIM)
+
+    assert schema == {
+        "mRID": (str, f"{CIM}IdentifiedObject.mRID"),
+        "ratedCurrent": (float, f"{CIM}Switch.ratedCurrent"),
+    }
+
+
 def test_an_ancestor_property_wins_over_a_leaf_of_the_same_name():
     """Preserves the existing override order: the most distant ancestor wins.
 

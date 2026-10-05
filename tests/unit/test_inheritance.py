@@ -88,6 +88,18 @@ def test_a_cyclic_hierarchy_terminates():
     assert chain == [f"{CIM}A", f"{CIM}B"]
 
 
+def test_a_cycle_is_not_cached_as_the_truncated_chain():
+    """Resolving A cuts B's chain short at A; B on its own must still see A."""
+    graph = Graph()
+    subclass_of = URIRef(RDFS_SUBCLASS_OF)
+    graph.add((URIRef(f"{CIM}A"), subclass_of, URIRef(f"{CIM}B")))
+    graph.add((URIRef(f"{CIM}B"), subclass_of, URIRef(f"{CIM}A")))
+    repo = CIMRepository(RecordingRDFStore(graph))
+    repo._inheritance_chain(f"{CIM}A")
+
+    assert repo._inheritance_chain(f"{CIM}B") == [f"{CIM}B", f"{CIM}A"]
+
+
 def test_a_self_referential_class_terminates():
     graph = Graph()
     graph.add((URIRef(f"{CIM}A"), URIRef(RDFS_SUBCLASS_OF), URIRef(f"{CIM}A")))
@@ -134,6 +146,44 @@ def test_ancestors_are_cached_too(deep_hierarchy):
     assert store.query_count == 0
 
 
+def test_a_chain_that_reaches_a_cached_ancestor_is_cached(deep_hierarchy):
+    repo, store = deep_hierarchy
+    repo._inheritance_chain(f"{CIM}Equipment")
+    repo._inheritance_chain(f"{CIM}ACLineSegment")
+
+    store.reset_counts()
+    repo._inheritance_chain(f"{CIM}ACLineSegment")
+
+    assert store.query_count == 0
+
+
+def test_a_diamond_hierarchy_is_cached():
+    """Reaching a shared ancestor twice is not a cycle, so the chain is complete."""
+    graph = Graph()
+    subclass_of = URIRef(RDFS_SUBCLASS_OF)
+    graph.add((URIRef(f"{CIM}Hybrid"), subclass_of, URIRef(f"{CIM}Left")))
+    graph.add((URIRef(f"{CIM}Hybrid"), subclass_of, URIRef(f"{CIM}Right")))
+    graph.add((URIRef(f"{CIM}Left"), subclass_of, URIRef(f"{CIM}Root")))
+    graph.add((URIRef(f"{CIM}Right"), subclass_of, URIRef(f"{CIM}Root")))
+    store = RecordingRDFStore(graph)
+    repo = CIMRepository(store)
+    repo._inheritance_chain(f"{CIM}Hybrid")
+
+    store.reset_counts()
+    repo._inheritance_chain(f"{CIM}Hybrid")
+
+    assert store.query_count == 0
+
+
+def test_hierarchy_queries_are_reported_as_ontology_work(deep_hierarchy):
+    repo, _ = deep_hierarchy
+
+    with repo.measure() as work:
+        repo._inheritance_chain(f"{CIM}ACLineSegment")
+
+    assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN)}
+
+
 def test_the_cache_returns_an_isolated_list(deep_hierarchy):
     """Callers must not be able to corrupt the cache by mutating a result."""
     repo, _ = deep_hierarchy
@@ -153,3 +203,55 @@ def test_schema_discovery_stops_re_resolving_the_chain(deep_hierarchy):
     repo._get_schema(f"{CIM}ACLineSegment")
 
     assert store.query_count == 0
+
+
+# ======================================================
+# Picking a resource's type
+# ======================================================
+
+
+@pytest.mark.parametrize(
+    "candidates",
+    [
+        [f"{CIM}Conductor", f"{CIM}ACLineSegment"],
+        [f"{CIM}ACLineSegment", f"{CIM}Conductor"],
+        [f"{CIM}Equipment", f"{CIM}Conductor", f"{CIM}ACLineSegment"],
+    ],
+    ids=["ancestor-first", "leaf-first", "three-levels"],
+)
+def test_the_most_specific_type_is_the_descendant(deep_hierarchy, candidates):
+    """Reasoners also assert every ancestor type, in no promised order."""
+    repo, _ = deep_hierarchy
+
+    assert repo._most_specific_type(candidates) == f"{CIM}ACLineSegment"
+
+
+def test_a_single_type_is_taken_without_querying(deep_hierarchy):
+    repo, _ = deep_hierarchy
+
+    with repo.measure() as work:
+        assert repo._most_specific_type([f"{CIM}Conductor"]) == f"{CIM}Conductor"
+
+    assert work.queries == 0
+
+
+@pytest.mark.parametrize(
+    "generic",
+    [
+        "http://www.w3.org/2002/07/owl#Thing",
+        "http://www.w3.org/2000/01/rdf-schema#Resource",
+        "http://example.org/vocab/Thing",
+        "http://example.org/vocab/Resource",
+    ],
+)
+def test_generic_root_types_lose_to_a_cim_type(deep_hierarchy, generic):
+    repo, _ = deep_hierarchy
+
+    assert repo._resolve_rdf_type([generic, f"{CIM}Conductor"]) == f"{CIM}Conductor"
+    assert repo._resolve_rdf_type([generic]) == generic
+
+
+def test_a_resource_without_types_has_none(deep_hierarchy):
+    repo, _ = deep_hierarchy
+
+    assert repo._resolve_rdf_type([]) is None
