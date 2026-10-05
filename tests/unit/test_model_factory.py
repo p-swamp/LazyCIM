@@ -1,23 +1,9 @@
 """Unit tests for DynamicModelFactory, which needs no graph at all."""
 
 import pytest
-from loguru import logger
 from pydantic import ValidationError
 
 from lazycim.models import DynamicModelFactory
-
-
-@pytest.fixture
-def captured_warnings():
-    """Collect loguru WARNING messages emitted inside the ``with`` block."""
-    messages: list[str] = []
-    sink_id = logger.add(
-        lambda msg: messages.append(msg.record["message"]), level="WARNING"
-    )
-    try:
-        yield messages
-    finally:
-        logger.remove(sink_id)
 
 
 def test_discovered_field_widens_int_to_float():
@@ -50,15 +36,17 @@ def test_ontology_field_never_widens():
         model.model_validate({"mRID": "M1", "count": 3.7})
 
 
-def test_get_or_create_warns_on_new_discovered_fields(captured_warnings):
+def test_get_or_create_warns_on_new_discovered_fields(captured_logs):
     """A new non-ontology field introduced to a model must trigger a warning."""
     factory = DynamicModelFactory()
     factory.get_or_create("Widget", {"mRID": str, "extra": int})
 
-    assert any("Widget" in m and "extra" in m for m in captured_warnings)
+    assert any(
+        "Widget" in m and "extra" in m for m in captured_logs.messages("WARNING")
+    )
 
 
-def test_get_or_create_no_warning_for_ontology_only_fields(captured_warnings):
+def test_get_or_create_no_warning_for_ontology_only_fields(captured_logs):
     """Fields declared entirely by the ontology must never trigger a warning."""
     factory = DynamicModelFactory()
     factory.get_or_create(
@@ -67,24 +55,18 @@ def test_get_or_create_no_warning_for_ontology_only_fields(captured_warnings):
         ontology_field_names=frozenset({"mRID", "count"}),
     )
 
-    assert not captured_warnings
+    assert not captured_logs.messages("WARNING")
 
 
-def test_get_or_create_no_duplicate_warning_on_cache_hit():
+def test_get_or_create_no_duplicate_warning_on_cache_hit(captured_logs):
     """Reloading a class with already-known fields must not re-warn."""
     factory = DynamicModelFactory()
     factory.get_or_create("Widget", {"mRID": str, "extra": int})
+    captured_logs.clear()
 
-    messages: list[str] = []
-    sink_id = logger.add(
-        lambda msg: messages.append(msg.record["message"]), level="WARNING"
-    )
-    try:
-        factory.get_or_create("Widget", {"mRID": str, "extra": int})
-    finally:
-        logger.remove(sink_id)
+    factory.get_or_create("Widget", {"mRID": str, "extra": int})
 
-    assert not messages
+    assert not captured_logs.messages("WARNING")
 
 
 def test_get_or_create_ontology_only_stamps_strict_fields():

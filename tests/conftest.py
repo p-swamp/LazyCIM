@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from loguru import logger
 from rdflib import Graph
 
 from lazycim import CIMRepository
@@ -103,6 +104,33 @@ class RecordingRDFStore(InMemoryGraphBackend):
         self.write_calls = 0
         self.triples_written = 0
         self.triples_removed = 0
+
+
+class LogCapture:
+    """The loguru records emitted while a test runs, TRACE and above."""
+
+    def __init__(self) -> None:
+        self.records: list[dict[str, Any]] = []
+
+    def messages(self, level: str) -> list[str]:
+        """The messages logged at exactly ``level``, in order."""
+        return [r["message"] for r in self.records if r["level"].name == level]
+
+    def clear(self) -> None:
+        self.records.clear()
+
+
+@pytest.fixture
+def captured_logs():
+    """Capture loguru output, so log messages can be asserted like any result."""
+    capture = LogCapture()
+    sink_id = logger.add(
+        lambda message: capture.records.append(message.record), level="TRACE"
+    )
+    try:
+        yield capture
+    finally:
+        logger.remove(sink_id)
 
 
 # ======================================================
