@@ -67,7 +67,7 @@ def test_repeated_references_become_a_lazy_list():
     nodes = repo.from_uri("http://grid/island").Nodes
 
     assert isinstance(nodes, LazyList)
-    assert len(nodes) == 2
+    assert {node.uri for node in nodes} == {"http://grid/a", "http://grid/b"}
 
 
 def test_reverse_links_are_named_from_the_predicate_owner():
@@ -77,6 +77,57 @@ def test_reverse_links_are_named_from_the_predicate_owner():
     assert len(repo.from_uri(LINE_URI).Terminals) == 2
     # PositionPoint.Location -> the owner class is PositionPoint.
     assert len(repo.from_uri(LOC_URI).PositionPoints) == 2
+
+
+def test_a_reverse_collection_is_attached_to_its_owner():
+    """So that `add()` knows which resource and field it is extending."""
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
+
+    terminals = repo.from_uri(LINE_URI).Terminals
+
+    assert terminals._owner_uri == LINE_URI
+    assert terminals._field_name == "Terminals"
+    assert all(terminal.ConductingEquipment.uri == LINE_URI for terminal in terminals)
+
+
+@pytest.mark.parametrize(
+    ("source_type", "predicate", "field"),
+    [
+        (None, "http://example.org/model/Terminal.Node", "Terminals"),
+        (
+            "http://example.org/model/Breaker",
+            "http://example.org/model/feeds",
+            "Breakers",
+        ),
+        (f"{CIM}Breaker", f"{CIM}feeds", "Breakers"),
+    ],
+    ids=["slash-dotted-predicate", "slash-typed-subject", "hash-typed-subject"],
+)
+def test_reverse_links_read_local_names_after_either_separator(
+    source_type, predicate, field
+):
+    triples = [
+        ("http://grid/target", RDF_TYPE, f"{CIM}ConnectivityNode"),
+        ("http://grid/source", predicate, "http://grid/target"),
+    ]
+    if source_type:
+        triples.append(("http://grid/source", RDF_TYPE, source_type))
+    repo = CIMRepository(RecordingRDFStore(graph_from_triples(triples)))
+
+    assert len(getattr(repo.from_uri("http://grid/target"), field)) == 1
+
+
+def test_instances_of_a_class_are_not_a_reverse_collection_of_it():
+    """rdf:type points at the class resource, but is not a relationship."""
+    graph = graph_from_triples(
+        [
+            (f"{CIM}Terminal", f"{CIM}IdentifiedObject.mRID", "TERMINAL-CLASS"),
+            ("http://grid/t1", RDF_TYPE, f"{CIM}Terminal"),
+        ]
+    )
+    repo = CIMRepository(RecordingRDFStore(graph))
+
+    assert repo.from_uri(f"{CIM}Terminal").model_dump() == {"mRID": "TERMINAL-CLASS"}
 
 
 def test_reverse_links_fall_back_to_the_subject_type():
