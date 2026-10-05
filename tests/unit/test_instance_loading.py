@@ -19,6 +19,7 @@ from ..fixtures.graphs import (
     CIM,
     XSD_STRING,
     add_property,
+    add_sample_ontology,
     add_subclass_chain,
     graph_from_triples,
     sample_cim_graph,
@@ -193,6 +194,30 @@ def test_a_forward_field_is_not_overwritten_by_a_reverse_collection():
 
     assert isinstance(node.Terminals, LazyObject)
     assert node.Terminals._target_uri == "http://grid/marker"
+
+
+@pytest.mark.parametrize("with_ontology", [False, True])
+def test_a_discovered_field_widens_on_a_later_object_of_the_class(with_ontology):
+    """A field found on one object must stay discovered for the next one.
+
+    It used to be written into the cached ontology schema, so the second
+    object treated it as declared, refused to widen it, and failed to load.
+    """
+    graph = graph_from_triples(
+        [
+            ("http://grid/a", RDF_TYPE, f"{CIM}ACLineSegment"),
+            ("http://grid/a", f"{CIM}Conductor.extra", "3"),
+            ("http://grid/b", RDF_TYPE, f"{CIM}ACLineSegment"),
+            ("http://grid/b", f"{CIM}Conductor.extra", "3.7"),
+        ]
+    )
+    if with_ontology:
+        add_sample_ontology(graph)
+    repo = CIMRepository(RecordingRDFStore(graph))
+    repo.from_uri("http://grid/a")
+
+    assert repo.from_uri("http://grid/b").extra == 3.7
+    assert "extra" not in repo.schema_cache[f"{CIM}ACLineSegment"]
 
 
 def test_a_failing_reverse_query_leaves_forward_fields_intact():

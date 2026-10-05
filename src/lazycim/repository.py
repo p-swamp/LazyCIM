@@ -259,8 +259,9 @@ class CIMRepository:
                 uri=uri,
             )
 
-        # 1. Discover schema from ontology if present
-        schema = self._ontology.schema(rdf_type) if rdf_type else {}
+        # 1. Discover schema from ontology if present. Copied, because the
+        # discovered fields added below belong to this object, not the class.
+        schema = dict(self._ontology.schema(rdf_type)) if rdf_type else {}
 
         # Fields present before discovery augmentation are ontology-sourced and
         # must never be retyped once known (unlike discovered fields, which may
