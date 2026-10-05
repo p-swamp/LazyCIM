@@ -41,9 +41,13 @@ def test_get_or_create_warns_on_new_discovered_fields(captured_logs):
     factory = DynamicModelFactory()
     factory.get_or_create("Widget", {"mRID": str, "extra": int})
 
-    assert any(
-        "Widget" in m and "extra" in m for m in captured_logs.messages("WARNING")
-    )
+    # Called directly, the factory knows of no ontology field, mRID included.
+    assert captured_logs.messages("WARNING") == [
+        (
+            "Model 'Widget' has field(s) discovered from graph data, "
+            "not declared in the ontology: ['extra', 'mRID']"
+        )
+    ]
 
 
 def test_get_or_create_no_warning_for_ontology_only_fields(captured_logs):
@@ -87,3 +91,46 @@ def test_get_or_create_ontology_only_stamps_strict_fields():
 
     assert model._ontology_fields == frozenset({"name", "value", "mRID"})
     assert factory.ontology_fields["Analog"] == frozenset({"name", "value", "mRID"})
+
+
+def test_each_class_keeps_its_own_fields():
+    factory = DynamicModelFactory()
+    factory.get_or_create("A", {"only_a": int})
+
+    model_b = factory.get_or_create("B", {"only_b": int})
+
+    assert set(model_b.model_fields) == {"mRID", "only_b"}
+
+
+def test_an_ontology_field_of_one_class_does_not_freeze_another():
+    """Only the class that declares a field refuses to widen it."""
+    factory = DynamicModelFactory()
+    factory.get_or_create(
+        "A", {"level": int}, ontology_field_names=frozenset({"level"})
+    )
+    factory.get_or_create("B", {"level": int})
+
+    model_b = factory.get_or_create("B", {"level": float})
+
+    assert model_b.model_validate({"level": 2.5}).level == 2.5
+
+
+def test_widening_a_field_is_not_reported_as_a_discovery(captured_logs):
+    factory = DynamicModelFactory()
+    factory.get_or_create("Meter", {"level": int})
+    captured_logs.clear()
+
+    factory.get_or_create("Meter", {"level": float})
+
+    assert captured_logs.messages("WARNING") == []
+
+
+def test_an_ontology_only_field_is_never_widened_or_reported(captured_logs):
+    factory = DynamicModelFactory()
+    factory.get_or_create_ontology_only("Analog", {"count": int})
+
+    model = factory.get_or_create("Analog", {"count": float})
+
+    assert captured_logs.messages("WARNING") == []
+    with pytest.raises(ValidationError):
+        model.model_validate({"count": 2.5})
