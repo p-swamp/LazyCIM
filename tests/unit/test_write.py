@@ -392,3 +392,23 @@ def test_modifications_remove_old_values_before_adding_new_ones() -> None:
     repo.commit()
 
     assert store.calls == ["remove", "add"]
+
+
+def test_an_object_without_a_uri_has_no_empty_collections(write_repository) -> None:
+    """Without a URI there is no owner for a collection to attach to."""
+    repo, _ = write_repository
+    node = repo.models.get_or_create("ConnectivityNode", {}).model_validate({})
+    node._repo = repo
+
+    with pytest.raises(AttributeError):
+        node.measurements
+
+
+def test_setting_a_private_name_is_not_a_change(write_repository) -> None:
+    repo, _ = write_repository
+    breaker = repo.from_mRID("BRK-1")
+
+    breaker._scratch = "anything"
+
+    assert breaker._scratch == "anything"
+    assert not repo.status().has_changes

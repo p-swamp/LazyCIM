@@ -6,12 +6,52 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, PrivateAttr, create_model
 
 from lazycim.lazy import LazyObject
 
 if TYPE_CHECKING:
     from lazycim.repository import CIMRepository
+
+
+#: Short names for fields CIM spells out in full, as lower-case field names.
+_POSITION_POINTS = ("positionpoints", "positionpoint")
+_ALIASES: dict[str, tuple[str, ...]] = {
+    "x": ("xposition",),
+    "y": ("yposition",),
+    "z": ("zposition",),
+    "seq": ("sequencenumber",),
+    "sequence_number": ("sequencenumber",),
+    "points": _POSITION_POINTS,
+    "position": _POSITION_POINTS,
+    "positions": _POSITION_POINTS,
+}
+
+#: Returned by `_find_field` when nothing matches, since None is a valid value.
+_MISSING = object()
+
+
+def _find_field(fields: dict[str, Any], name: str) -> Any:
+    """Find `name` among `fields`, forgiving case, number and CIM abbreviations.
+
+    An exact case-insensitive match wins, then a singular or plural form
+    (``Terminal`` for ``Terminals`` and back), then an alias such as ``x``
+    for ``xPosition``.
+    """
+    wanted = name.lower()
+    candidates = [(key.lower(), value) for key, value in fields.items()]
+
+    for key, value in candidates:
+        if key == wanted:
+            return value
+    for key, value in candidates:
+        if wanted in (f"{key}s", f"{key}es") or key in (f"{wanted}s", f"{wanted}es"):
+            return value
+    for target in _ALIASES.get(wanted, ()):
+        for key, value in candidates:
+            if key == target:
+                return value
+    return _MISSING
 
 
 class DynamicCIMObject(BaseModel):
@@ -32,20 +72,21 @@ class DynamicCIMObject(BaseModel):
     # in which case creation/modification is not restricted (backwards compatible).
     _ontology_fields: ClassVar[frozenset[str]] = frozenset()
 
+    # Which resource this object is, and the repository tracking its changes.
+    # Private attributes are set up by both __init__ and model_validate.
+    _repo: CIMRepository | None = PrivateAttr(default=None)
+    _uri: str | None = PrivateAttr(default=None)
+    _rdf_type: str | None = PrivateAttr(default=None)
+
     mRID: str | None = None
 
-    def __init__(self, **data: Any) -> None:
-        super().__init__(**data)
-        object.__setattr__(self, "_repo", None)
-        object.__setattr__(self, "_uri", None)
-        object.__setattr__(self, "_rdf_type", None)
-
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in ("_repo", "_uri", "_rdf_type"):
-            object.__setattr__(self, name, value)
+        if name.startswith("_"):
+            # Private names are never fields: not validated, not tracked.
+            super().__setattr__(name, value)
             return
 
-        repo: CIMRepository | None = getattr(self, "_repo", None)
+        repo: CIMRepository | None = self._repo
         ontology_fields = type(self)._ontology_fields
         if repo is not None and ontology_fields and name not in ontology_fields:
             raise AttributeError(
@@ -60,21 +101,17 @@ class DynamicCIMObject(BaseModel):
 
     def delete(self) -> None:
         """Mark this object for deletion; takes effect on the next `repo.commit()`."""
-        repo: CIMRepository | None = getattr(self, "_repo", None)
-        if repo is None:
+        if self._repo is None:
             raise ValueError("Object is not attached to a repository.")
-        repo.delete(self)
+        self._repo.delete(self)
 
     def __getattribute__(self, name: str) -> Any:
         value = object.__getattribute__(self, name)
         if value is not None or name.startswith("_") or not name[:1].isupper():
             return value
 
-        try:
-            repo: CIMRepository | None = object.__getattribute__(self, "_repo")
-            uri: str | None = object.__getattribute__(self, "_uri")
-        except AttributeError:
-            return value
+        repo: CIMRepository | None = self._repo
+        uri = self._uri
         if repo is None or uri is None:
             return value
 
@@ -86,12 +123,12 @@ class DynamicCIMObject(BaseModel):
     @property
     def uri(self) -> str | None:
         """Return the RDF URI of this CIM entity."""
-        return getattr(self, "_uri", None)
+        return self._uri
 
     @property
     def repo(self) -> CIMRepository | None:
         """Return the repository associated with this entity."""
-        return getattr(self, "_repo", None)
+        return self._repo
 
     def refresh(self) -> DynamicCIMObject:
         """Re-query and refresh this object from the repository database.
@@ -101,99 +138,43 @@ class DynamicCIMObject(BaseModel):
         DynamicCIMObject
             The refreshed object.
         """
-        repo: CIMRepository | None = getattr(self, "_repo", None)
-        if repo is None:
+        if self._repo is None:
             return self
         if self.mRID:
-            return repo.from_mRID(self.mRID)
-        uri: str | None = getattr(self, "_uri", None)
-        if uri:
-            return repo.from_uri(uri)
+            return self._repo.from_mRID(self.mRID)
+        if self._uri:
+            return self._repo.from_uri(self._uri)
         return self
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, LazyObject):
             return other == self
         if isinstance(other, DynamicCIMObject):
-            s_uri = getattr(self, "_uri", None)
-            o_uri = getattr(other, "_uri", None)
-            if s_uri and o_uri:
-                return s_uri == o_uri
+            if self._uri and other._uri:
+                return self._uri == other._uri
             if self.mRID and other.mRID:
                 return self.mRID == other.mRID
         return super().__eq__(other)
 
+    def _field_values(self) -> dict[str, Any]:
+        """Every field value, declared or extra, by field name."""
+        return {**self.__dict__, **(self.__pydantic_extra__ or {})}
+
     def __getattr__(self, item: str) -> Any:
-        if item in ("_repo", "_uri", "_rdf_type"):
-            try:
-                return object.__getattribute__(self, item)
-            except AttributeError:
-                return None
-
         if item.startswith("_"):
-            raise AttributeError(item)
+            # Pydantic resolves the private attributes, and refuses the rest.
+            return super().__getattr__(item)
 
-        item_lower = item.lower()
+        value = _find_field(self._field_values(), item)
+        if value is not _MISSING:
+            return value
 
-        # 1. Check case-insensitive match in __dict__ or extra fields
-        all_fields: dict[str, Any] = {}
-        if hasattr(self, "__dict__"):
-            all_fields.update(self.__dict__)
-        if hasattr(self, "__pydantic_extra__") and self.__pydantic_extra__:
-            all_fields.update(self.__pydantic_extra__)
-
-        for k, v in all_fields.items():
-            if k.lower() == item_lower:
-                return v
-
-        # 2. Check plural / singular variations (e.g. Terminal <-> Terminals)
-        for k, v in all_fields.items():
-            k_lower = k.lower()
-            if (
-                k_lower == f"{item_lower}s"
-                or k_lower == f"{item_lower}es"
-                or item_lower == f"{k_lower}s"
-                or item_lower == f"{k_lower}es"
-            ):
-                return v
-
-        # 3. Check common CIM aliases (PositionPoints <-> Points <-> Position, x <-> xPosition, etc.)
-        aliases = {
-            "x": ["xPosition", "xposition"],
-            "y": ["yPosition", "yposition"],
-            "z": ["zPosition", "zposition"],
-            "seq": ["sequenceNumber", "sequencenumber"],
-            "sequence_number": ["sequenceNumber", "sequencenumber"],
-            "points": [
-                "PositionPoints",
-                "positionPoints",
-                "PositionPoint",
-                "positionPoint",
-            ],
-            "position": [
-                "PositionPoints",
-                "positionPoints",
-                "PositionPoint",
-                "positionPoint",
-            ],
-            "positions": [
-                "PositionPoints",
-                "positionPoints",
-                "PositionPoint",
-                "positionPoint",
-            ],
-        }
-        for alias_target in aliases.get(item_lower, []):
-            for k, v in all_fields.items():
-                if k.lower() == alias_target.lower():
-                    return v
-
-        # 4. Fall back to an empty, attachable reverse-relationship collection if the
+        # Fall back to an empty, attachable reverse-relationship collection if the
         # ontology defines one (e.g. `cn.measurements` before any measurement exists).
-        repo: CIMRepository | None = getattr(self, "_repo", None)
-        uri: str | None = getattr(self, "_uri", None)
-        if repo is not None and uri is not None:
-            collection = repo._resolve_empty_collection(type(self).__name__, uri, item)
+        if self._repo is not None and self._uri is not None:
+            collection = self._repo._resolve_empty_collection(
+                type(self).__name__, self._uri, item
+            )
             if collection is not None:
                 return collection
 
@@ -202,11 +183,7 @@ class DynamicCIMObject(BaseModel):
         )
 
     def __repr__(self) -> str:
-        identifier = (
-            getattr(self, "mRID", None)
-            or getattr(self, "name", None)
-            or getattr(self, "_uri", None)
-        )
+        identifier = self.mRID or getattr(self, "name", None) or self._uri
         return f"{self.__class__.__name__}(mRID={identifier!r})"
 
 
@@ -279,53 +256,39 @@ class DynamicModelFactory:
         """
         known = self.known_fields.setdefault(class_name, {})
         ontology_only = self.ontology_only_field_names.setdefault(class_name, set())
-        if ontology_field_names:
-            ontology_only.update(ontology_field_names)
+        ontology_only.update(ontology_field_names or ())
 
-        new_fields: dict[str, type] = {}
-        widened_fields: list[str] = []
-        for field_name, field_type in fields.items():
-            if field_name not in known:
-                new_fields[field_name] = field_type
-            elif (
-                known[field_name] is not field_type
-                and field_name not in ontology_only
-                and known[field_name] is int
-                and field_type is float
-            ):
-                new_fields[field_name] = field_type
-                widened_fields.append(field_name)
-
-        if class_name in self.cache and not new_fields:
+        added = {name: kind for name, kind in fields.items() if name not in known}
+        # A discovered int field seen holding a float widens; an ontology one
+        # never changes type.
+        widened = {
+            name: float
+            for name, kind in fields.items()
+            if known.get(name) is int and kind is float and name not in ontology_only
+        }
+        if class_name in self.cache and not added and not widened:
             return self.cache[class_name]
 
-        discovered_new_fields = sorted(
+        discovered = sorted(
             name
-            for name in set(new_fields) - set(widened_fields) - ontology_only
-            if fields[name] is not Any
+            for name, kind in added.items()
+            if name not in ontology_only and kind is not Any
         )
-        if discovered_new_fields:
+        if discovered:
             logger.warning(
                 "Model '{class_name}' has field(s) discovered from graph data, "
                 "not declared in the ontology: {fields}",
                 class_name=class_name,
-                fields=discovered_new_fields,
+                fields=discovered,
             )
 
-        known.update(new_fields)
-        model_fields = {}
-        for field_name, field_type in known.items():
-            model_fields[field_name] = (
-                field_type | None,
-                None,
-            )
-
+        known.update(added)
+        known.update(widened)
         model = create_model(
             class_name,
             __base__=DynamicCIMObject,
-            **model_fields,
+            **{name: (kind | None, None) for name, kind in known.items()},
         )
-
         self.cache[class_name] = model
         logger.trace("Built model {} with fields {}", class_name, sorted(known))
         return model

@@ -134,3 +134,12 @@ def test_an_ontology_only_field_is_never_widened_or_reported(captured_logs):
     assert captured_logs.messages("WARNING") == []
     with pytest.raises(ValidationError):
         model.model_validate({"count": 2.5})
+
+
+def test_only_a_float_widens_a_discovered_int_field():
+    factory = DynamicModelFactory()
+    factory.get_or_create("Meter", {"level": int})
+
+    factory.get_or_create("Meter", {"level": str})
+
+    assert factory.known_fields["Meter"]["level"] is int
