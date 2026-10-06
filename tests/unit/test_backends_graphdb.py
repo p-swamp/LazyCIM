@@ -26,6 +26,12 @@ def backend() -> GraphDBBackend:
 # ======================================================
 
 
+def test_only_slashes_are_stripped_from_the_repository_url():
+    backend = GraphDBBackend("http://graphdb.test/repositories/BOX/")
+
+    assert backend.repository_url == "http://graphdb.test/repositories/BOX"
+
+
 def test_trailing_slash_is_stripped_from_the_repository_url():
     backend = GraphDBBackend(f"{REPOSITORY_URL}/")
 
@@ -268,7 +274,10 @@ def test_show_config_lists_the_url_variable(capsys):
 
 
 def test_to_cimgraph_backend_is_not_implemented(backend):
-    with pytest.raises(NotImplementedError, match="not implemented yet"):
+    with pytest.raises(
+        NotImplementedError,
+        match=r"^Conversion to CIMGraph backend is not implemented yet\.$",
+    ):
         backend.to_CIMGraph_backend()
 
 
@@ -410,6 +419,30 @@ def test_remove_triples_partitions_by_pattern_shape(backend, requests_mock):
         "DELETE { ?s ?p ?o } WHERE { VALUES ?s { <http://grid/a> } ?s ?p ?o . }",
         "DELETE { ?s ?p ?o } WHERE { VALUES ?o { <http://grid/b> } ?s ?p ?o . }",
         "DELETE { ?s <http://grid/p> ?o . } WHERE { ?s <http://grid/p> ?o . }",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        (
+            ("http://grid/a", "http://grid/p", None),
+            "<http://grid/a> <http://grid/p> ?o",
+        ),
+        (("http://grid/a", None, "value"), '<http://grid/a> ?p "value"'),
+        ((None, "http://grid/p", "value"), '?s <http://grid/p> "value"'),
+    ],
+)
+def test_remove_triples_keeps_a_partly_bound_pattern_as_it_is(
+    backend, requests_mock, pattern, expected
+):
+    """Only a lone subject or object is grouped; any other bound term narrows."""
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples([pattern])
+
+    assert sent_updates(matcher) == [
+        f"DELETE {{ {expected} . }} WHERE {{ {expected} . }}"
     ]
 
 

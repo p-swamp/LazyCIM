@@ -55,10 +55,17 @@ def topology_file(tmp_path):
 
 
 @pytest.fixture
-def turtle_txt(tmp_path):
-    """Turtle behind a suffix rdflib cannot infer a parser from."""
+def xml_txt(tmp_path):
+    """RDF/XML behind a suffix rdflib would read as Turtle, its fallback."""
     path = tmp_path / "grid.txt"
-    path.write_text('<#_a> <urn:p> "v" .\n', encoding="utf-8")
+    path.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:cim="{CIM}">
+    <cim:Thing rdf:ID="_a"><cim:IdentifiedObject.name>v</cim:IdentifiedObject.name></cim:Thing>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
     return path
 
 
@@ -219,6 +226,20 @@ def test_remove_triples_treats_patterns_as_alternatives(loaded):
     assert (URIRef("urn:cim#_line1"), None, None) in loaded.graph
 
 
+def test_from_env_defaults_to_the_memory_prefix(monkeypatch, cimxml_file):
+    monkeypatch.setenv("MEMORY_FILES", str(cimxml_file))
+
+    assert InMemoryGraphBackend.from_env().name == "memory"
+
+
+def test_remove_triples_keeps_triples_differing_in_the_object(loaded):
+    loaded.add_triples([("urn:cim#_a", NAME, "A"), ("urn:cim#_a", NAME, "B")])
+
+    loaded.remove_triples([("urn:cim#_a", NAME, "A")])
+
+    assert (URIRef("urn:cim#_a"), URIRef(NAME), Literal("B")) in loaded.graph
+
+
 def test_remove_triples_removes_only_an_exact_pattern(loaded):
     mrid = f"{CIM}IdentifiedObject.mRID"
     loaded.add_triples([("urn:cim#_a", NAME, "A"), ("urn:cim#_a", mrid, "A")])
@@ -234,16 +255,16 @@ def test_remove_triples_removes_only_an_exact_pattern(loaded):
 # ======================================================
 
 
-def test_the_constructor_passes_the_format_to_the_parser(turtle_txt):
-    backend = InMemoryGraphBackend("grid", files=[str(turtle_txt)], format="turtle")
+def test_the_constructor_passes_the_format_to_the_parser(xml_txt):
+    backend = InMemoryGraphBackend("grid", files=[str(xml_txt)], format="xml")
 
     assert (URIRef(f"{DEFAULT_PUBLIC_ID}#_a"), None, None) in backend.graph
 
 
-def test_load_takes_its_own_format_and_public_id(turtle_txt):
+def test_load_takes_its_own_format_and_public_id(xml_txt):
     backend = InMemoryGraphBackend("grid")
 
-    backend.load(turtle_txt, format="turtle", public_id="urn:other")
+    backend.load(xml_txt, format="xml", public_id="urn:other")
 
     assert (URIRef("urn:other#_a"), None, None) in backend.graph
 
@@ -302,9 +323,9 @@ def test_from_env_overrides_win_over_the_environment(monkeypatch, cimxml_file):
     assert len(InMemoryGraphBackend.from_env("grid", files=[str(cimxml_file)])) > 0
 
 
-def test_from_env_reads_the_format_and_names_the_backend(monkeypatch, turtle_txt):
-    monkeypatch.setenv("GRID_FILES", str(turtle_txt))
-    monkeypatch.setenv("GRID_FORMAT", "turtle")
+def test_from_env_reads_the_format_and_names_the_backend(monkeypatch, xml_txt):
+    monkeypatch.setenv("GRID_FILES", str(xml_txt))
+    monkeypatch.setenv("GRID_FORMAT", "xml")
 
     backend = InMemoryGraphBackend.from_env("grid")
 
@@ -312,13 +333,13 @@ def test_from_env_reads_the_format_and_names_the_backend(monkeypatch, turtle_txt
     assert (URIRef(f"{DEFAULT_PUBLIC_ID}#_a"), None, None) in backend.graph
 
 
-def test_from_env_format_and_public_id_overrides_win(monkeypatch, turtle_txt):
-    monkeypatch.setenv("GRID_FILES", str(turtle_txt))
-    monkeypatch.setenv("GRID_FORMAT", "xml")
+def test_from_env_format_and_public_id_overrides_win(monkeypatch, xml_txt):
+    monkeypatch.setenv("GRID_FILES", str(xml_txt))
+    monkeypatch.setenv("GRID_FORMAT", "turtle")
     monkeypatch.setenv("GRID_PUBLIC_ID", "urn:env")
 
     backend = InMemoryGraphBackend.from_env(
-        "grid", format="turtle", public_id="urn:override"
+        "grid", format="xml", public_id="urn:override"
     )
 
     assert (URIRef("urn:override#_a"), None, None) in backend.graph
@@ -342,6 +363,17 @@ def test_show_config_lists_the_variables(capsys):
 # ======================================================
 # to_CIMGraph_backend
 # ======================================================
+
+
+def test_to_cimgraph_backend_explains_a_missing_package_exactly(monkeypatch, loaded):
+    monkeypatch.setitem(sys.modules, "cimgraph", None)
+
+    with pytest.raises(
+        ImportError,
+        match=r"^to_CIMGraph_backend\(\) requires the 'cimgraph' package\. "
+        r"Install it with: pip install cim-graph$",
+    ):
+        loaded.to_CIMGraph_backend()
 
 
 def test_to_cimgraph_backend_explains_a_missing_package(monkeypatch, loaded):

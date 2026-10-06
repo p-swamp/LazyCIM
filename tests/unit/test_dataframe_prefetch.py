@@ -208,3 +208,36 @@ def test_a_projection_over_no_rows_costs_nothing_extra(synthetic):
 
     assert frame.empty
     assert store.query_count == 1  # Just the plan; nothing to prefetch.
+
+
+@pytest.mark.parametrize(
+    ("columns", "instance_queries"),
+    [
+        ({"name": F.name}, 2),
+        ({"t": F.Terminals.name}, 4),
+        ({"t": F.Terminals[0].name}, 4),
+        ({"t": F.Terminals}, 4),
+        ({"n": F.Terminals.ConnectivityNode.name}, 6),
+        ({"n": F.Terminals[0].ConnectivityNode.name}, 6),
+        ({}, 4),
+    ],
+    ids=["scalar", "collection", "indexed", "leaf", "deep", "indexed-deep", "auto"],
+)
+def test_each_level_of_a_projection_costs_one_batch(
+    synthetic, columns, instance_queries
+):
+    """Two instance queries per level: the matches, then one per hop read."""
+    repo, _store = synthetic(SMALL)
+
+    with repo.measure() as work:
+        repo.query(L.ACLineSegments).to_dataframe(**columns)
+
+    assert work.by_kind["instance"] == instance_queries
+
+
+def test_a_projection_reaches_only_the_current_scope_by_default(synthetic):
+    repo, _store = synthetic(SMALL)
+
+    frame = repo.query(L.ACLineSegments).Terminals.to_dataframe()
+
+    assert not any(column.startswith("root.") for column in frame.columns)

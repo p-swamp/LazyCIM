@@ -32,7 +32,7 @@ from lazycim.config import (
         ("_leading_", "URL", "LEADING_URL"),
         ("a--b", "URL", "A_B_URL"),
         # Only underscores are trimmed, not the letters around them.
-        ("box", "XURL", "BOX_XURL"),
+        ("Xbox_", "URL", "XBOX_URL"),
         ("client9", "TIMEOUT", "CLIENT9_TIMEOUT"),
     ],
 )

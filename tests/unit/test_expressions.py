@@ -79,6 +79,10 @@ def test_indexing_applies_to_the_last_segment():
     assert path.indices == (1, None)
 
 
+def test_indexing_replaces_only_the_last_index():
+    assert F.Terminals.ConductingEquipment[0].indices == (None, 0)
+
+
 def test_indexing_keeps_the_query_scope():
     assert F.Path(1).Terminals[0].root == 1
 

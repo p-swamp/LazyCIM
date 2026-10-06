@@ -9,7 +9,12 @@ from lazycim import CIMRepository
 from lazycim.lazy import LazyList
 
 from ..conftest import RecordingRDFStore
-from ..fixtures.graphs import CIM, add_write_instances, write_ontology_graph
+from ..fixtures.graphs import (
+    CIM,
+    CN_URI,
+    add_write_instances,
+    write_ontology_graph,
+)
 
 
 def test_default_namespace_normalizes_and_stores(write_repository) -> None:
@@ -516,3 +521,30 @@ def test_each_empty_collection_is_resolved_on_its_own(write_repository) -> None:
         breaker.Nothings
 
     assert len(node.measurements) == 0
+
+
+def test_a_collection_loaded_from_data_attaches_by_its_owner_type(
+    write_repository,
+) -> None:
+    """A reverse collection read from the graph knows its owner only by URI."""
+    repo, store = write_repository
+    store.graph.add(
+        (
+            URIRef("http://grid/t-1"),
+            URIRef(f"{CIM}Terminal.ConnectivityNode"),
+            URIRef(CN_URI),
+        )
+    )
+    store.graph.add(
+        (
+            URIRef("http://grid/t-1"),
+            URIRef("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+            URIRef(f"{CIM}Terminal"),
+        )
+    )
+    node = repo.from_mRID("CN-1")
+    terminal = repo.L.Terminal(name="T2")
+
+    node.Terminals.add(terminal)
+
+    assert terminal.ConnectivityNode is node
