@@ -268,6 +268,20 @@ def test_invalidate_caches_can_drop_loaded_objects(cim_model):
     assert repo.from_uri("http://grid/line-1") is not line
 
 
+@pytest.mark.parametrize("change", ["modify", "delete"])
+def test_invalidate_caches_keeps_each_kind_of_pending_change(cim_model, change):
+    repo, _store = cim_model
+    line = repo.from_uri("http://grid/line-1")
+    if change == "modify":
+        line.name = "RENAMED"
+    else:
+        line.delete()
+
+    repo.invalidate_caches()
+
+    assert repo.object_cache["http://grid/line-1"] is line
+
+
 def test_invalidate_caches_keeps_pending_changes(cim_model):
     """Dropping caches must not discard uncommitted work."""
     repo, _store = cim_model

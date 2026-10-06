@@ -242,6 +242,14 @@ def test_an_untyped_resource_asks_the_ontology_nothing():
     assert work.by_kind == {"instance": 2}
 
 
+def test_a_prefetched_object_owns_its_reverse_collections():
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()))
+
+    (line,) = repo.from_uris([LINE_URI])
+
+    assert line.Terminals._owner_uri == LINE_URI
+
+
 def test_a_class_is_named_after_its_type_in_a_slash_namespace():
     graph = graph_from_triples(
         [("http://grid/b", RDF_TYPE, "http://example.org/model/Breaker")]

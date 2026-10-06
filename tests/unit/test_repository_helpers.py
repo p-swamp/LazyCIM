@@ -273,12 +273,40 @@ def test_generic_owl_types_are_ignored_when_a_cim_type_exists():
 
 
 def test_query_requires_a_class_token(repo):
-    with pytest.raises(TypeError, match="expects a CIM class token"):
+    with pytest.raises(
+        TypeError, match=r"^query\(\) expects a CIM class token from L\.$"
+    ):
         repo.query("ACLineSegment")
 
 
 def test_query_accepts_a_class_token(repo):
     assert repo.query(L.ACLineSegments).root_class == "ACLineSegment"
+
+
+def test_a_query_is_rooted_in_the_default_namespace_unless_given_one():
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()), default_namespace=CIM)
+
+    assert repo.query(L.ACLineSegments).root_namespace == CIM
+    assert (
+        repo.query(L.ACLineSegments, namespace="http://other/ns").root_namespace
+        == "http://other/ns#"
+    )
+
+
+def test_a_batch_size_of_one_is_the_smallest_accepted():
+    store = RecordingRDFStore(sample_cim_graph())
+
+    assert CIMRepository(store, batch_size=1).batch_size == 1
+    with pytest.raises(ValueError, match=r"^batch_size must be at least 1, got 0$"):
+        CIMRepository(store, batch_size=0)
+
+
+def test_query_time_is_measured_not_accumulated(repo):
+    """The elapsed time of each query, never a timestamp."""
+    with repo.measure() as work:
+        repo.from_uri(LINE_URI)
+
+    assert 0 <= work.seconds < 60
 
 
 def test_add_requires_a_uri(repo):
@@ -309,7 +337,10 @@ def test_create_object_requires_a_namespace(repo):
 def test_resolve_child_predicate_requires_a_namespace(repo):
     line = repo.from_uri(LINE_URI)
 
-    with pytest.raises(ValueError, match="no default_namespace to resolve"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Repository has no default_namespace to resolve relationships\.$",
+    ):
         repo._resolve_child_predicate("Terminal", "Terminals", line)
 
 

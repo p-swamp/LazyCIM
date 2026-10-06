@@ -137,6 +137,20 @@ def test_a_modification_replaces_rather_than_duplicates(write_repo):
     assert [str(name) for name in names] == ["RENAMED"]
 
 
+def test_a_modification_removes_only_the_old_value(write_repo):
+    """A second value under the same predicate is not the one being replaced."""
+    repo, store = write_repo
+    name = URIRef(f"{CIM}IdentifiedObject.name")
+    breaker = repo.from_mRID("BRK-1")
+    store.graph.add((URIRef(breaker.uri), name, Literal("Alias")))
+
+    breaker.name = "RENAMED"
+    repo.commit()
+
+    names = {str(value) for value in store.graph.objects(URIRef(breaker.uri), name)}
+    assert names == {"Alias", "RENAMED"}
+
+
 def test_a_delete_still_cascades_to_references(write_repo):
     repo, store = write_repo
     node = repo.from_mRID("CN-1")
@@ -197,6 +211,22 @@ def test_a_single_triple_backend_still_deletes():
     assert not any(str(subject) == uri for subject, _, _ in store.graph)
     # Only the breaker's triples went, one exact pattern at a time.
     assert repo.from_mRID("CN-1").name == "CN 1"
+
+
+def test_a_single_triple_backend_also_deletes_references_to_the_object():
+    repo, store = build_repository(SingleTripleStore)
+    store.graph.add(
+        (
+            URIRef("http://grid/m1"),
+            URIRef(f"{CIM}Measurement.Breaker"),
+            URIRef(BREAKER_URI),
+        )
+    )
+
+    repo.from_mRID("BRK-1").delete()
+    repo.commit()
+
+    assert (None, None, URIRef(BREAKER_URI)) not in store.graph
 
 
 def test_a_single_triple_backend_replaces_only_the_modified_predicate():

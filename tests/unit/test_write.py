@@ -40,8 +40,24 @@ def test_create_with_explicit_mrid_derives_uri(write_repository) -> None:
 def test_create_rejects_non_ontology_field(write_repository) -> None:
     """Fields outside the ontology-derived schema must never be accepted on creation."""
     repo, _ = write_repository
-    with pytest.raises(TypeError):
-        repo.L.Analog(name="MW Flow", bogusField="x")
+    with pytest.raises(
+        TypeError, match=r"^Analog has no ontology field\(s\): bogusField, otherField$"
+    ):
+        repo.L.Analog(name="MW Flow", otherField=1, bogusField="x")
+
+
+def test_create_takes_an_explicit_namespace_without_a_default(write_repository) -> None:
+    _, store = write_repository
+    repo = CIMRepository(store)
+
+    analog = repo.L.Analog(namespace=CIM.rstrip("#"), name="Flow")
+
+    assert analog.name == "Flow"
+    with pytest.raises(
+        ValueError,
+        match=r"^No namespace provided and repository has no default_namespace\.$",
+    ):
+        repo.L.Analog(name="Flow")
 
 
 def test_modifying_loaded_object_tracks_change(write_repository) -> None:
@@ -412,3 +428,76 @@ def test_setting_a_private_name_is_not_a_change(write_repository) -> None:
 
     assert breaker._scratch == "anything"
     assert not repo.status().has_changes
+
+
+def test_committing_a_creation_types_the_object(write_repository) -> None:
+    repo, _ = write_repository
+    analog = repo.L.Analog(name="Flow")
+
+    repo.commit()
+
+    assert analog._rdf_type == f"{CIM}Analog"
+
+
+def test_a_rolled_back_object_is_still_tracked(write_repository) -> None:
+    repo, _ = write_repository
+    breaker = repo.from_mRID("BRK-1")
+    breaker.open = False
+    repo.rollback()
+
+    breaker.open = False
+
+    assert breaker.repo is repo
+    assert repo.status().modified[breaker.uri]["open"] == (True, False)
+
+
+def test_changing_a_reference_removes_the_old_one(write_repository) -> None:
+    repo, store = write_repository
+    node = repo.from_mRID("CN-1")
+    analog = repo.L.Analog(name="Flow", PowerSystemResource=node)
+    repo.commit()
+    other = repo.L.ConnectivityNode(name="CN 2")
+    repo.commit()
+
+    analog.PowerSystemResource = other
+    repo.commit()
+
+    predicate = URIRef(f"{CIM}Measurement.PowerSystemResource")
+    assert list(store.graph.objects(URIRef(analog.uri), predicate)) == [
+        URIRef(other.uri)
+    ]
+
+
+def test_without_a_namespace_a_modification_writes_nothing(write_repository) -> None:
+    _, store = write_repository
+    repo = CIMRepository(store)
+    breaker = repo.from_mRID("BRK-1")
+    breaker.open = False
+    store.reset_counts()
+
+    repo.commit()
+
+    assert store.write_calls == 0
+
+
+def test_deleting_an_evicted_object_still_commits(write_repository) -> None:
+    repo, store = write_repository
+    breaker = repo.from_mRID("BRK-1")
+    breaker.delete()
+    repo.invalidate_caches()
+    repo.object_cache.clear()
+
+    repo.commit()
+
+    assert (URIRef(breaker.uri), None, None) not in store.graph
+
+
+def test_each_empty_collection_is_resolved_on_its_own(write_repository) -> None:
+    """An unresolvable name on one class must not answer for another."""
+    repo, _ = write_repository
+    breaker = repo.from_mRID("BRK-1")
+    node = repo.from_mRID("CN-1")
+    with pytest.raises(AttributeError):
+        breaker.Nothings
+
+    assert len(node.measurements) == 0
