@@ -12,8 +12,10 @@
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 # browse is a TUI and needs a terminal; piped or scripted calls must not ask for one.
 $tty = if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { '-i' } else { '-it' }
+# Podman takes the same arguments, for machines without Docker Desktop.
+$engine = if (Get-Command docker -ErrorAction SilentlyContinue) { 'docker' } else { 'podman' }
 
-docker run --rm $tty `
+& $engine run --rm $tty `
     -v "${root}:/src" -w /src `
     -v lazycim-mutmut-venv:/venv `
     -v lazycim-uv-cache:/root/.cache/uv `
