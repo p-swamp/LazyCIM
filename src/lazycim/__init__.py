@@ -1,5 +1,6 @@
 """CIM dynamic loader and lazy object graph mapper."""
 
+import os
 from typing import TYPE_CHECKING, Any
 
 from lazycim.changes import ChangeStatus
@@ -52,7 +53,7 @@ def __getattr__(name: str) -> Any:
         warnings.warn(
             f"{name} is deprecated, use {real_name} instead.",
             DeprecationWarning,
-            stacklevel=2,
+            skip_file_prefixes=(os.path.dirname(__file__),),
         )
         return __getattr__(real_name)
 

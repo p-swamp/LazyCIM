@@ -166,13 +166,9 @@ def _absolutise_fragments(graph: Graph, public_id: str) -> None:
         return term
 
     replacements = [
-        (
-            (subject, predicate, obj),
-            (absolute(subject), absolute(predicate), absolute(obj)),
-        )
-        for subject, predicate, obj in graph
-        if (absolute(subject), absolute(predicate), absolute(obj))
-        != (subject, predicate, obj)
+        (triple, rewritten)
+        for triple in graph
+        if (rewritten := tuple(absolute(term) for term in triple)) != triple
     ]
 
     for old_triple, new_triple in replacements:

@@ -7,6 +7,7 @@ Import from there instead; this module only keeps the old name working.
 
 from __future__ import annotations
 
+import os
 import warnings
 from typing import Any
 
@@ -19,7 +20,9 @@ def __getattr__(name: str) -> Any:
         "RdflibGraphBackend is deprecated, use KGraphPyBackend from "
         "lazycim.backends.kgraphpy instead.",
         DeprecationWarning,
-        stacklevel=2,
+        # Skip the package rather than count frames: `lazycim.RdflibGraphBackend`
+        # reaches here through the package's own __getattr__.
+        skip_file_prefixes=(os.path.dirname(os.path.dirname(__file__)),),
     )
     from .kgraphpy import KGraphPyBackend
 
