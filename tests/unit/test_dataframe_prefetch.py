@@ -27,7 +27,7 @@ def synthetic():
         repo = CIMRepository(store, default_namespace=CIM, **kwargs)
         # Warm the ontology so the measurement is about row count alone.
         repo.query(L.ACLineSegments).count()
-        repo._predicates_for(CIM, "name")
+        repo._predicates.named(CIM, "name")
         store.reset_counts()
         return repo, store
 
@@ -185,8 +185,8 @@ def test_an_automatic_projection_still_has_the_right_columns(synthetic):
 # ======================================================
 
 
-def test_an_unresolvable_path_does_not_break_the_projection(synthetic):
-    """The walker must swallow anything a speculative traversal raises."""
+def test_an_unresolvable_path_does_not_break_the_projection(synthetic, captured_logs):
+    """The walker must swallow anything a speculative traversal raises, and say so."""
     repo, _store = synthetic(3)
 
     frame = repo.query(L.ACLineSegments).to_dataframe(
@@ -195,6 +195,9 @@ def test_an_unresolvable_path_does_not_break_the_projection(synthetic):
 
     assert set(frame["good"]) == {"LINE 0", "LINE 1", "LINE 2"}
     assert frame["bad"].isna().all()
+    assert (
+        "Not prefetching 'nonsense': 'ACLineSegment' object has no attribute 'nonsense'"
+    ) in captured_logs.messages("TRACE")
 
 
 def test_a_projection_over_no_rows_costs_nothing_extra(synthetic):
@@ -205,3 +208,46 @@ def test_a_projection_over_no_rows_costs_nothing_extra(synthetic):
 
     assert frame.empty
     assert store.query_count == 1  # Just the plan; nothing to prefetch.
+
+
+@pytest.mark.parametrize(
+    ("columns", "instance_queries"),
+    [
+        ({"name": F.name}, 2),
+        ({"t": F.Terminals.name}, 4),
+        ({"t": F.Terminals[0].name}, 4),
+        ({"t": F.Terminals}, 4),
+        ({"loc": F.Location}, 4),
+        ({"n": F.Terminals.ConnectivityNode.name}, 6),
+        ({"n": F.Terminals[0].ConnectivityNode.name}, 6),
+        ({}, 4),
+    ],
+    ids=[
+        "scalar",
+        "collection",
+        "indexed",
+        "leaf-collection",
+        "leaf-object",
+        "deep",
+        "indexed-deep",
+        "auto",
+    ],
+)
+def test_each_level_of_a_projection_costs_one_batch(
+    synthetic, columns, instance_queries
+):
+    """Two instance queries per level: the matches, then one per hop read."""
+    repo, _store = synthetic(SMALL)
+
+    with repo.measure() as work:
+        repo.query(L.ACLineSegments).to_dataframe(**columns)
+
+    assert work.by_kind["instance"] == instance_queries
+
+
+def test_a_projection_reaches_only_the_current_scope_by_default(synthetic):
+    repo, _store = synthetic(SMALL)
+
+    frame = repo.query(L.ACLineSegments).Terminals.to_dataframe()
+
+    assert not any(column.startswith("root.") for column in frame.columns)

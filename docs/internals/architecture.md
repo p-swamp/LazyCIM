@@ -44,7 +44,9 @@ flowchart LR
 
 | Component | Module | Responsibility |
 | --- | --- | --- |
-| `CIMRepository` | `repository.py` | The centre. Identity map, schema discovery, caches, change tracking, commit. |
+| `CIMRepository` | `repository.py` | The centre. Identity map, materialisation, change tracking, commit. |
+| `Ontology` | `_ontology.py` | RDFS discovery: class chains, properties, ranges and schemas, each cached. |
+| `PredicateCatalog` | `_catalog.py` | The predicates each namespace uses, by local name and by owning class. |
 | `CIMQuery` | `query.py` | An immutable query plan. Builds; does not execute. |
 | `_SparqlCompiler` | `query.py` | Lowers the filter AST and traversal into SPARQL 1.1. |
 | `DynamicModelFactory` | `models.py` | Builds Pydantic classes at runtime from discovered schema. |
@@ -53,8 +55,9 @@ flowchart LR
 | `GraphBackendModel` | `backend.py` | The Protocol a store satisfies. |
 
 Supporting modules: `sparql.py` (escaping, the single chokepoint), `stats.py`
-(round-trip instrumentation), `constants.py`, `changes.py`, `config.py`,
-`_rdf.py`, `_corpora.py`, `demo.py`.
+(round-trip instrumentation), `debug.py` (`debug_object`), `_rows.py` (turning
+a resource's rows into field values), `_names.py`, `constants.py`,
+`changes.py`, `config.py`, `_rdf.py`, `_corpora.py`, `demo.py`.
 
 ## The separation that matters
 

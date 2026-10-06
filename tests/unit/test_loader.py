@@ -1,6 +1,5 @@
 """Public behavior tests for loading CIM objects out of a graph."""
 
-from loguru import logger
 from rdflib import Graph, Literal, URIRef
 
 from lazycim.cim_loader import (
@@ -261,7 +260,9 @@ def test_debug_object_shows_field_provenance(capsys):
     assert "DISCOVERED" in output
 
 
-def test_reverse_traversal_field_no_warning_and_labeled_traversal(capsys):
+def test_reverse_traversal_field_no_warning_and_labeled_traversal(
+    capsys, captured_logs
+):
     """Reverse-traversal fields are labeled TRAVERSAL and never warn as discovered."""
     pt_uri = "http://grid/PT_1"
     end_uri = "http://grid/PTEnd_1"
@@ -282,15 +283,9 @@ def test_reverse_traversal_field_no_warning_and_labeled_traversal(capsys):
         graph, f"{CIM}IdentifiedObject.mRID", f"{CIM}IdentifiedObject", XSD_STRING
     )
 
-    messages: list[str] = []
-    sink_id = logger.add(
-        lambda msg: messages.append(msg.record["message"]), level="WARNING"
-    )
-    try:
-        repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
-        debug_object(repo.from_mRID("PT-1"))
-    finally:
-        logger.remove(sink_id)
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+    debug_object(repo.from_mRID("PT-1"))
+    messages = captured_logs.messages("WARNING")
 
     output = capsys.readouterr().out
     assert "PowerTransformerEnds" in output

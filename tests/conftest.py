@@ -9,11 +9,17 @@ library itself grows.
 
 from __future__ import annotations
 
+import sys
+import types
+import warnings
+from pathlib import Path
 from typing import Any
 
 import pytest
+from loguru import logger
 from rdflib import Graph
 
+import lazycim
 from lazycim import CIMRepository
 from lazycim.backends.memory import InMemoryGraphBackend
 
@@ -103,6 +109,67 @@ class RecordingRDFStore(InMemoryGraphBackend):
         self.write_calls = 0
         self.triples_written = 0
         self.triples_removed = 0
+
+
+_LAZYCIM_DIR = Path(lazycim.__file__).parent
+
+
+def reported_outside_lazycim(warning: warnings.WarningMessage) -> bool:
+    """Whether a warning names a frame outside the library, as a user needs.
+
+    Not compared with the test's own file: under mutation testing, mutmut's
+    trampoline sits between the library and whoever called it.
+    """
+    return not Path(warning.filename).is_relative_to(_LAZYCIM_DIR)
+
+
+class LogCapture:
+    """The loguru records emitted while a test runs, TRACE and above."""
+
+    def __init__(self) -> None:
+        self.records: list[dict[str, Any]] = []
+
+    def messages(self, level: str) -> list[str]:
+        """The messages logged at exactly ``level``, in order."""
+        return [r["message"] for r in self.records if r["level"].name == level]
+
+    def clear(self) -> None:
+        self.records.clear()
+
+
+@pytest.fixture
+def captured_logs():
+    """Capture loguru output, so log messages can be asserted like any result."""
+    capture = LogCapture()
+    sink_id = logger.add(
+        lambda message: capture.records.append(message.record), level="TRACE"
+    )
+    try:
+        yield capture
+    finally:
+        logger.remove(sink_id)
+
+
+@pytest.fixture
+def cimgraph_stub(monkeypatch):
+    """Install a minimal ``cimgraph.databases.rdflib`` in place of the real one.
+
+    CIMGraph is an optional extra the unit tier does not install, and the
+    backends only need its ``RDFlibConnection`` to hold their graph.
+    """
+
+    class RDFlibConnection:
+        def __init__(self) -> None:
+            self.connection_obj = None
+
+    module = types.ModuleType("cimgraph.databases.rdflib")
+    module.RDFlibConnection = RDFlibConnection
+    monkeypatch.setitem(sys.modules, "cimgraph", types.ModuleType("cimgraph"))
+    monkeypatch.setitem(
+        sys.modules, "cimgraph.databases", types.ModuleType("cimgraph.databases")
+    )
+    monkeypatch.setitem(sys.modules, "cimgraph.databases.rdflib", module)
+    return RDFlibConnection
 
 
 # ======================================================

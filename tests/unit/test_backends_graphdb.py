@@ -4,7 +4,7 @@ The serialization helpers are pure and tested directly; the HTTP surface is
 driven through ``requests_mock``, so no server is involved.
 """
 
-from datetime import date
+from urllib.parse import parse_qs
 
 import pytest
 from rdflib import BNode, Literal, URIRef
@@ -24,6 +24,12 @@ def backend() -> GraphDBBackend:
 # ======================================================
 # Construction
 # ======================================================
+
+
+def test_only_slashes_are_stripped_from_the_repository_url():
+    backend = GraphDBBackend("http://graphdb.test/repositories/BOX/")
+
+    assert backend.repository_url == "http://graphdb.test/repositories/BOX"
 
 
 def test_trailing_slash_is_stripped_from_the_repository_url():
@@ -72,6 +78,18 @@ def test_execute_posts_the_query_and_returns_the_bindings(backend, requests_mock
     assert matcher.last_request.headers["Accept"] == "application/sparql-results+json"
 
 
+def test_every_request_carries_the_timeout(requests_mock):
+    backend = GraphDBBackend(REPOSITORY_URL, timeout=7)
+    query = requests_mock.post(REPOSITORY_URL, json={})
+    update = requests_mock.post(UPDATE_URL)
+
+    backend.execute("ASK {}")
+    backend.update("CLEAR ALL")
+
+    assert query.last_request.timeout == 7
+    assert update.last_request.timeout == 7
+
+
 def test_execute_raises_on_an_error_response(backend, requests_mock):
     requests_mock.post(REPOSITORY_URL, status_code=500, text="boom")
 
@@ -84,14 +102,22 @@ def test_execute_raises_on_an_error_response(backend, requests_mock):
 # ======================================================
 
 
+def sent_updates(matcher) -> list[str]:
+    """Every SPARQL update sent, decoded, with its whitespace collapsed."""
+    return [
+        " ".join(parse_qs(request.text)["update"][0].split())
+        for request in matcher.request_history
+    ]
+
+
 def test_add_triple_emits_insert_data(backend, requests_mock):
     matcher = requests_mock.post(UPDATE_URL)
 
     backend.add_triple("http://grid/a", "http://grid/p", "value")
 
-    body = matcher.last_request.text
-    assert "INSERT+DATA" in body
-    assert "%3Chttp%3A%2F%2Fgrid%2Fa%3E" in body
+    assert sent_updates(matcher) == [
+        'INSERT DATA { <http://grid/a> <http://grid/p> "value" . }'
+    ]
 
 
 def test_remove_triple_emits_delete_where(backend, requests_mock):
@@ -99,27 +125,48 @@ def test_remove_triple_emits_delete_where(backend, requests_mock):
 
     backend.remove_triple("http://grid/a", "http://grid/p", "value")
 
-    body = matcher.last_request.text
-    assert "DELETE" in body
-    assert "WHERE" in body
+    assert sent_updates(matcher) == [
+        (
+            'DELETE { <http://grid/a> <http://grid/p> "value" . } '
+            'WHERE { <http://grid/a> <http://grid/p> "value" . }'
+        )
+    ]
 
 
-def test_remove_triple_treats_none_as_a_wildcard(backend, requests_mock):
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        (("http://grid/a", None, None), "<http://grid/a> ?p ?o"),
+        ((None, "http://grid/p", None), "?s <http://grid/p> ?o"),
+        ((None, None, "http://grid/a"), "?s ?p <http://grid/a>"),
+        (
+            ("http://grid/a", "http://grid/p", None),
+            "<http://grid/a> <http://grid/p> ?o",
+        ),
+    ],
+)
+def test_remove_triple_treats_none_as_a_wildcard(
+    backend, requests_mock, pattern, expected
+):
     matcher = requests_mock.post(UPDATE_URL)
 
-    backend.remove_triple("http://grid/a", None, None)
+    backend.remove_triple(*pattern)
 
-    body = matcher.last_request.text
-    assert "%3Fp" in body  # ?p
-    assert "%3Fo" in body  # ?o
+    assert sent_updates(matcher) == [
+        f"DELETE {{ {expected} . }} WHERE {{ {expected} . }}"
+    ]
 
 
-def test_remove_triple_can_wildcard_the_subject(backend, requests_mock):
+@pytest.mark.parametrize("pattern", [("", None, None), (None, "", None)])
+def test_remove_triple_treats_only_none_as_a_wildcard(backend, requests_mock, pattern):
+    """An empty string is a (bad) term, not "anything": it must never wipe."""
     matcher = requests_mock.post(UPDATE_URL)
 
-    backend.remove_triple(None, None, "http://grid/a")
+    backend.remove_triple(*pattern)
 
-    assert "%3Fs" in matcher.last_request.text  # ?s
+    (update,) = sent_updates(matcher)
+    assert not update.startswith("DELETE { ?s ?p ?o")
+    assert '""' in update
 
 
 def test_update_posts_an_arbitrary_sparql_update(backend, requests_mock):
@@ -176,80 +223,6 @@ def test_to_sparql_term_quotes_a_string_that_is_not_a_uri():
 
 
 # ======================================================
-# _convert_term
-# ======================================================
-
-
-def test_convert_term_returns_a_uriref():
-    result = GraphDBBackend._convert_term({"type": "uri", "value": "http://grid/a"})
-
-    assert result == URIRef("http://grid/a")
-    assert isinstance(result, URIRef)
-
-
-def test_convert_term_returns_a_bnode():
-    result = GraphDBBackend._convert_term({"type": "bnode", "value": "b0"})
-
-    assert isinstance(result, BNode)
-    assert str(result) == "b0"
-
-
-def test_convert_term_returns_a_plain_literal_as_text():
-    assert (
-        GraphDBBackend._convert_term({"type": "literal", "value": "hello"}) == "hello"
-    )
-
-
-def test_convert_term_maps_a_known_typed_literal():
-    result = GraphDBBackend._convert_term(
-        {
-            "type": "typed-literal",
-            "value": "2026-09-23",
-            "datatype": "http://www.w3.org/2001/XMLSchema#date",
-        }
-    )
-
-    assert result == date(2026, 9, 23)
-
-
-def test_convert_term_passes_through_an_unknown_datatype():
-    result = GraphDBBackend._convert_term(
-        {"type": "typed-literal", "value": "42", "datatype": "http://grid/custom"}
-    )
-
-    assert result == "42"
-
-
-def test_convert_term_passes_through_a_typed_literal_without_a_datatype():
-    """rdflib maps None to None, so a missing datatype must not be looked up."""
-    assert (
-        GraphDBBackend._convert_term({"type": "typed-literal", "value": "42"}) == "42"
-    )
-
-
-def test_convert_term_maps_a_typed_literal_given_as_a_plain_string_datatype():
-    """The datatype arrives from JSON as str, but rdflib keys its mapping by URIRef.
-
-    URIRef.__eq__ rejects plain str, so without wrapping the lookup silently
-    misses and every typed literal degrades to its lexical form.
-    """
-    result = GraphDBBackend._convert_term(
-        {
-            "type": "typed-literal",
-            "value": "42",
-            "datatype": "http://www.w3.org/2001/XMLSchema#integer",
-        }
-    )
-
-    assert result == 42
-    assert isinstance(result, int)
-
-
-def test_convert_term_passes_through_an_unrecognised_term_type():
-    assert GraphDBBackend._convert_term({"type": "mystery", "value": "x"}) == "x"
-
-
-# ======================================================
 # from_env
 # ======================================================
 
@@ -301,7 +274,10 @@ def test_show_config_lists_the_url_variable(capsys):
 
 
 def test_to_cimgraph_backend_is_not_implemented(backend):
-    with pytest.raises(NotImplementedError, match="not implemented yet"):
+    with pytest.raises(
+        NotImplementedError,
+        match=r"^Conversion to CIMGraph backend is not implemented yet\.$",
+    ):
         backend.to_CIMGraph_backend()
 
 
@@ -320,11 +296,12 @@ def test_add_triples_is_a_single_request(backend, requests_mock):
         ]
     )
 
-    assert matcher.call_count == 1
-    body = matcher.last_request.text
-    assert "INSERT+DATA" in body
-    assert "one" in body
-    assert "two" in body
+    assert sent_updates(matcher) == [
+        (
+            'INSERT DATA { <http://grid/a> <http://grid/p> "one" . '
+            '<http://grid/b> <http://grid/p> "two" . }'
+        )
+    ]
 
 
 def test_add_triples_sends_nothing_when_there_is_nothing_to_add(backend, requests_mock):
@@ -336,13 +313,25 @@ def test_add_triples_sends_nothing_when_there_is_nothing_to_add(backend, request
 
 
 def test_add_triples_chunks_very_large_batches(backend, requests_mock):
+    """A thousand triples per request, and none of them lost at the seam."""
     matcher = requests_mock.post(UPDATE_URL)
 
     backend.add_triples(
-        [(f"http://grid/{index}", "http://grid/p", index) for index in range(2500)]
+        [(f"http://grid/{index}", "http://grid/p", index) for index in range(1001)]
     )
 
-    assert matcher.call_count > 1
+    first, second = sent_updates(matcher)
+    assert first.startswith(
+        'INSERT DATA { <http://grid/0> <http://grid/p> "0"^^<http://www.w3.org/2001/XMLSchema#integer> . '
+    )
+    assert first.endswith(
+        '<http://grid/999> <http://grid/p> "999"^^<http://www.w3.org/2001/XMLSchema#integer> . }'
+    )
+    assert first.count(" . ") == 1000
+    assert (
+        second
+        == 'INSERT DATA { <http://grid/1000> <http://grid/p> "1000"^^<http://www.w3.org/2001/XMLSchema#integer> . }'
+    )
 
 
 def test_remove_triples_groups_concrete_patterns(backend, requests_mock):
@@ -355,33 +344,56 @@ def test_remove_triples_groups_concrete_patterns(backend, requests_mock):
         ]
     )
 
-    assert matcher.call_count == 1
-    assert "DELETE+DATA" in matcher.last_request.text
+    assert sent_updates(matcher) == [
+        (
+            'DELETE DATA { <http://grid/a> <http://grid/p> "one" . '
+            '<http://grid/b> <http://grid/p> "two" . }'
+        )
+    ]
 
 
-def test_remove_triples_groups_subject_wildcards(backend, requests_mock):
+@pytest.mark.parametrize(
+    ("patterns", "variable"),
+    [
+        ([("http://grid/a", None, None), ("http://grid/b", None, None)], "?s"),
+        ([(None, None, "http://grid/a"), (None, None, "http://grid/b")], "?o"),
+    ],
+    ids=["subjects", "objects"],
+)
+def test_remove_triples_groups_wildcards_by_position(
+    backend, requests_mock, patterns, variable
+):
     """Erasing several objects is one DELETE over a VALUES block."""
     matcher = requests_mock.post(UPDATE_URL)
 
-    backend.remove_triples(
-        [("http://grid/a", None, None), ("http://grid/b", None, None)]
-    )
+    backend.remove_triples(patterns)
 
-    assert matcher.call_count == 1
-    body = matcher.last_request.text
-    assert "VALUES" in body
-    assert "%3Fs" in body  # ?s
+    assert sent_updates(matcher) == [
+        (
+            f"DELETE {{ ?s ?p ?o }} WHERE {{ VALUES {variable} "
+            "{ <http://grid/a> <http://grid/b> } ?s ?p ?o . }"
+        )
+    ]
 
 
-def test_remove_triples_groups_object_wildcards(backend, requests_mock):
+def test_remove_triples_chunks_very_large_batches(backend, requests_mock):
     matcher = requests_mock.post(UPDATE_URL)
 
     backend.remove_triples(
-        [(None, None, "http://grid/a"), (None, None, "http://grid/b")]
+        [(f"http://grid/{index}", "http://grid/p", index) for index in range(1001)]
+        + [(f"http://grid/{index}", None, None) for index in range(1001)]
     )
 
-    assert matcher.call_count == 1
-    assert "VALUES" in matcher.last_request.text
+    updates = sent_updates(matcher)
+    assert len(updates) == 4
+    assert (
+        updates[1]
+        == 'DELETE DATA { <http://grid/1000> <http://grid/p> "1000"^^<http://www.w3.org/2001/XMLSchema#integer> . }'
+    )
+    assert updates[2].count("<http://grid/") == 1000
+    assert updates[3] == (
+        "DELETE { ?s ?p ?o } WHERE { VALUES ?s { <http://grid/1000> } ?s ?p ?o . }"
+    )
 
 
 def test_remove_triples_partitions_by_pattern_shape(backend, requests_mock):
@@ -394,24 +406,70 @@ def test_remove_triples_partitions_by_pattern_shape(backend, requests_mock):
 
     backend.remove_triples(
         [
+            (None, "http://grid/p", None),
             ("http://grid/a", None, None),
             (None, None, "http://grid/b"),
             ("http://grid/c", "http://grid/p", "value"),
         ]
     )
 
-    # One request per shape, not one giant conjunction and not one per pattern.
-    assert matcher.call_count == 3
+    # One request per shape: concrete, by subject, by object, then the rest.
+    assert sent_updates(matcher) == [
+        'DELETE DATA { <http://grid/c> <http://grid/p> "value" . }',
+        "DELETE { ?s ?p ?o } WHERE { VALUES ?s { <http://grid/a> } ?s ?p ?o . }",
+        "DELETE { ?s ?p ?o } WHERE { VALUES ?o { <http://grid/b> } ?s ?p ?o . }",
+        "DELETE { ?s <http://grid/p> ?o . } WHERE { ?s <http://grid/p> ?o . }",
+    ]
 
 
-def test_remove_triples_falls_back_for_an_unusual_pattern(backend, requests_mock):
-    """A shape with no grouped form still gets its own update."""
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        (
+            ("http://grid/a", "http://grid/p", None),
+            "<http://grid/a> <http://grid/p> ?o",
+        ),
+        (("http://grid/a", None, "value"), '<http://grid/a> ?p "value"'),
+        ((None, "http://grid/p", "value"), '?s <http://grid/p> "value"'),
+    ],
+)
+def test_remove_triples_keeps_a_partly_bound_pattern_as_it_is(
+    backend, requests_mock, pattern, expected
+):
+    """Only a lone subject or object is grouped; any other bound term narrows."""
     matcher = requests_mock.post(UPDATE_URL)
 
-    backend.remove_triples([(None, "http://grid/p", None)])
+    backend.remove_triples([pattern])
 
-    assert matcher.call_count == 1
-    assert "%3Fs" in matcher.last_request.text
+    assert sent_updates(matcher) == [
+        f"DELETE {{ {expected} . }} WHERE {{ {expected} . }}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        ("http://grid/a", "http://grid/p", "value"),
+        ("http://grid/a", None, None),
+        (None, None, "http://grid/a"),
+        (None, "http://grid/p", None),
+        ("http://grid/a", "http://grid/p", None),
+        (None, "http://grid/p", "value"),
+        ("http://grid/a", None, "value"),
+    ],
+)
+def test_no_pattern_with_a_bound_term_deletes_the_whole_store(
+    backend, requests_mock, pattern
+):
+    """A bound term that went missing from the update would match every triple."""
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triples([pattern])
+
+    for update in sent_updates(matcher):
+        assert "UNDEF" not in update
+        if "?s ?p ?o" in update:
+            assert "VALUES" in update
 
 
 def test_remove_triples_sends_nothing_when_there_is_nothing_to_remove(

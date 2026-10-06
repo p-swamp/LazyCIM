@@ -6,13 +6,14 @@ meant a thousand round trips.
 """
 
 import pytest
-from rdflib import URIRef
+from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository
 from lazycim.backend import GraphBackendModel
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import (
+    BREAKER_URI,
     CIM,
     add_write_instances,
     write_ontology_graph,
@@ -136,6 +137,20 @@ def test_a_modification_replaces_rather_than_duplicates(write_repo):
     assert [str(name) for name in names] == ["RENAMED"]
 
 
+def test_a_modification_removes_only_the_old_value(write_repo):
+    """A second value under the same predicate is not the one being replaced."""
+    repo, store = write_repo
+    name = URIRef(f"{CIM}IdentifiedObject.name")
+    breaker = repo.from_mRID("BRK-1")
+    store.graph.add((URIRef(breaker.uri), name, Literal("Alias")))
+
+    breaker.name = "RENAMED"
+    repo.commit()
+
+    names = {str(value) for value in store.graph.objects(URIRef(breaker.uri), name)}
+    assert names == {"Alias", "RENAMED"}
+
+
 def test_a_delete_still_cascades_to_references(write_repo):
     repo, store = write_repo
     node = repo.from_mRID("CN-1")
@@ -194,6 +209,41 @@ def test_a_single_triple_backend_still_deletes():
     repo.commit()
 
     assert not any(str(subject) == uri for subject, _, _ in store.graph)
+    # Only the breaker's triples went, one exact pattern at a time.
+    assert repo.from_mRID("CN-1").name == "CN 1"
+
+
+def test_a_single_triple_backend_also_deletes_references_to_the_object():
+    repo, store = build_repository(SingleTripleStore)
+    store.graph.add(
+        (
+            URIRef("http://grid/m1"),
+            URIRef(f"{CIM}Measurement.Breaker"),
+            URIRef(BREAKER_URI),
+        )
+    )
+
+    repo.from_mRID("BRK-1").delete()
+    repo.commit()
+
+    assert (None, None, URIRef(BREAKER_URI)) not in store.graph
+
+
+def test_a_single_triple_backend_replaces_only_the_modified_predicate():
+    """Removing the old value must not take a same-valued sibling with it."""
+    repo, store = build_repository(SingleTripleStore)
+    sibling = (
+        URIRef(BREAKER_URI),
+        URIRef(f"{CIM}IdentifiedObject.description"),
+        Literal("Breaker 1"),
+    )
+    store.graph.add(sibling)
+    breaker = repo.from_mRID("BRK-1")
+
+    breaker.name = "Renamed"
+    repo.commit()
+
+    assert sibling in store.graph
 
 
 # ======================================================
@@ -223,10 +273,11 @@ def test_the_protocol_loops_when_a_backend_only_writes_one_triple():
 
     backend = _Backend()
     backend.add_triples([("s1", "p", "o"), ("s2", "p", "o")])
-    backend.remove_triples([("s1", None, None)])
+    backend.remove_triples([("s1", None, None), ("s2", "p", "o")])
 
     assert calls == [
         ("add", "s1", "p", "o"),
         ("add", "s2", "p", "o"),
         ("remove", "s1", None, None),
+        ("remove", "s2", "p", "o"),
     ]

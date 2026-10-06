@@ -200,6 +200,18 @@ def test_a_batch_is_chunked(synthetic):
     assert work.by_kind["instance"] == 8
 
 
+def test_iterating_a_collection_loads_it_a_chunk_at_a_time(synthetic):
+    """Five lines in chunks of two cost three batches, not five lookups."""
+    repo, _store = synthetic(5, batch_size=2)
+    collection = LazyList(repo, [f"http://grid/line-{index}" for index in range(5)])
+
+    with repo.measure() as work:
+        items = list(collection)
+
+    assert [item.uri for item in items] == collection._uris
+    assert work.by_kind["instance"] == 6
+
+
 def test_chunking_does_not_change_the_result(synthetic):
     repo_small, _ = synthetic(9, batch_size=2)
     repo_large, _ = synthetic(9, batch_size=100)

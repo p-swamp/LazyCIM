@@ -52,7 +52,7 @@ def to_term(value: Any) -> URIRef | Literal | BNode:
 
     Notes
     -----
-    The scheme test mirrors ``CIMRepository._looks_like_uri``. The two must
+    The scheme test mirrors ``lazycim._rows.looks_like_uri``. The two must
     agree: one decides how a value is written, the other how it is read back, so
     a value that round trips through the store has to be classified identically
     on both sides.
@@ -166,13 +166,9 @@ def _absolutise_fragments(graph: Graph, public_id: str) -> None:
         return term
 
     replacements = [
-        (
-            (subject, predicate, obj),
-            (absolute(subject), absolute(predicate), absolute(obj)),
-        )
-        for subject, predicate, obj in graph
-        if (absolute(subject), absolute(predicate), absolute(obj))
-        != (subject, predicate, obj)
+        (triple, rewritten)
+        for triple in graph
+        if (rewritten := tuple(absolute(term) for term in triple)) != triple
     ]
 
     for old_triple, new_triple in replacements:

@@ -257,14 +257,18 @@ class InMemoryGraphBackend(GraphBackendModel):
         MissingSettingError
             When a required setting is absent or blank.
         """
-        env_required(name, "FILES")
+        # env_key upper-cases every key, so the case of these names is
+        # invisible: no test can tell a mutated case apart.
+        env_required(name, "FILES")  # pragma: no mutate
+        files = env_list(name, "FILES")  # pragma: no mutate
+        file_format = env_str(name, "FORMAT")  # pragma: no mutate
+        public_id = env_str(name, "PUBLIC_ID", DEFAULT_PUBLIC_ID)  # pragma: no mutate
 
         return cls(
             name,
-            files=overrides.get("files") or env_list(name, "FILES"),
-            format=overrides.get("format") or env_str(name, "FORMAT"),
-            public_id=overrides.get("public_id")
-            or env_str(name, "PUBLIC_ID", DEFAULT_PUBLIC_ID),
+            files=overrides.get("files") or files,
+            format=overrides.get("format") or file_format,
+            public_id=overrides.get("public_id") or public_id,
         )
 
     def to_CIMGraph_backend(self) -> SPARQLEndpointConnection:

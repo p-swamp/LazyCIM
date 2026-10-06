@@ -5,18 +5,19 @@ from typing import TYPE_CHECKING, ClassVar, Self
 
 import requests
 from rdflib import BNode, Literal, URIRef
-from rdflib.term import _toPythonMapping
 
 from lazycim.config import (
     EnvSetting,
     env_required,
-    env_str,
 )
 
 from ..backend import GraphBackendModel, SparqlJsonResult, Triple, TriplePattern
 
 if TYPE_CHECKING:
     from cimgraph.databases import SPARQLEndpointConnection
+
+#: HTTP header names are case-insensitive, so the spelling is invisible.
+_ACCEPT_SPARQL_JSON = {"Accept": "application/sparql-results+json"}  # pragma: no mutate
 
 #: Triples per SPARQL update. Keeps a single request comfortably inside the
 #: body-size limits endpoints and proxies impose.
@@ -62,9 +63,7 @@ class GraphDBBackend(GraphBackendModel):
         response = self.session.post(
             self.repository_url,
             data={"query": query},
-            headers={
-                "Accept": "application/sparql-results+json",
-            },
+            headers=_ACCEPT_SPARQL_JSON,
             timeout=self.timeout,
         )
 
@@ -82,17 +81,8 @@ class GraphDBBackend(GraphBackendModel):
         predicate: str,
         obj: object,
     ) -> None:
-        """
-        Insert a single triple.
-        """
-
-        update = f"""
-        INSERT DATA {{
-            <{subject}> <{predicate}> {self._to_sparql_term(obj)} .
-        }}
-        """
-
-        self._update(update)
+        """Insert a single triple."""
+        self.add_triples([(subject, predicate, obj)])
 
     def remove_triple(
         self,
@@ -105,20 +95,12 @@ class GraphDBBackend(GraphBackendModel):
         None acts as wildcard.
         """
 
-        s = f"<{subject}>" if subject else "?s"
-        p = f"<{predicate}>" if predicate else "?p"
-        o = self._to_sparql_term(obj) if obj is not None else "?o"
-
-        update = f"""
-        DELETE {{
-            {s} {p} {o} .
-        }}
-        WHERE {{
-            {s} {p} {o} .
-        }}
-        """
-
-        self._update(update)
+        pattern = (
+            f"{self._term_or_variable(subject, '?s')} "
+            f"{self._term_or_variable(predicate, '?p')} "
+            f"{self._term_or_variable(obj, '?o')} ."
+        )
+        self._update(f"DELETE {{ {pattern} }} WHERE {{ {pattern} }}")
 
     def add_triples(self, triples: Iterable[Triple]) -> None:
         """
@@ -127,15 +109,7 @@ class GraphDBBackend(GraphBackendModel):
         A commit that inserts one triple per request spends all its time in
         HTTP; this is the whole reason the batch API exists.
         """
-        pending = list(triples)
-
-        for start in range(0, len(pending), _UPDATE_CHUNK):
-            statements = "\n".join(
-                f"{self._to_sparql_term(subject)} {self._to_sparql_term(predicate)} "
-                f"{self._to_sparql_term(obj)} ."
-                for subject, predicate, obj in pending[start : start + _UPDATE_CHUNK]
-            )
-            self._update(f"INSERT DATA {{\n{statements}\n}}")
+        self._send_data("INSERT DATA", list(triples))
 
     def remove_triples(self, patterns: Iterable[TriplePattern]) -> None:
         """
@@ -160,21 +134,23 @@ class GraphDBBackend(GraphBackendModel):
             else:
                 other.append((subject, predicate, obj))
 
-        for start in range(0, len(concrete), _UPDATE_CHUNK):
-            statements = "\n".join(
-                f"{self._to_sparql_term(subject)} {self._to_sparql_term(predicate)} "
-                f"{self._to_sparql_term(obj)} ."
-                for subject, predicate, obj in concrete[start : start + _UPDATE_CHUNK]
-            )
-            self._update(f"DELETE DATA {{\n{statements}\n}}")
-
-        self._delete_by_position("?s", by_subject, "?s ?p ?o")
-        self._delete_by_position("?o", by_object, "?s ?p ?o")
+        self._send_data("DELETE DATA", concrete)
+        self._delete_by_position("?s", by_subject)
+        self._delete_by_position("?o", by_object)
 
         for subject, predicate, obj in other:
             self.remove_triple(subject, predicate, obj)
 
-    def _delete_by_position(self, variable: str, terms: list, pattern: str) -> None:
+    def _send_data(self, operation: str, triples: list[Triple]) -> None:
+        """Send `INSERT DATA` or `DELETE DATA` for `triples`, a chunk per request."""
+        for start in range(0, len(triples), _UPDATE_CHUNK):
+            statements = "\n".join(
+                " ".join(self._to_sparql_term(term) for term in triple) + " ."
+                for triple in triples[start : start + _UPDATE_CHUNK]
+            )
+            self._update(f"{operation} {{\n{statements}\n}}")
+
+    def _delete_by_position(self, variable: str, terms: list) -> None:
         """Delete every triple whose `variable` is bound to one of `terms`."""
         for start in range(0, len(terms), _UPDATE_CHUNK):
             values = " ".join(
@@ -182,13 +158,8 @@ class GraphDBBackend(GraphBackendModel):
                 for term in terms[start : start + _UPDATE_CHUNK]
             )
             self._update(
-                f"""
-                DELETE {{ {pattern} }}
-                WHERE {{
-                    VALUES {variable} {{ {values} }}
-                    {pattern} .
-                }}
-                """
+                f"DELETE {{ ?s ?p ?o }} "
+                f"WHERE {{ VALUES {variable} {{ {values} }} ?s ?p ?o . }}"
             )
 
     # ------------------------------------------------------------------
@@ -213,6 +184,11 @@ class GraphDBBackend(GraphBackendModel):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @classmethod
+    def _term_or_variable(cls, value: object, variable: str) -> str:
+        """Render `value`, or `variable` when it is None -- the only wildcard."""
+        return variable if value is None else cls._to_sparql_term(value)
 
     @staticmethod
     def _to_sparql_term(value: object) -> str:
@@ -248,50 +224,17 @@ class GraphDBBackend(GraphBackendModel):
 
     @classmethod
     def from_env(cls, name: str, **overrides) -> Self:
-        env_required(name, "GRAPHDB_URL")
+        # env_key upper-cases every key, so the case of these names is
+        # invisible: no test can tell a mutated case apart.
+        repository_url = env_required(name, "GRAPHDB_URL")  # pragma: no mutate
 
         return cls(
-            repository_url=env_str(name, "GRAPHDB_URL"),
+            repository_url=repository_url,
             username=overrides.get("username"),
             password=overrides.get("password"),
             timeout=overrides.get("timeout", 60),
             name=name,
         )
-
-    @staticmethod
-    def _convert_term(term: dict) -> object:
-        """
-        Convert SPARQL JSON binding back to python value.
-        """
-
-        term_type = term["type"]
-        value = term["value"]
-
-        if term_type == "uri":
-            return URIRef(value)
-
-        if term_type == "bnode":
-            return BNode(value)
-
-        if term_type == "literal":
-            return value
-
-        if term_type == "typed-literal":
-            datatype = term.get("datatype")
-
-            # The datatype arrives from SPARQL JSON as a plain string, but
-            # `_toPythonMapping` is keyed by URIRef, whose __eq__ rejects str --
-            # so it has to be wrapped or the lookup never matches. The mapping
-            # also holds a None key whose value is None, hence both guards.
-            if datatype is not None:
-                converter = _toPythonMapping.get(URIRef(datatype))
-
-                if converter is not None:
-                    return converter(value)
-
-            return value
-
-        return value
 
     def to_CIMGraph_backend(self) -> SPARQLEndpointConnection:
         raise NotImplementedError(

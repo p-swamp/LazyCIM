@@ -294,7 +294,7 @@ def write_ontology_graph() -> Graph:
         f"{CIM}ConnectivityNode",
     )
     # Real CGMES declares this range over the ancestor ACDCTerminal, not Terminal
-    # itself, so `_range_matches` has to walk the inheritance chain to resolve it.
+    # itself, so `Ontology.range_matches` has to walk the inheritance chain to resolve it.
     add_property(
         graph, f"{CIM}Measurement.Terminal", f"{CIM}Measurement", f"{CIM}ACDCTerminal"
     )

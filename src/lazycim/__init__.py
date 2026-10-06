@@ -1,5 +1,6 @@
 """CIM dynamic loader and lazy object graph mapper."""
 
+import os
 from typing import TYPE_CHECKING, Any
 
 from lazycim.changes import ChangeStatus
@@ -10,11 +11,12 @@ from lazycim.constants import (
     RDFS_SUBCLASS_OF,
     XSD_TYPE_MAP,
 )
+from lazycim.debug import debug_object
 from lazycim.expressions import F
 from lazycim.lazy import CIMClass, LazyGraphClasses, LazyList, LazyObject
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
 from lazycim.query import CIMQuery
-from lazycim.repository import CIMRepository, debug_object
+from lazycim.repository import CIMRepository
 
 from .backend import GraphBackendModel, SparqlJsonResult
 
@@ -51,7 +53,7 @@ def __getattr__(name: str) -> Any:
         warnings.warn(
             f"{name} is deprecated, use {real_name} instead.",
             DeprecationWarning,
-            stacklevel=2,
+            skip_file_prefixes=(os.path.dirname(__file__),),
         )
         return __getattr__(real_name)
 

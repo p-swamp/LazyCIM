@@ -126,7 +126,7 @@ def test_the_real_ontology_drives_the_generated_model(nordic44_repository):
 def test_the_inheritance_chain_is_discovered(nordic44_repository):
     repo, _ = nordic44_repository
 
-    chain = repo._inheritance_chain(f"{CIM}ACLineSegment")
+    chain = repo._ontology.chain(f"{CIM}ACLineSegment")
 
     assert chain[0] == f"{CIM}ACLineSegment"
     assert f"{CIM}Conductor" in chain

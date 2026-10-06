@@ -58,7 +58,7 @@ def test_singularization(requested, expected):
 
 
 def test_class_catalog_rejects_private_names():
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_private$"):
         LazyGraphClasses()._private
 
 
@@ -98,7 +98,7 @@ def test_lazy_object_forwards_attribute_reads(repo):
 
 
 def test_lazy_object_rejects_private_attribute_reads(repo):
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_missing$"):
         LazyObject(repo, LINE_URI)._missing
 
 
@@ -209,11 +209,18 @@ def test_lazy_list_compares_against_a_plain_list(repo):
     assert collection != "not a list"
 
 
-def test_unattached_collection_cannot_accept_relationships(repo):
-    """A collection with no owner has no predicate to write, so it refuses."""
-    collection = LazyList(repo, [TERM_1_URI])
+@pytest.mark.parametrize(
+    "owner",
+    [{}, {"owner_uri": LINE_URI}, {"field_name": "Terminals"}],
+    ids=["no-owner", "no-field", "no-owner-uri"],
+)
+def test_unattached_collection_cannot_accept_relationships(repo, owner):
+    """Without both an owner and a field there is no predicate to write."""
+    collection = LazyList(repo, [TERM_1_URI], **owner)
 
-    with pytest.raises(ValueError, match="cannot accept new relationships"):
+    with pytest.raises(
+        ValueError, match=r"^This collection cannot accept new relationships\.$"
+    ):
         collection.add(repo.from_uri(TERM_2_URI))
 
 
@@ -234,7 +241,7 @@ def test_repo_bound_classes_singularize(repo):
 
 
 def test_repo_bound_classes_reject_private_names(repo):
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_private$"):
         _RepoBoundClasses(repo)._private
 
 

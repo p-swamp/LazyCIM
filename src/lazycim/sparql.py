@@ -11,8 +11,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-#: Characters SPARQL 1.1 excludes from IRIREF, plus the C0 control range.
-_IRI_FORBIDDEN = frozenset('<>"{}|^`\\ \t\n\r')
+#: Characters SPARQL 1.1 excludes from IRIREF above the space; everything
+#: from the space down (C0 controls included) is excluded by code point.
+_IRI_FORBIDDEN = frozenset('<>"{}|^`\\')
 
 #: Escapes recognized inside a SPARQL string literal (ECHAR).
 _LITERAL_ESCAPES = {
