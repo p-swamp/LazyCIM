@@ -207,14 +207,18 @@ class CIMQuery:
         # and put the per-row cost straight back. A leaf is fetched at the level
         # that reads it, so flattening it afterwards costs nothing more.
         for level in range(longest):
+            # A path that has run out of segments has nothing left to fetch.
+            frontiers = [
+                (path, values)
+                for path, values in frontiers
+                if level < len(path.segments)
+            ]
             pending: list[str] = []
             stepped: list[tuple[Path, list[Any]]] = []
 
             for path, values in frontiers:
-                containers: list[Any] = []
-                if level < len(path.segments):
-                    containers = self._step_frontier(values, path, level)
-                    self._collect_uris(containers, pending, index=path.indices[level])
+                containers = self._step_frontier(values, path, level)
+                self._collect_uris(containers, pending, index=path.indices[level])
                 stepped.append((path, containers))
 
             if pending:
@@ -246,9 +250,6 @@ class CIMQuery:
         self, containers: list[Any], path: Path, level: int
     ) -> list[Any]:
         """Apply any index, then flatten to the values the next segment steps from."""
-        if level >= len(path.segments):
-            return []
-
         index = path.indices[level]
         expanded: list[Any] = []
 
@@ -278,10 +279,9 @@ class CIMQuery:
 
         for scope_row in scope_rows:
             current = max(scope_row)
+            lowest = max(0, current - depth)
             # A bound one lower only visits index -1, which no row has.
-            for index in range(
-                current, max(0, current - depth) - 1, -1
-            ):  # pragma: no mutate
+            for index in range(current, lowest - 1, -1):  # pragma: no mutate
                 obj = repository.object_cache.get(scope_row.get(index))
                 if obj is None:
                     continue
@@ -539,9 +539,9 @@ def _paths(expression: Expression) -> Iterator[Path]:
         path = expression.path
         # A Path's .path is another Path with the same indices, so reading
         # it for a plain path would find the same indices.
-        yield (
-            path.path if isinstance(path, CollectionCount) else path
-        )  # pragma: no mutate
+        if isinstance(path, CollectionCount):  # pragma: no mutate
+            path = path.path
+        yield path
     elif isinstance(expression, (StringExpression, ExistsExpression)):
         yield expression.path
     elif isinstance(expression, AnyExpression):
@@ -643,12 +643,13 @@ class _SparqlCompiler:
         type_variable = self._variable("type")
         predicates = self._collection_predicates_for(source_class, self._root_class)
         if predicates:
-            # Rooted in a class, the member class owns one predicate naming
-            # it, so the VALUES variable that several would need is never read.
-            link = self._predicate_pattern(
-                member, predicate_variable, owner, predicates
-            )  # pragma: no mutate
-            return f"{member} a <{self._namespace}{source_class}> .\n{link}"
+            # Asked for the links of one class to one other, the catalog has at
+            # most `Owner.Target`: a single predicate, bound directly.
+            (predicate,) = predicates
+            return (
+                f"{member} a <{self._namespace}{source_class}> .\n"
+                f"{member} <{predicate}> {owner} ."
+            )
         return f"""
             {member} a {type_variable} .
             {member} {predicate_variable} {owner} .

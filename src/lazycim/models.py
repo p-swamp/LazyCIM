@@ -183,9 +183,8 @@ class DynamicCIMObject(BaseModel):
 
     def __repr__(self) -> str:
         # Field lookup ignores case, so the spelling of `name` is invisible.
-        identifier = (
-            self.mRID or getattr(self, "name", None) or self._uri
-        )  # pragma: no mutate
+        name = getattr(self, "name", None)  # pragma: no mutate
+        identifier = self.mRID or name or self._uri
         return f"{self.__class__.__name__}(mRID={identifier!r})"
 
 
