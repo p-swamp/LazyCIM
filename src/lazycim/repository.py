@@ -23,6 +23,7 @@ from lazycim.constants import (
     DEFAULT_BATCH_SIZE,
     RDF_TYPE,
 )
+from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
 from lazycim.lazy import (
     CIMClass,
     LazyGraphClasses,

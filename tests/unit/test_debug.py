@@ -158,3 +158,10 @@ def test_without_a_namespace_every_field_is_of_unknown_provenance(capsys):
         "mRID                           LOADED       UNKNOWN    None",
         "name                           LOADED       UNKNOWN    Line 1",
     )
+
+
+def test_debug_object_is_still_importable_from_the_repository_module():
+    from lazycim import debug
+    from lazycim.repository import debug_object as old_import
+
+    assert old_import is debug.debug_object
