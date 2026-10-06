@@ -81,17 +81,8 @@ class GraphDBBackend(GraphBackendModel):
         predicate: str,
         obj: object,
     ) -> None:
-        """
-        Insert a single triple.
-        """
-
-        update = f"""
-        INSERT DATA {{
-            <{subject}> <{predicate}> {self._to_sparql_term(obj)} .
-        }}
-        """
-
-        self._update(update)
+        """Insert a single triple."""
+        self.add_triples([(subject, predicate, obj)])
 
     def remove_triple(
         self,
@@ -118,15 +109,7 @@ class GraphDBBackend(GraphBackendModel):
         A commit that inserts one triple per request spends all its time in
         HTTP; this is the whole reason the batch API exists.
         """
-        pending = list(triples)
-
-        for start in range(0, len(pending), _UPDATE_CHUNK):
-            statements = "\n".join(
-                f"{self._to_sparql_term(subject)} {self._to_sparql_term(predicate)} "
-                f"{self._to_sparql_term(obj)} ."
-                for subject, predicate, obj in pending[start : start + _UPDATE_CHUNK]
-            )
-            self._update(f"INSERT DATA {{\n{statements}\n}}")
+        self._send_data("INSERT DATA", list(triples))
 
     def remove_triples(self, patterns: Iterable[TriplePattern]) -> None:
         """
@@ -151,21 +134,23 @@ class GraphDBBackend(GraphBackendModel):
             else:
                 other.append((subject, predicate, obj))
 
-        for start in range(0, len(concrete), _UPDATE_CHUNK):
-            statements = "\n".join(
-                f"{self._to_sparql_term(subject)} {self._to_sparql_term(predicate)} "
-                f"{self._to_sparql_term(obj)} ."
-                for subject, predicate, obj in concrete[start : start + _UPDATE_CHUNK]
-            )
-            self._update(f"DELETE DATA {{\n{statements}\n}}")
-
-        self._delete_by_position("?s", by_subject, "?s ?p ?o")
-        self._delete_by_position("?o", by_object, "?s ?p ?o")
+        self._send_data("DELETE DATA", concrete)
+        self._delete_by_position("?s", by_subject)
+        self._delete_by_position("?o", by_object)
 
         for subject, predicate, obj in other:
             self.remove_triple(subject, predicate, obj)
 
-    def _delete_by_position(self, variable: str, terms: list, pattern: str) -> None:
+    def _send_data(self, operation: str, triples: list[Triple]) -> None:
+        """Send `INSERT DATA` or `DELETE DATA` for `triples`, a chunk per request."""
+        for start in range(0, len(triples), _UPDATE_CHUNK):
+            statements = "\n".join(
+                " ".join(self._to_sparql_term(term) for term in triple) + " ."
+                for triple in triples[start : start + _UPDATE_CHUNK]
+            )
+            self._update(f"{operation} {{\n{statements}\n}}")
+
+    def _delete_by_position(self, variable: str, terms: list) -> None:
         """Delete every triple whose `variable` is bound to one of `terms`."""
         for start in range(0, len(terms), _UPDATE_CHUNK):
             values = " ".join(
@@ -173,13 +158,8 @@ class GraphDBBackend(GraphBackendModel):
                 for term in terms[start : start + _UPDATE_CHUNK]
             )
             self._update(
-                f"""
-                DELETE {{ {pattern} }}
-                WHERE {{
-                    VALUES {variable} {{ {values} }}
-                    {pattern} .
-                }}
-                """
+                f"DELETE {{ ?s ?p ?o }} "
+                f"WHERE {{ VALUES {variable} {{ {values} }} ?s ?p ?o . }}"
             )
 
     # ------------------------------------------------------------------
