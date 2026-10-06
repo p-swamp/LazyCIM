@@ -619,55 +619,61 @@ class _SparqlCompiler:
     def traverse(
         self, base_variable: str, segments: tuple[str, ...]
     ) -> tuple[str, str]:
+        """Walk `segments` from `base_variable`; return the patterns and the end."""
         patterns: list[str] = []
         current_variable = base_variable
         for segment in segments:
             next_variable = self._variable("node")
             predicate_variable = self._variable("predicate")
             if self._is_collection(segment):
-                source_class = self._singular(segment)
-                type_variable = self._variable("type")
-                predicates = self._collection_predicates_for(
-                    source_class, self._root_class
-                )
-                if self._namespace is not None and predicates:
-                    patterns.append(
-                        f"""
-                        {next_variable} a <{self._namespace}{source_class}> .
-                        {self._predicate_pattern(next_variable, predicate_variable, current_variable, predicates)}
-                        """
-                    )
-                    current_variable = next_variable
-                    continue
-                patterns.append(
-                    f"""
-                    {next_variable} a {type_variable} .
-                    {next_variable} {predicate_variable} {current_variable} .
-                    FILTER(STRENDS(STR({type_variable}), {self._literal(source_class)}))
-                    FILTER(CONTAINS(STR({predicate_variable}), {self._literal(f"{source_class}.")}))
-                    """
+                pattern = self._collection_hop(
+                    current_variable, predicate_variable, next_variable, segment
                 )
             else:
-                predicates = self._predicates_for(segment)
-                if self._namespace is not None and predicates:
-                    patterns.append(
-                        self._predicate_pattern(
-                            current_variable,
-                            predicate_variable,
-                            next_variable,
-                            predicates,
-                        )
-                    )
-                    current_variable = next_variable
-                    continue
-                patterns.append(
-                    f"""
-                    {current_variable} {predicate_variable} {next_variable} .
-                    FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{segment}")}))
-                    """
+                pattern = self._property_pattern(
+                    current_variable, predicate_variable, next_variable, segment
                 )
+            patterns.append(pattern)
             current_variable = next_variable
         return "\n".join(patterns), current_variable
+
+    def _collection_hop(
+        self, owner: str, predicate_variable: str, member: str, segment: str
+    ) -> str:
+        """Bind `member` to each resource of the collection `segment` on `owner`.
+
+        A collection is the reverse of a link: its members point at the owner.
+        """
+        source_class = self._singular(segment)
+        type_variable = self._variable("type")
+        predicates = self._collection_predicates_for(source_class, self._root_class)
+        if predicates:
+            return (
+                f"{member} a <{self._namespace}{source_class}> .\n"
+                f"{self._predicate_pattern(member, predicate_variable, owner, predicates)}"
+            )
+        return f"""
+            {member} a {type_variable} .
+            {member} {predicate_variable} {owner} .
+            FILTER(STRENDS(STR({type_variable}), {self._literal(source_class)}))
+            FILTER(CONTAINS(STR({predicate_variable}), {self._literal(f"{source_class}.")}))
+        """
+
+    def _property_pattern(
+        self, owner: str, predicate_variable: str, value: str, name: str
+    ) -> str:
+        """Bind `value` to the property `name` of `owner`.
+
+        Through the predicates the namespace catalog knows for it, or else any
+        predicate whose local name ends in it.
+        """
+        predicates = self._predicates_for(name)
+        if predicates:
+            return self._predicate_pattern(owner, predicate_variable, value, predicates)
+        return f"""
+            {owner} {predicate_variable} {value} .
+            FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{name}")}))
+        """
 
     def _scalar(
         self, path: Path, operator: str, value: object, base_variable: str
@@ -691,17 +697,9 @@ class _SparqlCompiler:
         )
         predicate_variable = self._variable("property")
         value_variable = self._variable("value")
-        property_name = path.segments[-1]
-        predicates = self._predicates_for(property_name)
-        if self._namespace is not None and predicates:
-            pattern = self._predicate_pattern(
-                owner_variable, predicate_variable, value_variable, predicates
-            )
-            return f"{traversal_patterns}\n{pattern}", value_variable
-        pattern = f"""
-            {owner_variable} {predicate_variable} {value_variable} .
-            FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{property_name}")}))
-        """
+        pattern = self._property_pattern(
+            owner_variable, predicate_variable, value_variable, path.segments[-1]
+        )
         return f"{traversal_patterns}\n{pattern}", value_variable
 
     def _collection_count(
