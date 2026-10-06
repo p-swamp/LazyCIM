@@ -151,7 +151,10 @@ class LazyList:
         batch = self._repo.batch_size
         for i in range(len(self._uris)):
             if i % batch == 0:
-                self._prefetch(range(i, min(i + batch, len(self._uris))))
+                # Starting at i is only economy: prefetch skips loaded items.
+                self._prefetch(
+                    range(i, min(i + batch, len(self._uris)))
+                )  # pragma: no mutate
             yield self[i]
 
     def _prefetch(self, indices) -> None:

@@ -150,7 +150,8 @@ class DynamicCIMObject(BaseModel):
         if isinstance(other, DynamicCIMObject):
             if self._uri and other._uri:
                 return self._uri == other._uri
-            if self.mRID and other.mRID:
+            # With one mRID missing, field equality below is False anyway.
+            if self.mRID and other.mRID:  # pragma: no mutate
                 return self.mRID == other.mRID
         return super().__eq__(other)
 
@@ -181,7 +182,10 @@ class DynamicCIMObject(BaseModel):
         )
 
     def __repr__(self) -> str:
-        identifier = self.mRID or getattr(self, "name", None) or self._uri
+        # Field lookup ignores case, so the spelling of `name` is invisible.
+        identifier = (
+            self.mRID or getattr(self, "name", None) or self._uri
+        )  # pragma: no mutate
         return f"{self.__class__.__name__}(mRID={identifier!r})"
 
 

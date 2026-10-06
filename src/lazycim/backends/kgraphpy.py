@@ -138,11 +138,11 @@ class KGraphPyBackend(GraphBackendModel):
         # env_key upper-cases every key, so the case of these names is
         # invisible: no test can tell a mutated case apart.
         env_required(name, "CIM_FILES")  # pragma: no mutate
+        files = env_list(name, "CIM_FILES")  # pragma: no mutate
+        ontology = env_list(name, "ONTOLOGY_FILES")  # pragma: no mutate
 
         return cls(
             name,
-            files=overrides.get("files")
-            or env_list(name, "CIM_FILES"),  # pragma: no mutate
-            ontology=overrides.get("ontology")
-            or env_list(name, "ONTOLOGY_FILES"),  # pragma: no mutate
+            files=overrides.get("files") or files,
+            ontology=overrides.get("ontology") or ontology,
         )

@@ -9,13 +9,15 @@ from rdflib import BNode, Literal, URIRef
 from lazycim.config import (
     EnvSetting,
     env_required,
-    env_str,
 )
 
 from ..backend import GraphBackendModel, SparqlJsonResult, Triple, TriplePattern
 
 if TYPE_CHECKING:
     from cimgraph.databases import SPARQLEndpointConnection
+
+#: HTTP header names are case-insensitive, so the spelling is invisible.
+_ACCEPT_SPARQL_JSON = {"Accept": "application/sparql-results+json"}  # pragma: no mutate
 
 #: Triples per SPARQL update. Keeps a single request comfortably inside the
 #: body-size limits endpoints and proxies impose.
@@ -61,10 +63,7 @@ class GraphDBBackend(GraphBackendModel):
         response = self.session.post(
             self.repository_url,
             data={"query": query},
-            headers={
-                # HTTP header names are case-insensitive.
-                "Accept": "application/sparql-results+json",  # pragma: no mutate
-            },
+            headers=_ACCEPT_SPARQL_JSON,
             timeout=self.timeout,
         )
 
@@ -227,10 +226,10 @@ class GraphDBBackend(GraphBackendModel):
     def from_env(cls, name: str, **overrides) -> Self:
         # env_key upper-cases every key, so the case of these names is
         # invisible: no test can tell a mutated case apart.
-        env_required(name, "GRAPHDB_URL")  # pragma: no mutate
+        repository_url = env_required(name, "GRAPHDB_URL")  # pragma: no mutate
 
         return cls(
-            repository_url=env_str(name, "GRAPHDB_URL"),  # pragma: no mutate
+            repository_url=repository_url,
             username=overrides.get("username"),
             password=overrides.get("password"),
             timeout=overrides.get("timeout", 60),
