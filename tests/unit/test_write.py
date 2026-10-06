@@ -6,6 +6,7 @@ import pytest
 from rdflib import URIRef
 
 from lazycim import CIMRepository
+from lazycim.lazy import LazyList
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import CIM, add_write_instances, write_ontology_graph
@@ -144,6 +145,20 @@ def test_collection_add_attaches_each_object_once(write_repository) -> None:
     # Attached already loaded: reading it back costs no fetch.
     assert measurements.loaded_count == loaded_before + 1
     assert measurements[size_before] is analog
+    assert measurements == LazyList(repo, [analog.uri])
+
+
+def test_collection_add_names_the_field_it_cannot_resolve(write_repository) -> None:
+    """Breakers declare no link to a node, so attaching one has no predicate."""
+    repo, _ = write_repository
+    breaker = repo.L.Breaker(name="B")
+
+    with pytest.raises(
+        ValueError,
+        match=r"^Cannot resolve a unique relationship field on Breaker for "
+        r"'Measurements' \(found 0 candidate\(s\)\)\.$",
+    ):
+        repo.from_mRID("CN-1").measurements.add(breaker)
 
 
 def test_declared_empty_relationship_is_attachable(write_repository) -> None:

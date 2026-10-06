@@ -95,6 +95,7 @@ def test_discovering_a_schema_costs_one_domain_query(cim_model):
     schema = repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert {"mRID", "name", "r", "x"} <= set(schema)
+    assert (schema["mRID"], schema["name"], schema["r"]) == (str, str, float)
     assert store.query_count == 1
 
 

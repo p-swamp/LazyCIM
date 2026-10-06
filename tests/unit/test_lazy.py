@@ -58,7 +58,7 @@ def test_singularization(requested, expected):
 
 
 def test_class_catalog_rejects_private_names():
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_private$"):
         LazyGraphClasses()._private
 
 
@@ -98,7 +98,7 @@ def test_lazy_object_forwards_attribute_reads(repo):
 
 
 def test_lazy_object_rejects_private_attribute_reads(repo):
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_missing$"):
         LazyObject(repo, LINE_URI)._missing
 
 
@@ -241,7 +241,7 @@ def test_repo_bound_classes_singularize(repo):
 
 
 def test_repo_bound_classes_reject_private_names(repo):
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_private$"):
         _RepoBoundClasses(repo)._private
 
 

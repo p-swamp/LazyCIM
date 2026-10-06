@@ -143,3 +143,12 @@ def test_only_a_float_widens_a_discovered_int_field():
     factory.get_or_create("Meter", {"level": str})
 
     assert factory.known_fields["Meter"]["level"] is int
+
+
+def test_a_new_field_always_rebuilds_the_model():
+    factory = DynamicModelFactory()
+    factory.get_or_create("Meter", {"level": int})
+
+    model = factory.get_or_create("Meter", {"label": str})
+
+    assert {"level", "label"} <= set(model.model_fields)
