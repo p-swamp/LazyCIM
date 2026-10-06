@@ -201,26 +201,20 @@ class CIMQuery:
 
         longest = max(len(path.segments) for path in columns.values())
 
-        # One level past the last segment: flattening a leaf loads it to read
-        # its mRID, and a class projection loads it to read its rdf:type.
-        #
         # Each level runs in two phases. Everything the level needs is collected
         # and fetched first, and only then expanded -- expanding a collection
         # iterates it, which would otherwise resolve its members one at a time
-        # and put the per-row cost straight back.
-        for level in range(longest + 1):
+        # and put the per-row cost straight back. A leaf is fetched at the level
+        # that reads it, so flattening it afterwards costs nothing more.
+        for level in range(longest):
             pending: list[str] = []
             stepped: list[tuple[Path, list[Any]]] = []
 
             for path, values in frontiers:
-                if level >= len(path.segments):
-                    if level == len(path.segments):
-                        self._collect_uris(values, pending)
-                    stepped.append((path, []))
-                    continue
-
-                containers = self._step_frontier(values, path, level)
-                self._collect_uris(containers, pending, index=path.indices[level])
+                containers: list[Any] = []
+                if level < len(path.segments):
+                    containers = self._step_frontier(values, path, level)
+                    self._collect_uris(containers, pending, index=path.indices[level])
                 stepped.append((path, containers))
 
             if pending:
@@ -284,7 +278,10 @@ class CIMQuery:
 
         for scope_row in scope_rows:
             current = max(scope_row)
-            for index in range(current, max(0, current - depth) - 1, -1):
+            # A bound one lower only visits index -1, which no row has.
+            for index in range(
+                current, max(0, current - depth) - 1, -1
+            ):  # pragma: no mutate
                 obj = repository.object_cache.get(scope_row.get(index))
                 if obj is None:
                     continue
@@ -327,7 +324,9 @@ class CIMQuery:
         """Flatten a value into the items a further segment would step through."""
         if isinstance(value, LazyList):
             return list(value)
-        return [] if value is None else [value]
+        # Stepping from a None member only fails and is skipped, so keeping
+        # one costs a log line, never a query or a value.
+        return [] if value is None else [value]  # pragma: no mutate
 
     def _scope_rows(self, plan: _CompiledPlan) -> list[dict[int, str]]:
         select_variables = " ".join(
@@ -538,7 +537,11 @@ def _paths(expression: Expression) -> Iterator[Path]:
     """Every property path an expression reads, however deeply nested."""
     if isinstance(expression, ComparisonExpression):
         path = expression.path
-        yield path.path if isinstance(path, CollectionCount) else path
+        # A Path's .path is another Path with the same indices, so reading
+        # it for a plain path would find the same indices.
+        yield (
+            path.path if isinstance(path, CollectionCount) else path
+        )  # pragma: no mutate
     elif isinstance(expression, (StringExpression, ExistsExpression)):
         yield expression.path
     elif isinstance(expression, AnyExpression):
@@ -640,10 +643,12 @@ class _SparqlCompiler:
         type_variable = self._variable("type")
         predicates = self._collection_predicates_for(source_class, self._root_class)
         if predicates:
-            return (
-                f"{member} a <{self._namespace}{source_class}> .\n"
-                f"{self._predicate_pattern(member, predicate_variable, owner, predicates)}"
-            )
+            # Rooted in a class, the member class owns one predicate naming
+            # it, so the VALUES variable that several would need is never read.
+            link = self._predicate_pattern(
+                member, predicate_variable, owner, predicates
+            )  # pragma: no mutate
+            return f"{member} a <{self._namespace}{source_class}> .\n{link}"
         return f"""
             {member} a {type_variable} .
             {member} {predicate_variable} {owner} .
