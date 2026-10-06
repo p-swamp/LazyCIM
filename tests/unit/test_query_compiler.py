@@ -35,13 +35,19 @@ def compiler(repo) -> _SparqlCompiler:
 
 
 def test_traversal_rejects_private_names(repo):
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_private$"):
         repo.query(L.ConnectivityNodes)._private
 
 
 def test_where_requires_an_expression(repo):
-    with pytest.raises(TypeError, match="expects a CIM filter expression"):
+    with pytest.raises(
+        TypeError, match=r"^where\(\) expects a CIM filter expression built from F\.$"
+    ):
         repo.query(L.ConnectivityNodes).where("name == 'A'")
+
+
+def test_an_expression_of_no_known_kind_has_no_indexed_path():
+    assert CIMQuery._has_indexed_path(Expression()) is False
 
 
 def test_where_rejects_indexed_paths(repo):
@@ -64,7 +70,10 @@ def test_where_rejects_indexed_paths(repo):
     ],
 )
 def test_indexed_paths_are_detected_through_every_expression_kind(repo, expression):
-    with pytest.raises(ValueError, match="Indexed CIM paths"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Indexed CIM paths are supported only in dataframe projections\.$",
+    ):
         repo.query(L.ConnectivityNodes).where(expression)
 
 
@@ -288,12 +297,14 @@ def test_compiler_rejects_an_unknown_expression(compiler):
     class _Unsupported(Expression):
         pass
 
-    with pytest.raises(TypeError, match="Unsupported CIM filter expression"):
+    with pytest.raises(
+        TypeError, match=r"^Unsupported CIM filter expression: _Unsupported$"
+    ):
         compiler.expression(_Unsupported(), "?root")
 
 
 def test_compiler_rejects_an_empty_property_path(compiler):
-    with pytest.raises(ValueError, match="cannot be empty"):
+    with pytest.raises(ValueError, match=r"^A CIM property path cannot be empty\.$"):
         compiler._property(Path(), "?root")
 
 

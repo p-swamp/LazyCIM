@@ -195,10 +195,9 @@ def test_an_unresolvable_path_does_not_break_the_projection(synthetic, captured_
 
     assert set(frame["good"]) == {"LINE 0", "LINE 1", "LINE 2"}
     assert frame["bad"].isna().all()
-    assert any(
-        message.startswith("Not prefetching 'nonsense': ")
-        for message in captured_logs.messages("TRACE")
-    )
+    assert (
+        "Not prefetching 'nonsense': 'ACLineSegment' object has no attribute 'nonsense'"
+    ) in captured_logs.messages("TRACE")
 
 
 def test_a_projection_over_no_rows_costs_nothing_extra(synthetic):

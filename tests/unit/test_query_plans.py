@@ -9,11 +9,12 @@ well-known IRIs are abbreviated, to keep the expectations readable.
 """
 
 import pytest
+from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository, F, L
 
 from ..conftest import RecordingRDFStore
-from ..fixtures.graphs import CIM, topology_graph
+from ..fixtures.graphs import CIM, TERMINAL_A1_URI, topology_graph
 
 ABBREVIATIONS = {
     CIM: "cim:",
@@ -140,3 +141,67 @@ def test_a_uri_rooted_query_binds_its_resources_with_values(topology_repository)
         "<http://grid/cn-kristiansand> } ?root ?property_1 ?value_2 . "
         'FILTER(STRENDS(STR(?property_1), ".name")) FILTER(?value_2 = "A")'
     )
+
+
+@pytest.fixture
+def two_names() -> CIMRepository:
+    """A namespaced repository where `name` is carried by two predicates."""
+    graph = topology_graph()
+    graph.add((URIRef(TERMINAL_A1_URI), URIRef(f"{CIM}Terminal.name"), Literal("T")))
+    return CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+
+NAMES = "VALUES ?property_1 { <cim:IdentifiedObject.name> <cim:Terminal.name> }"
+
+
+@pytest.mark.parametrize(
+    ("root", "expression", "expected"),
+    [
+        (
+            L.Terminals,
+            F.name == "A",
+            f'{NAMES} ?root ?property_1 ?value_2 . FILTER(?value_2 = "A")',
+        ),
+        (
+            L.ConnectivityNodes,
+            F.name.contains("A"),
+            (
+                f"{NAMES} ?root ?property_1 ?value_2 . "
+                'FILTER(CONTAINS(STR(?value_2), "A"))'
+            ),
+        ),
+        (
+            L.ConnectivityNodes,
+            F.name.endswith("A"),
+            f'{NAMES} ?root ?property_1 ?value_2 . FILTER(STRENDS(STR(?value_2), "A"))',
+        ),
+        (
+            L.ConnectivityNodes,
+            F.Unknown.name == "A",
+            (
+                "?root ?predicate_2 ?node_1 . "
+                'FILTER(STRENDS(STR(?predicate_2), ".Unknown")) '
+                "VALUES ?property_3 { <cim:IdentifiedObject.name> <cim:Terminal.name> } "
+                '?node_1 ?property_3 ?value_4 . FILTER(?value_4 = "A")'
+            ),
+        ),
+        (
+            L.Terminals,
+            F.ConductingEquipment.BaseVoltage.nominalVoltage > 100,
+            (
+                "?root <cim:Terminal.ConductingEquipment> ?node_1 . "
+                "?node_1 <cim:ConductingEquipment.BaseVoltage> ?node_3 . "
+                "?node_3 <cim:BaseVoltage.nominalVoltage> ?value_6 . "
+                "FILTER(<xsd:double>(?value_6) > 100)"
+            ),
+        ),
+    ],
+    ids=["several-predicates", "contains", "endswith", "unknown-hop", "two-hops"],
+)
+def test_namespaced_hops_bind_every_predicate_they_know(
+    two_names, root, expression, expected
+):
+    query = two_names.query(root).where(expression)
+
+    root_pattern = f"?root <rdf:type> <cim:{root.class_name}> ."
+    assert plan_text(query) == f"{root_pattern} {expected}"
