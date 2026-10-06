@@ -548,3 +548,18 @@ def test_a_collection_loaded_from_data_attaches_by_its_owner_type(
     node.Terminals.add(terminal)
 
     assert terminal.ConnectivityNode is node
+
+
+def test_a_modification_of_an_evicted_object_asks_nothing(write_repository) -> None:
+    """Without the object there is no class to look a predicate up for."""
+    repo, store = write_repository
+    breaker = repo.from_mRID("BRK-1")
+    breaker.open = False
+    repo.object_cache.pop(breaker.uri)
+    store.reset_counts()
+
+    with repo.measure() as work:
+        repo.commit()
+
+    assert work.queries == 0
+    assert store.write_calls == 0
