@@ -28,6 +28,22 @@ lookalike.
 Counting in the test double rather than in the library keeps the performance
 assertions independent of the library's own instrumentation.
 
+A test belongs here whenever it can build its graph in memory, even if it
+reads like an end-to-end scenario: the filtering, write and loader tests do,
+and live here for that reason. Only what needs a real corpus goes in the
+integration tier, which the mutation tier never runs.
+
+Assert the whole of what a function promises, not a fragment of it:
+
+- **Messages:** match errors and warnings in full, `match=r"^...$"`.
+- **Logs:** the `captured_logs` fixture records loguru output from TRACE up;
+  assert the messages a function logs, as any other result.
+- **Generated text:** compare SPARQL whole. `tests/unit/test_query_plans.py`
+  pins every compiled plan shape, and the GraphDB tests decode each update
+  body before comparing it.
+- **Warnings:** check where one points with `reported_outside_lazycim`, not
+  against the test's own file, which mutmut's trampoline sits in front of.
+
 ## The performance tier
 
 Asserts the **slope** — extra queries per additional object — rather than
@@ -106,8 +122,9 @@ uv run mutmut show <mutant>              # the diff of one
 uv run mutmut browse                     # all of the above, interactively
 ```
 
-On Windows, `scripts/mutmut.ps1` runs the same commands in a Docker container
-(Docker Desktop must be running), taking the same arguments:
+On Windows, `scripts/mutmut.ps1` runs the same commands in a container, with
+Docker or, failing that, Podman (either must be running), taking the same
+arguments:
 
 ```powershell
 .\scripts\mutmut.ps1 run "lazycim.query.x*"
@@ -124,8 +141,13 @@ through the calling frame, which mutmut's instrumentation replaces.
 
 The tier **reports; it does not gate.** Some mutants are equivalent — no test
 could tell them apart from the original — so a fixed threshold would end up
-tuned by hand. Kill a survivor with a test that fails on it, test first; mark a
-genuinely equivalent one with `# pragma: no mutate` on its line.
+tuned by hand. Kill a survivor with a test that fails on it, test first.
+
+An equivalent mutant usually points at code that does not need to exist: a
+guard nothing can reach, a default never used, a value computed twice. Remove
+that first. Mark a survivor `# pragma: no mutate` only when the code is right
+as written and no simpler form exists — a pragma hides the line from every
+future run.
 
 ## Coverage
 
