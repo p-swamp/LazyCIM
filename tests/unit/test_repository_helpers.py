@@ -1,5 +1,6 @@
 """Unit tests for CIMRepository's helpers, error paths and result handling."""
 
+import warnings
 from typing import Any
 
 import pytest
@@ -353,22 +354,26 @@ def test_resolve_child_predicate_requires_a_namespace(repo):
     ],
     ids=["from_uri", "prefetch", "lazy-list"],
 )
-def test_warns_once_at_the_caller_when_no_default_namespace_is_set(recwarn, load):
+def test_warns_once_at_the_caller_when_no_default_namespace_is_set(load):
     """Ontology is loaded and resolvable, but nothing tells the repo its namespace.
 
     However deep in the library the object is built, the warning must point
-    at the code that asked for it, and be given once per repository.
+    at the code that asked for it, and be given once per repository. Recorded
+    with "always" explicitly: under mutmut every call warns from the same
+    trampoline line, which a once-per-location filter would merge.
     """
     graph = sample_cim_graph()
     add_sample_ontology(graph)
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    load(repo)
-    repo.invalidate_caches(ontology=False)
-    repo.from_uri(LINE_URI)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        load(repo)
+        repo.invalidate_caches(ontology=False)
+        repo.from_uri(LINE_URI)
 
-    assert len(recwarn.list) == 1
-    warning = recwarn.list[0]
+    assert len(caught) == 1
+    warning = caught[0]
     assert warning.category is UserWarning
     assert str(warning.message) == (
         "Ontology definitions were found for 'ACLineSegment' but this "
