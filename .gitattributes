@@ -1,0 +1,19 @@
+# Every text file is stored and checked out with LF, on every platform.
+# release-please's TOML parser rejects CRLF, and Windows core.autocrlf would
+# otherwise write it back into the index. tests/unit/test_line_endings.py
+# enforces this.
+* text=auto eol=lf
+
+# Never touch the bytes of binary files.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.xlsx binary
+*.parquet binary
+*.woff binary
+*.woff2 binary
