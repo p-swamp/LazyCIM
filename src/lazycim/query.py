@@ -260,11 +260,11 @@ class CIMQuery:
 
         for container in containers:
             if index is not None:
-                if not isinstance(container, (LazyList, list)):
+                if not isinstance(container, LazyList):
                     continue
                 try:
                     container = container[index]
-                except (IndexError, TypeError):
+                except IndexError:
                     continue
             expanded.extend(self._members(container))
 
@@ -300,7 +300,8 @@ class CIMQuery:
     ) -> None:
         """Record the URIs of any lazy containers among `values`.
 
-        With `index`, only the element a path selects is recorded, so
+        `values` are attribute values, so proxies, objects or scalars -- never
+        a plain list. With `index`, only the element a path selects is recorded, so
         `F.Terminals[0]` does not drag in the rest of the collection.
         """
         for value in values:
@@ -320,22 +321,13 @@ class CIMQuery:
                             pending.append(value._uris[index])
                     except IndexError:
                         continue
-            elif isinstance(value, list):
-                CIMQuery._collect_uris(value, pending, index)
 
     @staticmethod
     def _members(value: Any) -> list[Any]:
         """Flatten a value into the items a further segment would step through."""
         if isinstance(value, LazyList):
             return list(value)
-        if isinstance(value, list):
-            members: list[Any] = []
-            for item in value:
-                members.extend(CIMQuery._members(item))
-            return members
-        if value is None:
-            return []
-        return [value]
+        return [] if value is None else [value]
 
     def _scope_rows(self, plan: _CompiledPlan) -> list[dict[int, str]]:
         select_variables = " ".join(
