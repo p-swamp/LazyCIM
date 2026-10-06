@@ -66,6 +66,7 @@ def test_where_rejects_indexed_paths(repo):
         F.Terminals.any(F.Nested[0].name == "A"),
         ~(F.Terminals[0].name == "A"),
         (F.name == "A") & (F.Terminals[0].name == "B"),
+        (F.Terminals[0].name == "B") & (F.name == "A"),
         (F.name == "A") | (F.Terminals[0].name == "B"),
     ],
 )
@@ -477,9 +478,10 @@ def test_an_indexed_projection_loads_only_the_indexed_element(repo):
         .to_dataframe(first=F.Terminals[0].mRID)
     )
 
-    node = repo.from_mRID("CN-ARENDAL")
-    assert list(frame["first"]) == [node.Terminals[0].mRID]
-    assert node.Terminals.loaded_count == 1
+    # Arendal has two terminals, in no promised order; only one is read.
+    terminals = {"http://grid/terminal-a1", "http://grid/terminal-a2"}
+    (loaded,) = terminals & set(repo.object_cache)
+    assert list(frame["first"]) == [repo.object_cache[loaded].mRID]
 
 
 def test_an_untyped_resource_projects_its_python_class_without_a_namespace():
