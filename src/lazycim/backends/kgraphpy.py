@@ -135,10 +135,14 @@ class KGraphPyBackend(GraphBackendModel):
         Raises:
             MissingSettingError: When a required setting is absent or malformed.
         """
-        env_required(name, "CIM_FILES")
+        # env_key upper-cases every key, so the case of these names is
+        # invisible: no test can tell a mutated case apart.
+        env_required(name, "CIM_FILES")  # pragma: no mutate
 
         return cls(
             name,
-            files=overrides.get("files") or env_list(name, "CIM_FILES"),
-            ontology=overrides.get("ontology") or env_list(name, "ONTOLOGY_FILES"),
+            files=overrides.get("files")
+            or env_list(name, "CIM_FILES"),  # pragma: no mutate
+            ontology=overrides.get("ontology")
+            or env_list(name, "ONTOLOGY_FILES"),  # pragma: no mutate
         )

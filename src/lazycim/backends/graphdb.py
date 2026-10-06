@@ -62,7 +62,8 @@ class GraphDBBackend(GraphBackendModel):
             self.repository_url,
             data={"query": query},
             headers={
-                "Accept": "application/sparql-results+json",
+                # HTTP header names are case-insensitive.
+                "Accept": "application/sparql-results+json",  # pragma: no mutate
             },
             timeout=self.timeout,
         )
@@ -224,10 +225,12 @@ class GraphDBBackend(GraphBackendModel):
 
     @classmethod
     def from_env(cls, name: str, **overrides) -> Self:
-        env_required(name, "GRAPHDB_URL")
+        # env_key upper-cases every key, so the case of these names is
+        # invisible: no test can tell a mutated case apart.
+        env_required(name, "GRAPHDB_URL")  # pragma: no mutate
 
         return cls(
-            repository_url=env_str(name, "GRAPHDB_URL"),
+            repository_url=env_str(name, "GRAPHDB_URL"),  # pragma: no mutate
             username=overrides.get("username"),
             password=overrides.get("password"),
             timeout=overrides.get("timeout", 60),

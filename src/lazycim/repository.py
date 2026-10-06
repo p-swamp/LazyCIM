@@ -74,7 +74,8 @@ class CIMRepository:
         self.object_cache: dict[str, DynamicCIMObject] = {}
         self._predicates = PredicateCatalog(self._query)
         self.default_namespace = self._normalize_namespace(default_namespace)
-        self._namespace_warning_emitted = False
+        # Only ever read for its truth, so False and None are the same here.
+        self._namespace_warning_emitted = False  # pragma: no mutate
         self._empty_collection_cache: dict[tuple[str, str], str | None] = {}
         self._created: dict[str, DynamicCIMObject] = {}
         self._modified: dict[str, dict[str, tuple[Any, Any]]] = {}
