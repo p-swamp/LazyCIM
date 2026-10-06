@@ -12,8 +12,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from lazycim import CIMRepository, F, L, LazyList
+from lazycim import CIMRepository, CollectionContext, F, L, LazyList
 from lazycim.demo import CIM100, load_toy
+from lazycim.extensions import (
+    _Extension,
+    _range_class,
+    _reserved_names,
+    _traversal_class,
+)
+from lazycim.query import _CollectionOrigin
 
 
 def _reopen(repo: CIMRepository) -> CIMRepository:
@@ -348,6 +355,25 @@ def test_filtered_ownerless_collection_explains_itself(telemetry) -> None:
         filtered.historic
 
 
+@pytest.mark.parametrize("navigated", [False, True])
+def test_a_query_that_cannot_name_its_elements_says_why(telemetry, navigated) -> None:
+    analog = telemetry.from_mRID("P-1")
+    query = (
+        analog.AnalogValues.where(F.value > 3).Analog
+        if navigated
+        else LazyList(telemetry, [analog.uri]).where(F.value > 3)
+    )
+
+    with pytest.raises(AttributeError) as error:
+        query.historic
+
+    assert str(error.value) == (
+        "Cannot resolve 'historic': this query runs over a collection's "
+        "elements, and the collection has no owner or was navigated "
+        "further after where(), so the class of its elements is unknown."
+    )
+
+
 def test_navigating_after_where_explains_itself(telemetry) -> None:
     navigated = telemetry.from_mRID("P-1").AnalogValues.where(F.value > 3).Analog
 
@@ -536,3 +562,343 @@ def test_the_context_type_is_public_for_annotations(repo) -> None:
 
     assert "CollectionContext" in lazycim.__all__
     assert isinstance(historic.ctx, lazycim.CollectionContext)
+
+
+# ======================================================
+# The registry, directly
+# ======================================================
+
+
+def test_registration_records_what_was_registered(repo) -> None:
+    repo.extend(L.AnalogValues, historic=_noop)
+    repo.extend(L.Terminals, accepts_filters=True, stream=_noop)
+
+    by_class = repo._extensions._by_class
+    assert by_class["AnalogValue"]["historic"] == _Extension(
+        "historic", _noop, "AnalogValue", False
+    )
+    assert by_class["Terminal"]["stream"] == _Extension(
+        "stream", _noop, "Terminal", True
+    )
+
+
+def test_methods_register_without_filters_unless_asked(repo) -> None:
+    """`repo.extend` always passes the flag; the registry's own default matters too."""
+    repo._extensions.register(L.AnalogValues, {"historic": _noop})
+
+    assert not repo._extensions.lookup("AnalogValue", "historic").accepts_filters
+
+
+def test_lookup_resolves_each_class_and_name_on_its_own(repo) -> None:
+    repo.extend(L.AnalogValues, historic=_noop)
+    registry = repo._extensions
+
+    assert registry.lookup("AnalogValue", "historic").fn is _noop
+    assert registry.lookup("Terminal", "historic") is None
+    assert registry.lookup("AnalogValue", "other") is None
+    assert set(registry._resolved) == {
+        ("AnalogValue", "historic"),
+        ("Terminal", "historic"),
+        ("AnalogValue", "other"),
+    }
+
+
+def test_lookup_without_a_namespace_matches_the_exact_class(repo) -> None:
+    bare = CIMRepository(repo.db)
+    bare.extend(L.AnalogValues, historic=_noop)
+
+    assert bare._extensions.lookup("AnalogValue", "historic").fn is _noop
+    assert bare._extensions.lookup("AnalogValue", "other") is None
+    assert bare._extensions.lookup("Terminal", "historic") is None
+
+
+def test_an_exact_registration_does_not_walk_the_ontology(repo, monkeypatch) -> None:
+    repo.extend(L.AnalogValues, historic=_noop)
+
+    def chain(*_):
+        raise AssertionError("the ontology chain was walked")
+
+    monkeypatch.setattr(repo._ontology, "chain", chain)
+
+    assert repo._extensions.lookup("AnalogValue", "historic").fn is _noop
+
+
+def test_missing_names_every_class_that_has_the_method(repo) -> None:
+    repo.extend(L.Terminals, historic=_noop)
+    repo.extend(L.AnalogValues, historic=_noop)
+
+    error = repo._extensions.missing("historic", "Analog")
+
+    assert str(error) == (
+        "'historic' is registered for AnalogValue, Terminal collections, "
+        "not for a collection of Analog."
+    )
+
+
+def test_reserved_names_are_the_public_names_of_both_collection_types() -> None:
+    reserved = _reserved_names()
+
+    assert isinstance(reserved, frozenset)
+    assert {"create", "is_loaded", "loaded_count"} <= reserved  # LazyList only
+    assert {"count", "first", "all", "where"} <= reserved
+    assert not [name for name in reserved if name.startswith("_")]
+
+
+# ======================================================
+# ctx.new, directly
+# ======================================================
+
+
+def test_new_needs_a_namespace(repo) -> None:
+    ctx = CollectionContext(CIMRepository(repo.db), "AnalogValue", None, None)
+
+    with pytest.raises(ValueError) as error:
+        ctx.new()
+
+    assert str(error.value) == "Repository has no default_namespace to build objects."
+
+
+def test_new_lists_every_unknown_field_sorted(repo) -> None:
+    ctx = CollectionContext(repo, "AnalogValue", None, None)
+
+    with pytest.raises(TypeError) as error:
+        ctx.new(shape=1, colour="red")
+
+    assert str(error.value) == "AnalogValue has no ontology field(s): colour, shape"
+
+
+@pytest.mark.parametrize(
+    "association, shown", [(None, ""), ("AnalogValues", "AnalogValues")]
+)
+def test_new_names_the_association_when_the_owner_does_not_fit(
+    repo, association, shown
+) -> None:
+    terminal = repo.from_mRID("TERM-1-1")
+    ctx = CollectionContext(repo, "AnalogValue", association, None)
+
+    with pytest.raises(ValueError, match=f"for '{shown}' "):
+        ctx.new(terminal)
+
+
+# ======================================================
+# Binding to a collection
+# ======================================================
+
+
+def test_filters_the_method_cannot_take_say_what_to_do(telemetry) -> None:
+    query = telemetry.query(L.Analogs).AnalogValues.where(F.value > 3)
+
+    with pytest.raises(ValueError) as error:
+        query.historic
+
+    assert str(error.value) == (
+        "'historic' was given filters on the AnalogValue collection itself. "
+        "Register it with accepts_filters=True to receive them in ctx.filters, "
+        "or pass them as arguments."
+    )
+
+
+def test_a_collection_without_an_owner_resolves_from_its_elements(repo) -> None:
+    inspect = _Recorder()
+    repo.extend(L.Analogs, inspect=inspect)
+    analog = repo.from_mRID("P-1")
+
+    result = LazyList(repo, [analog.uri]).inspect("x", key=1)
+
+    assert result is inspect.result
+    ctx, args, kwargs = inspect.calls[-1]
+    assert (args, kwargs) == (("x",), {"key": 1})
+    assert ctx.repo is repo
+    assert ctx.target_class == "Analog"
+    assert ctx.association is None
+    assert ctx.owners() is None
+    assert ctx.filters == ()
+
+
+def test_an_empty_collection_without_an_owner_explains_itself(repo) -> None:
+    repo.extend(L.Analogs, inspect=_Recorder())
+
+    with pytest.raises(AttributeError) as error:
+        LazyList(repo, []).inspect
+
+    assert str(error.value) == (
+        "Cannot resolve 'inspect': the collection is empty and has no owner, "
+        "so the class of its elements is unknown."
+    )
+
+
+@pytest.mark.parametrize(
+    "owner", [{"owner_uri": "urn:x"}, {"field_name": "Measurements"}]
+)
+def test_half_an_owner_is_no_owner(repo, owner) -> None:
+    inspect = _Recorder()
+    repo.extend(L.Analogs, inspect=inspect)
+    analog = repo.from_mRID("P-1")
+
+    LazyList(repo, [analog.uri], **owner).inspect()
+
+    assert inspect.ctx.target_class == "Analog"
+    assert inspect.ctx.association is None
+    assert inspect.ctx.owners() is None
+
+
+def test_a_cached_owner_is_not_loaded_again(repo, monkeypatch) -> None:
+    historic = _Recorder()
+    repo.extend(L.AnalogValues, historic=historic)
+    analog = repo.from_mRID("P-1")
+
+    def fail(uri):
+        raise AssertionError(f"{uri} was loaded again")
+
+    monkeypatch.setattr(repo, "from_uri", fail)
+
+    analog.AnalogValues.historic()
+
+    assert historic.ctx.owners() == [analog]
+
+
+def test_an_owner_that_is_not_cached_is_loaded(repo) -> None:
+    uri = repo.from_mRID("P-1").uri
+    fresh = _reopen(repo)
+    historic = _Recorder()
+    fresh.extend(L.AnalogValues, historic=historic)
+
+    LazyList(fresh, [], owner_uri=uri, field_name="AnalogValues").historic()
+
+    (owner,) = historic.ctx.owners()
+    assert owner.mRID == "P-1"
+
+
+def test_the_owner_class_defaults_to_the_type_of_the_owner(repo) -> None:
+    """`Analog.Terminal` ranges over ACDCTerminal, which its name alone does not say."""
+    inspect = _Recorder()
+    repo.extend(L.ACDCTerminals, inspect=inspect)
+    analog = repo.from_mRID("P-1")
+
+    LazyList(repo, [], owner_uri=analog.uri, field_name="Terminal").inspect()
+
+    assert inspect.ctx.target_class == "ACDCTerminal"
+
+
+def test_an_explicit_owner_class_wins_over_the_type_of_the_owner(repo) -> None:
+    inspect = _Recorder()
+    repo.extend(L.Terminals, accepts_filters=True, inspect=inspect)
+    analog = repo.from_mRID("P-1")
+    owned = LazyList(
+        repo, [], owner_uri=analog.uri, field_name="Terminal", owner_class="Terminal"
+    )
+
+    owned.inspect()
+    owned.where(F.name == "x").inspect()
+
+    assert [call[0].target_class for call in inspect.calls] == ["Terminal"] * 2
+
+
+def test_a_query_follows_ontology_ranges_from_its_root(repo) -> None:
+    inspect = _Recorder()
+    repo.extend(L.ACDCTerminals, inspect=inspect)
+
+    repo.query(L.Analogs).Terminal.inspect()
+
+    assert inspect.ctx.target_class == "ACDCTerminal"
+    assert inspect.ctx.association == "Terminal"
+
+
+# ======================================================
+# Following associations through the ontology
+# ======================================================
+
+
+def test_traversal_class_takes_the_range_the_ontology_declares(repo) -> None:
+    assert _traversal_class(repo, "Analog", ("Terminal",)) == "ACDCTerminal"
+
+
+def test_traversal_class_falls_back_to_the_singular_name(repo) -> None:
+    assert _traversal_class(repo, "Analog", ("Bars",)) == "Bar"
+    assert _traversal_class(repo, None, ("AnalogValues",)) == "AnalogValue"
+
+
+def test_traversal_class_of_no_segments_is_the_root(repo) -> None:
+    assert _traversal_class(repo, "Analog", ()) == "Analog"
+    assert _traversal_class(repo, None, ()) == ""
+
+
+def test_range_class_is_the_local_name_of_the_declared_range(repo) -> None:
+    assert _range_class(repo, "Analog", "Terminal") == "ACDCTerminal"
+    assert _range_class(repo, "Terminal", "ConnectivityNode") == "ConnectivityNode"
+
+
+def test_range_class_does_not_consult_the_ontology_without_a_class_or_namespace(
+    repo, monkeypatch
+) -> None:
+    def fail(*_):
+        raise AssertionError("the ontology was consulted")
+
+    monkeypatch.setattr(repo._ontology, "ontology_schema", fail)
+
+    assert _range_class(repo, None, "Terminal") is None
+    assert _range_class(repo, "", "Terminal") is None
+    bare = CIMRepository(repo.db)
+    bare._ontology = repo._ontology
+    assert _range_class(bare, "Analog", "Terminal") is None
+
+
+def test_range_class_is_none_without_a_class_range(repo) -> None:
+    assert _range_class(repo, "Analog", "name") is None  # a datatype
+    assert _range_class(repo, "Analog", "nothing") is None  # undeclared
+    assert _range_class(repo, None, "Terminal") is None
+    assert _range_class(repo, "", "Terminal") is None
+    assert _range_class(CIMRepository(repo.db), "Analog", "Terminal") is None
+
+
+# ======================================================
+# LazyList attribute access
+# ======================================================
+
+
+def test_an_unknown_name_on_a_lazy_list_is_a_plain_attribute_error(repo) -> None:
+    repo.extend(L.AnalogValues, historic=_noop)
+    values = repo.from_mRID("P-1").AnalogValues
+
+    with pytest.raises(AttributeError) as error:
+        values.nothing
+
+    assert str(error.value) == "'LazyList' object has no attribute 'nothing'"
+    assert not hasattr(values, "nothing")
+
+
+def test_a_lazy_list_without_a_repository_has_no_extensions() -> None:
+    bare = LazyList.__new__(LazyList)
+
+    with pytest.raises(AttributeError) as error:
+        bare.historic
+
+    assert str(error.value) == "'LazyList' object has no attribute 'historic'"
+
+
+def test_private_names_never_resolve_as_extensions(repo) -> None:
+    repo._extensions.names.add("_hidden")
+    values = repo.from_mRID("P-1").AnalogValues
+
+    with pytest.raises(AttributeError) as error:
+        values._hidden
+
+    assert str(error.value) == "'LazyList' object has no attribute '_hidden'"
+
+
+@pytest.mark.parametrize(
+    "owner", [{"owner_uri": "urn:x"}, {"field_name": "AnalogValues"}]
+)
+def test_filtering_half_an_owner_remembers_no_origin(repo, owner) -> None:
+    query = LazyList(repo, ["urn:a"], **owner).where(F.value > 3)
+
+    assert query._origin is None
+
+
+def test_filtering_a_collection_remembers_where_it_came_from(repo) -> None:
+    analog = repo.from_mRID("P-1")
+
+    filtered = analog.AnalogValues.where(F.value > 3)
+
+    assert filtered._origin == _CollectionOrigin(analog.uri, "AnalogValues", "Analog")
+    assert LazyList(repo, ["urn:a"]).where(F.value > 3)._origin is None
