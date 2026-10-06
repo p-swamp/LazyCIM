@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -64,15 +65,7 @@ class CIMQuery:
     def __getattr__(self, name: str) -> CIMQuery:
         if name.startswith("_"):
             raise AttributeError(name)
-        traversal = (*self.traversal, name)
-        return CIMQuery(
-            self.repository,
-            self.uris,
-            traversal,
-            self.expressions,
-            self.root_class,
-            self.root_namespace,
-        )
+        return replace(self, traversal=(*self.traversal, name))
 
     def where(self, expression: Expression) -> CIMQuery:
         """Return a query with an additional filter without executing it."""
@@ -82,37 +75,14 @@ class CIMQuery:
             raise ValueError(
                 "Indexed CIM paths are supported only in dataframe projections."
             )
-        return CIMQuery(
-            self.repository,
-            self.uris,
-            self.traversal,
-            (*self.expressions, _ScopedExpression(self.traversal, expression)),
-            self.root_class,
-            self.root_namespace,
-        )
+        scoped = _ScopedExpression(self.traversal, expression)
+        return replace(self, expressions=(*self.expressions, scoped))
 
-    @classmethod
-    def _has_indexed_path(cls, expression: Expression) -> bool:
-        if isinstance(expression, ComparisonExpression):
-            path = (
-                expression.path.path
-                if isinstance(expression.path, CollectionCount)
-                else expression.path
-            )
-            return any(index is not None for index in path.indices)
-        if isinstance(expression, (StringExpression, ExistsExpression)):
-            return any(index is not None for index in expression.path.indices)
-        if isinstance(expression, AnyExpression):
-            return any(
-                index is not None for index in expression.path.indices
-            ) or cls._has_indexed_path(expression.expression)
-        if isinstance(expression, NotExpression):
-            return cls._has_indexed_path(expression.expression)
-        if isinstance(expression, LogicalExpression):
-            return cls._has_indexed_path(expression.left) or cls._has_indexed_path(
-                expression.right
-            )
-        return False
+    @staticmethod
+    def _has_indexed_path(expression: Expression) -> bool:
+        return any(
+            index is not None for path in _paths(expression) for index in path.indices
+        )
 
     def all(self) -> list[DynamicCIMObject]:
         """Materialize all matching resources through the repository cache.
@@ -139,7 +109,8 @@ class CIMQuery:
             """,
             kind="plan",
         )
-        return int(rows[0]["count"]) if rows else 0
+        # COUNT without GROUP BY always yields exactly one row.
+        return int(rows[0]["count"])
 
     def exists(self) -> bool:
         """Return whether at least one matching resource exists."""
@@ -228,7 +199,7 @@ class CIMQuery:
             ]
             frontiers.append((path, [root for root in roots if root is not None]))
 
-        longest = max((len(path.segments) for path in columns.values()), default=0)
+        longest = max(len(path.segments) for path in columns.values())
 
         # One level past the last segment: flattening a leaf loads it to read
         # its mRID, and a class projection loads it to read its rdf:type.
@@ -249,9 +220,7 @@ class CIMQuery:
                     continue
 
                 containers = self._step_frontier(values, path, level)
-                self._collect_uris(
-                    containers, pending, index=self._index_at(path, level)
-                )
+                self._collect_uris(containers, pending, index=path.indices[level])
                 stepped.append((path, containers))
 
             if pending:
@@ -261,11 +230,6 @@ class CIMQuery:
                 (path, self._expand_frontier(containers, path, level))
                 for path, containers in stepped
             ]
-
-    @staticmethod
-    def _index_at(path: Path, level: int) -> int | None:
-        indices = path.indices or (None,) * len(path.segments)
-        return indices[level]
 
     @staticmethod
     def _step_frontier(values: list[Any], path: Path, level: int) -> list[Any]:
@@ -291,7 +255,7 @@ class CIMQuery:
         if level >= len(path.segments):
             return []
 
-        index = self._index_at(path, level)
+        index = path.indices[level]
         expanded: list[Any] = []
 
         for container in containers:
@@ -319,9 +283,9 @@ class CIMQuery:
         pending: list[str] = []
 
         for scope_row in scope_rows:
-            current = max(scope_row, default=0)
+            current = max(scope_row)
             for index in range(current, max(0, current - depth) - 1, -1):
-                obj = repository.object_cache.get(scope_row.get(index, ""))
+                obj = repository.object_cache.get(scope_row.get(index))
                 if obj is None:
                     continue
                 for value in self._object_fields(obj).values():
@@ -346,8 +310,8 @@ class CIMQuery:
             elif isinstance(value, LazyList):
                 if index is None:
                     pending.extend(
-                        uri
-                        for uri, cached in zip(value._uris, value._cached, strict=True)
+                        value._uris[position]
+                        for position, cached in enumerate(value._cached)
                         if cached is None
                     )
                 else:
@@ -435,8 +399,7 @@ class CIMQuery:
                 return value
 
             segment = path.segments[segment_index]
-            indices = path.indices or (None,) * len(path.segments)
-            index = indices[segment_index]
+            index = path.indices[segment_index]
             try:
                 next_value = getattr(value, segment)
             except AttributeError:
@@ -461,9 +424,8 @@ class CIMQuery:
         if value is None:
             return None
         if projection == "uri":
-            rdf_type = getattr(value, "_rdf_type", None)
-            if rdf_type:
-                return rdf_type
+            if value._rdf_type:
+                return value._rdf_type
             namespace = self.repository.default_namespace or ""
             return f"{namespace}{type(value).__name__}"
         return type(value).__name__
@@ -496,36 +458,29 @@ class CIMQuery:
 
     @staticmethod
     def _object_fields(obj: DynamicCIMObject) -> dict[str, Any]:
-        fields = obj.model_dump()
-        if getattr(obj, "__pydantic_extra__", None):
-            fields.update(obj.__pydantic_extra__ or {})
+        """Every field that holds a value, declared or extra."""
         return {
             key: value
-            for key, value in fields.items()
-            if not key.startswith("_") and value is not None
+            for key, value in obj._field_values().items()
+            if value is not None
         }
 
     def _flatten_value(self, value: Any) -> Any:
+        """Reduce related objects to identifiers, however they are held."""
         if isinstance(value, LazyObject):
-            return self._object_identifier(value.load(), value._target_uri)
+            return self._identifier(value.load())
         if isinstance(value, DynamicCIMObject):
-            return self._object_identifier(value, getattr(value, "_uri", None))
+            return self._identifier(value)
         if isinstance(value, LazyList):
-            return [
-                self._object_identifier(item, uri)
-                for item, uri in zip(value.load(), value._uris, strict=True)
-            ]
+            return [self._identifier(item) for item in value.load()]
         if isinstance(value, list):
             return [self._flatten_value(item) for item in value]
         return value
 
     @staticmethod
-    def _object_identifier(
-        obj: DynamicCIMObject | None, fallback_uri: str | None = None
-    ) -> str | None:
-        if obj is None:
-            return fallback_uri
-        return getattr(obj, "mRID", None) or fallback_uri or getattr(obj, "_uri", None)
+    def _identifier(obj: DynamicCIMObject) -> str | None:
+        """An object's mRID, or its URI when it has none."""
+        return obj.mRID or obj.uri
 
     def _matching_uris(self, limit: int | None = None) -> list[str]:
         if not self.uris and self.root_class is None:
@@ -585,6 +540,23 @@ class CIMQuery:
                 || STRENDS(STR({type_variable}), {compiler._literal(f"/{self.root_class}")})
             )
         """
+
+
+def _paths(expression: Expression) -> Iterator[Path]:
+    """Every property path an expression reads, however deeply nested."""
+    if isinstance(expression, ComparisonExpression):
+        path = expression.path
+        yield path.path if isinstance(path, CollectionCount) else path
+    elif isinstance(expression, (StringExpression, ExistsExpression)):
+        yield expression.path
+    elif isinstance(expression, AnyExpression):
+        yield expression.path
+        yield from _paths(expression.expression)
+    elif isinstance(expression, NotExpression):
+        yield from _paths(expression.expression)
+    elif isinstance(expression, LogicalExpression):
+        yield from _paths(expression.left)
+        yield from _paths(expression.right)
 
 
 class _SparqlCompiler:
