@@ -217,11 +217,21 @@ def test_a_projection_over_no_rows_costs_nothing_extra(synthetic):
         ({"t": F.Terminals.name}, 4),
         ({"t": F.Terminals[0].name}, 4),
         ({"t": F.Terminals}, 4),
+        ({"loc": F.Location}, 4),
         ({"n": F.Terminals.ConnectivityNode.name}, 6),
         ({"n": F.Terminals[0].ConnectivityNode.name}, 6),
         ({}, 4),
     ],
-    ids=["scalar", "collection", "indexed", "leaf", "deep", "indexed-deep", "auto"],
+    ids=[
+        "scalar",
+        "collection",
+        "indexed",
+        "leaf-collection",
+        "leaf-object",
+        "deep",
+        "indexed-deep",
+        "auto",
+    ],
 )
 def test_each_level_of_a_projection_costs_one_batch(
     synthetic, columns, instance_queries
