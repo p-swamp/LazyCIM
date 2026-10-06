@@ -104,20 +104,12 @@ class GraphDBBackend(GraphBackendModel):
         None acts as wildcard.
         """
 
-        s = f"<{subject}>" if subject else "?s"
-        p = f"<{predicate}>" if predicate else "?p"
-        o = self._to_sparql_term(obj) if obj is not None else "?o"
-
-        update = f"""
-        DELETE {{
-            {s} {p} {o} .
-        }}
-        WHERE {{
-            {s} {p} {o} .
-        }}
-        """
-
-        self._update(update)
+        pattern = (
+            f"{self._term_or_variable(subject, '?s')} "
+            f"{self._term_or_variable(predicate, '?p')} "
+            f"{self._term_or_variable(obj, '?o')} ."
+        )
+        self._update(f"DELETE {{ {pattern} }} WHERE {{ {pattern} }}")
 
     def add_triples(self, triples: Iterable[Triple]) -> None:
         """
@@ -212,6 +204,11 @@ class GraphDBBackend(GraphBackendModel):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @classmethod
+    def _term_or_variable(cls, value: object, variable: str) -> str:
+        """Render `value`, or `variable` when it is None -- the only wildcard."""
+        return variable if value is None else cls._to_sparql_term(value)
 
     @staticmethod
     def _to_sparql_term(value: object) -> str:

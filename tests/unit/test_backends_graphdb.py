@@ -151,6 +151,18 @@ def test_remove_triple_treats_none_as_a_wildcard(
     ]
 
 
+@pytest.mark.parametrize("pattern", [("", None, None), (None, "", None)])
+def test_remove_triple_treats_only_none_as_a_wildcard(backend, requests_mock, pattern):
+    """An empty string is a (bad) term, not "anything": it must never wipe."""
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.remove_triple(*pattern)
+
+    (update,) = sent_updates(matcher)
+    assert not update.startswith("DELETE { ?s ?p ?o")
+    assert '""' in update
+
+
 def test_update_posts_an_arbitrary_sparql_update(backend, requests_mock):
     matcher = requests_mock.post(UPDATE_URL)
 
