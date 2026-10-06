@@ -418,10 +418,6 @@ def test_resolve_child_predicate_rejects_an_ambiguous_relationship():
         repo._resolve_child_predicate("Analog", "Analogs", node, "ConnectivityNode")
 
 
-def test_resolve_empty_collection_returns_none_for_private_names(repo):
-    assert repo._resolve_empty_collection("Terminal", LINE_URI, "_private") is None
-
-
 def test_resolve_empty_collection_returns_none_without_a_namespace(repo):
     assert repo._resolve_empty_collection("Terminal", LINE_URI, "Analogs") is None
 

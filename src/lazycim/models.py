@@ -115,9 +115,7 @@ class DynamicCIMObject(BaseModel):
         if repo is None or uri is None:
             return value
 
-        collection = repo._resolve_empty_collection(
-            type(self).__name__, uri, name, owner_class=type(self).__name__
-        )
+        collection = repo._resolve_empty_collection(type(self).__name__, uri, name)
         return value if collection is None else collection
 
     @property

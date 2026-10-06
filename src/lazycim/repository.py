@@ -193,14 +193,9 @@ class CIMRepository:
         DynamicCIMObject
             The dynamically constructed CIM object instance.
         """
-        if uri in self.object_cache:
-            return self.object_cache[uri]
-
-        forward, reverse = self._fetch_instance_rows([uri])
-        values, rdf_types = self._group_instance_rows(
-            uri, forward.get(uri, []), reverse.get(uri, [])
-        )
-        return self._materialize(uri, values, rdf_types)
+        if uri not in self.object_cache:
+            self._load([uri])
+        return self.object_cache[uri]
 
     def from_uris(self, uris: Iterable[str]) -> list[DynamicCIMObject]:
         """Fetch many CIM objects at once, in the order requested.
@@ -228,22 +223,21 @@ class CIMRepository:
             seen.add(uri)
             pending.append(uri)
 
-        if not pending:
-            return
+        if pending:
+            self._load(pending)
 
-        forward, reverse = self._fetch_instance_rows(pending)
-
-        for uri in pending:
-            if uri in self.object_cache:
-                continue
+    def _load(self, uris: Sequence[str]) -> None:
+        """Fetch and materialize every resource in `uris`, none of them cached."""
+        forward, reverse = self._fetch_instance_rows(uris)
+        for uri in uris:
             values, rdf_types = self._group_instance_rows(
-                uri, forward.get(uri, []), reverse.get(uri, [])
+                uri, forward[uri], reverse[uri]
             )
             self._materialize(uri, values, rdf_types)
 
     def _materialize(
         self, uri: str, values: dict[str, Any], rdf_types: list[str]
-    ) -> DynamicCIMObject:
+    ) -> None:
         """Build, validate and cache the object for one resource's field values."""
         rdf_type = self._ontology.resolve_rdf_type(rdf_types)
         class_name = local_name(rdf_type) if rdf_type else "DynamicCIMObject"
@@ -275,7 +269,6 @@ class CIMRepository:
         obj._rdf_type = rdf_type
         logger.trace("Materialized {} as {}", uri, class_name)
         self._cache(obj)
-        return obj
 
     def _warn_if_no_namespace(self, class_name: str) -> None:
         """Warn, once, that the ontology was found but cannot be stamped.
@@ -291,9 +284,9 @@ class CIMRepository:
             "CIMRepository has no default_namespace set; debug_object() "
             "provenance and strict field validation will be unavailable. "
             "Pass default_namespace=<namespace> to CIMRepository to enable them.",
-            UserWarning,
-            # Objects are built at varying depths inside the library, so skip
-            # all of it rather than count frames to the caller.
+            # A UserWarning, the default category. Objects are built at varying
+            # depths inside the library, so skip all of it rather than count
+            # frames to the caller.
             skip_file_prefixes=(_PACKAGE_DIR,),
         )
 
@@ -311,16 +304,13 @@ class CIMRepository:
 
     def query(self, cim_class: CIMClass, namespace: str | None = None) -> CIMQuery:
         """Create a lazy query rooted in all instances of a CIM class."""
-        if namespace is None:
-            namespace = self.default_namespace
-
         if not isinstance(cim_class, CIMClass):
             raise TypeError("query() expects a CIM class token from L.")
         return CIMQuery(
             self,
-            (),
             root_class=cim_class.class_name,
-            root_namespace=self._normalize_namespace(namespace),
+            root_namespace=self._normalize_namespace(namespace)
+            or self.default_namespace,
         )
 
     # ======================================================
@@ -458,7 +448,8 @@ class CIMRepository:
             )
 
         ontology = self._ontology.ontology_schema(class_name, resolved_namespace)
-        unknown_fields = set(fields) - set(ontology) - {"mRID"}
+        # The ontology schema always declares mRID, so it is never unknown.
+        unknown_fields = set(fields) - set(ontology)
         if unknown_fields:
             raise TypeError(
                 f"{class_name} has no ontology field(s): {', '.join(sorted(unknown_fields))}"
@@ -515,7 +506,6 @@ class CIMRepository:
         class_name: str,
         uri: str,
         field_name: str,
-        owner_class: str | None = None,
     ) -> LazyList | None:
         """Return an empty, attachable `LazyList` if the ontology defines this reverse collection.
 
@@ -525,7 +515,7 @@ class CIMRepository:
         own, bound to its own owner.
         """
         namespace = self.default_namespace
-        if namespace is None or field_name.startswith("_"):
+        if namespace is None:
             return None
 
         capitalized = field_name[:1].upper() + field_name[1:]
@@ -543,11 +533,7 @@ class CIMRepository:
             return None
 
         return LazyList(
-            self,
-            [],
-            owner_uri=uri,
-            field_name=capitalized,
-            owner_class=owner_class or class_name,
+            self, [], owner_uri=uri, field_name=capitalized, owner_class=class_name
         )
 
     def _resolve_collection_predicate(
@@ -616,7 +602,7 @@ class CIMRepository:
         ]
         obj._rdf_type = f"{namespace}{class_name}"
         for field_name, (_field_type, predicate) in ontology.items():
-            value = getattr(obj, field_name, None)
+            value = getattr(obj, field_name)
             if value is None or isinstance(value, LazyList):
                 # A to-many association has no single triple object: each member
                 # carries the link on its own side (see `LazyList.add`). Reading
@@ -635,14 +621,14 @@ class CIMRepository:
     ) -> list[tuple[str, tuple]]:
         """Return the removal and addition that replace one field value."""
         obj = self.object_cache.get(uri)
-        class_name = type(obj).__name__ if obj is not None else None
-        namespace = self.default_namespace
-        predicate = None
-        if class_name and namespace:
-            ontology = self._ontology.ontology_schema(class_name, namespace)
-            predicate = ontology.get(field_name, (None, None))[1]
-        if predicate is None:
+        if obj is None or self.default_namespace is None:
             return []
+        ontology = self._ontology.ontology_schema(
+            type(obj).__name__, self.default_namespace
+        )
+        if field_name not in ontology:
+            return []
+        _field_type, predicate = ontology[field_name]
 
         operations: list[tuple[str, tuple]] = []
         if old_value is not None:

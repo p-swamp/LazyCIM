@@ -55,7 +55,7 @@ class CIMQuery:
     """An immutable query rooted in CIM resource URIs or an RDF class type."""
 
     repository: CIMRepository
-    uris: tuple[str, ...]
+    uris: tuple[str, ...] = ()
     traversal: tuple[str, ...] = ()
     expressions: tuple[_ScopedExpression, ...] = ()
     root_class: str | None = None
