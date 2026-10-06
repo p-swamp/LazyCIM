@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from lazycim._names import local_name
 from lazycim.constants import XSD_TYPE_MAP
 
 if TYPE_CHECKING:
@@ -95,8 +96,8 @@ class ExtensionRegistry:
             return found
 
         # Leaf first, so the most specific registration wins.
-        for ancestor in self._repo._inheritance_chain(f"{namespace}{target_class}"):
-            found = self._by_class.get(_local_name(ancestor), {}).get(name)
+        for ancestor in self._repo._ontology.chain(f"{namespace}{target_class}"):
+            found = self._by_class.get(local_name(ancestor), {}).get(name)
             if found is not None:
                 return found
         return None
@@ -193,7 +194,7 @@ class CollectionContext:
         if namespace is None:
             raise ValueError("Repository has no default_namespace to build objects.")
 
-        ontology = repo._get_ontology_schema(self.target_class, namespace)
+        ontology = repo._ontology.ontology_schema(self.target_class, namespace)
         unknown = set(fields) - set(ontology)
         if unknown:
             raise TypeError(
@@ -341,20 +342,15 @@ def _range_class(repo: CIMRepository, class_name: str | None, field: str) -> str
     if namespace is None or not class_name:
         return None
 
-    schema = repo._get_ontology_schema(class_name, namespace)
+    schema = repo._ontology.ontology_schema(class_name, namespace)
     entry = schema.get(field)
     if entry is None:
         return None
 
-    range_uri = repo._predicate_range(entry[1])
+    range_uri = repo._ontology.range_of(entry[1])
     if range_uri is None or range_uri in XSD_TYPE_MAP:
         return None
-    return _local_name(range_uri)
-
-
-def _local_name(uri: str) -> str:
-    """``http://iec.ch/TC57/CIM100#Analog`` -> ``Analog``."""
-    return uri.split("#")[-1] if "#" in uri else uri.split("/")[-1]
+    return local_name(range_uri)
 
 
 def _reserved_names() -> frozenset[str]:
