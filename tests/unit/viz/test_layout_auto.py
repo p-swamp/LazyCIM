@@ -373,3 +373,69 @@ def test_completing_nothing_keeps_the_bars_too(small_grid):
     done = complete_layout(small_grid, Layout(bars={}), seed=1)
 
     assert done.bars == {}
+
+
+# ======================================================
+# Grid
+# ======================================================
+
+
+def test_the_grid_method_is_offered():
+    assert "grid" in METHODS
+
+
+def test_every_node_sits_on_a_whole_grid_cell(small_grid):
+    layout = auto_layout(small_grid, "grid")
+
+    assert set(layout.positions) == set(small_grid.nodes)
+    for x, y in layout.positions.values():
+        assert x == int(x) and y == int(y)
+
+
+def test_no_two_nodes_share_a_cell(small_grid):
+    layout = auto_layout(small_grid, "grid")
+
+    cells = list(layout.positions.values())
+    assert len(cells) == len(set(cells))
+
+
+def test_the_grid_layout_is_reproducible(small_grid):
+    first = auto_layout(small_grid, "grid", seed=2)
+    second = auto_layout(small_grid, "grid", seed=2)
+
+    assert first.positions == second.positions
+
+
+def test_joined_nodes_stay_close_on_the_grid(small_grid):
+    layout = auto_layout(small_grid, "grid")
+
+    for branch in small_grid.branches.values():
+        a, b = branch.nodes
+        assert (
+            max(abs(layout[a][0] - layout[b][0]), abs(layout[a][1] - layout[b][1])) <= 4
+        )
+
+
+def test_nodes_that_land_on_the_same_cell_are_moved_to_a_free_one():
+    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "abcd"}
+    star = GridGraph(
+        "topological_node",
+        nodes,
+        {
+            f"a{n}": GridBranch(f"a{n}", "", "line", "ACLineSegment", ("a", n))
+            for n in "bcd"
+        },
+        {},
+    )
+
+    layout = auto_layout(star, "grid")
+
+    assert len(set(layout.positions.values())) == 4
+
+
+def test_a_single_node_sits_at_the_origin_on_the_grid():
+    graph = GridGraph(
+        "topological_node", {"a": GridNode("a", "a", "topological_node")}, {}, {}
+    )
+
+    assert auto_layout(graph, "grid")["a"] == (0.0, 0.0)
