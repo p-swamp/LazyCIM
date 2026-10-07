@@ -6,10 +6,14 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Never cancel on main: a newer push must not interrupt a publish in progress.
+# A newer push to a PR cancels the older run. On main every push gets its own
+# group, so each commit is fully tested; the publishing jobs below set their
+# own concurrency instead.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: >-
+    ${{ github.workflow }}-${{ github.ref == 'refs/heads/main'
+    && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -272,6 +276,10 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Serialised so two pushes never edit the release PR at once.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     # The action authenticates with the PAT below, so GITHUB_TOKEN needs nothing.
     permissions: {}
     outputs:
@@ -325,6 +333,11 @@ jobs:
     needs: build-dev
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Only the newest main commit is worth a dev release: a newer push cancels
+    # an older publish that is still waiting or running.
+    concurrency:
+      group: publish-testpypi
+      cancel-in-progress: true
     environment:
       name: pypi_dlcnbrw_test
       url: https://test.pypi.org/p/lazycim
@@ -374,6 +387,10 @@ jobs:
     needs: build-release
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # A real release must never be interrupted.
+    concurrency:
+      group: publish-pypi
+      cancel-in-progress: false
     environment:
       name: pypi_DLCNBRW
       url: https://pypi.org/p/lazycim
