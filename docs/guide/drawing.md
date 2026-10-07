@@ -1,0 +1,354 @@
+# Drawing
+
+LazyCIM can draw a model as a figure for a paper: a topology graph of nodes
+and the lines, transformers and switches between them, in PDF, SVG or PNG.
+
+Drawing needs the `viz` extra, which adds networkx, matplotlib and plotly. All of
+them are pure Python:
+
+```bash
+pip install 'LazyCIM[viz]'
+```
+
+Without it, `import lazycim.viz` still works, and asking for something that
+needs the extra says what to install.
+
+```python
+from lazycim import F, L
+from lazycim.demo import load_toy
+from lazycim.viz import draw_topology
+
+repo = load_toy()
+```
+
+## A first figure
+
+```python
+figure = draw_topology(repo, title="Toy grid")
+
+assert len(figure.graph.nodes) == 4
+assert len(figure.graph.branches) == 3
+```
+
+`draw_topology` returns a `Figure`. In a notebook it shows itself; to write it
+to disk, pick the format with the extension:
+
+```python
+import tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as directory:
+    pdf = figure.save(Path(directory) / "toy.pdf")
+    svg = figure.save(Path(directory) / "toy.svg")
+    png = figure.save(Path(directory) / "toy.png", dpi=600)
+
+    assert pdf.read_bytes().startswith(b"%PDF")
+    assert b"<svg" in svg.read_bytes()
+    assert png.read_bytes().startswith(b"\x89PNG")
+```
+
+PDF and SVG are written without timestamps, so saving the same figure twice
+gives identical files and a figure under version control does not churn.
+
+## What the pieces are
+
+Everything is drawn from a `GridGraph`: plain data holding nodes, the branches
+between them, and the loads, generators and shunts attached to nodes. It has no
+reference to the repository, so you can inspect it, select from it and test it
+without drawing anything.
+
+```python
+from lazycim.viz import GridGraph
+
+graph = GridGraph.from_repository(repo)
+
+assert graph.level == "connectivity_node"
+assert sorted(b.name for b in graph.branches.values()) == [
+    "NORTH-SOUTH-1",
+    "NORTH-SOUTH-2",
+    "SOUTH-TIE-LINE",
+]
+assert graph.neighbors("CN-3") == {"CN-1", "CN-4"}
+```
+
+Extraction reads the model with a few bulk projections, so its cost follows
+the number of kinds of equipment and not the number of objects.
+
+### What a node is
+
+A node is a point where equipment meets. The `level` says which CIM object that
+is:
+
+| `level` | A node is | Use it for |
+| --- | --- | --- |
+| `"topological_node"` | an electrical bus | the usual bus-branch picture |
+| `"connectivity_node"` | a CIM connectivity node | node-breaker detail, switches included |
+| `"substation"` | a whole substation | a transmission overview |
+| `"auto"` (default) | the finest the model has | topological nodes, then connectivity nodes |
+
+The toy model has no topological nodes, so `"auto"` gave connectivity nodes
+above.
+
+## Choosing what to draw
+
+Four ways to pick part of a grid, which combine with `&` (both), `|` (either)
+and `-` (the first without the second):
+
+```python
+from lazycim.viz import select
+
+# Everything within one line of a node.
+figure = draw_topology(repo, select=select.around("CN-3", hops=1))
+assert set(figure.graph.nodes) == {"CN-1", "CN-3", "CN-4"}
+
+# Inside containers: substations, voltage levels, regions.
+# select.containers("SUB-NORTH")
+
+# A voltage range. Loads and generators on the nodes left out move onto the
+# nearest node kept, so a distribution network still shows as demand.
+# select.voltage(min_kv=300)
+
+# Both at once.
+neighbourhood = select.around("CN-3", hops=2) & select.voltage(min_kv=300)
+figure = draw_topology(repo, select=neighbourhood)
+assert len(figure.graph.nodes) == 4
+```
+
+Objects can be given as mRIDs, as repository objects, or as a query. A query
+stands for everything it matches, plus whatever connects those objects:
+
+```python
+tie = repo.query(L.ACLineSegments).where(F.name == "SOUTH-TIE-LINE")
+
+figure = draw_topology(repo, subset=tie)
+assert set(figure.graph.nodes) == {"CN-3", "CN-4"}
+```
+
+Every query has a shortcut for that:
+
+```python
+figure = tie.draw(title="The tie line")
+assert set(figure.graph.nodes) == {"CN-3", "CN-4"}
+```
+
+An empty selection is an error rather than an empty page:
+
+```python
+try:
+    draw_topology(repo, select=select.containers("nowhere"))
+except ValueError as error:
+    assert "selection is empty" in str(error)
+else:
+    raise AssertionError("expected a ValueError")
+```
+
+## Layout
+
+Positions come from an automatic layout. All of them are reproducible: the same
+seed gives the same picture.
+
+| `layout_method` | Shape | Good for |
+| --- | --- | --- |
+| `"auto"` | radial for a forest, stress otherwise | the default |
+| `"stress"` | drawn distance follows hop distance (Kamada-Kawai) | meshed grids |
+| `"radial"` | rings around a root, a sector per subtree | radial distribution grids |
+| `"layered"` | one row per voltage, highest on top | a clear voltage hierarchy |
+
+```python
+radial = draw_topology(repo, layout_method="radial", root="CN-1", seed=3)
+assert radial.layout["CN-1"] == (0.0, 0.0)
+```
+
+### Keeping a layout
+
+A layout is a mapping from mRID to position, and saves as a small JSON sidecar.
+Tune a few nodes by hand, save it, and every later figure keeps them where you
+put them. Nodes the sidecar lacks are placed around the ones it has.
+
+```python
+figure = draw_topology(repo)
+figure.layout.update({"CN-1": (0, 0), "CN-2": (4, 0)})
+
+with tempfile.TemporaryDirectory() as directory:
+    sidecar = Path(directory) / "toy.layout.json"
+    figure.layout.save(sidecar)
+
+    again = draw_topology(repo, layout=sidecar)
+
+assert again.layout["CN-1"] == (0.0, 0.0)
+assert again.layout["CN-2"] == (4.0, 0.0)
+assert set(again.layout.positions) == {"CN-1", "CN-2", "CN-3", "CN-4"}
+```
+
+The sidecar is sorted and ends with a newline, so it diffs cleanly. Because it
+is keyed by mRID, it still applies to a different selection of the same grid.
+
+## For a paper
+
+`style` takes a preset sized to a publisher's column:
+
+| Preset | Width |
+| --- | --- |
+| `ieee_1col` (default) | 88.9 mm |
+| `ieee_2col` | 181.9 mm |
+| `elsevier_1col` | 90 mm |
+| `elsevier_1_5col` | 140 mm |
+| `elsevier_2col` | 190 mm |
+| `screen` | 203 mm |
+
+Text, lines and markers are sized in points at the *printed* size, so a 7 pt label is
+7 pt on the page. The height follows the shape of the drawing, within limits.
+
+```python
+figure = draw_topology(repo, style="ieee_2col")
+
+assert round(figure.scene.width / 72 * 25.4, 1) == 181.9
+```
+
+Voltages get fixed Okabe-Ito colours, chosen to stay apart under colour
+blindness, by voltage band rather than by rank: a 420 kV line is the same colour
+in every figure. `grayscale=True` separates the bands by dash pattern and node
+marker as well as by shade, so the figure survives a black-and-white printer:
+
+```python
+gray = draw_topology(repo, grayscale=True)
+
+lines = gray.scene.of_kind("branch")
+assert all(line.color[1:3] == line.color[3:5] == line.color[5:7] for line in lines)
+```
+
+Adjust a preset with `with_`:
+
+```python
+from lazycim.viz import Style
+
+wide = Style().with_(width_in=5.0, font_size=8.0)
+figure = draw_topology(repo, style=wide)
+assert figure.scene.width == 360.0
+```
+
+## On top of the grid
+
+Overlays are plain values you pass as `overlays=[...]`. They identify elements by
+mRID, or by repository object.
+
+```python
+from lazycim.viz import overlay
+
+loading = overlay.values(
+    {"LINE-1": 0.45, "LINE-2": 0.92, "LINE-3": 0.60},
+    label="Loading (p.u.)",
+)
+
+figure = draw_topology(
+    repo,
+    overlays=[
+        loading,
+        overlay.highlight("LINE-2"),
+        overlay.annotate("LINE-2", "N-1 overload"),
+        overlay.mark("LINE-3", "outage"),
+        overlay.region("CN-3", "CN-4", label="South"),
+    ],
+)
+
+assert len(figure.scene.of_kind("annotation")) == 1
+assert len(figure.scene.of_kind("highlight")) == 1
+assert len(figure.scene.of_kind("mark")) == 1
+```
+
+Values are coloured with a perceptually uniform, colour-blind-safe map
+(`cividis`) and get a colour bar; in grayscale they use shades. Pass `cmap`, `vmin`
+and `vmax` to change the scale, and `target="node"` or `"branch"` to colour one
+kind only.
+
+A dict cannot be keyed by repository objects, which are not hashable, so give
+pairs instead:
+
+```python
+line = repo.query(L.ACLineSegments).first()
+
+by_object = overlay.values([(line, 0.7)])
+assert by_object.data == {line.mRID: 0.7}
+```
+
+## Labels
+
+By default each station is labelled once, by the name of its substation, at its
+highest-voltage node. Labels never overlap each other, the markers or, where it
+can help it, the lines. One that finds no room nearby is left out of the figure
+rather than drawn over something, and counted:
+
+```python
+figure = draw_topology(repo, labels="auto")
+
+assert isinstance(figure.scene.meta["dropped_labels"], list)
+```
+
+`labels="all"` never drops a label and instead pushes it further out on a leader
+line; `"nodes"` labels every node; `"none"` turns them off.
+
+## Switches and attachments
+
+Two defaults keep a bus-branch figure readable:
+
+- **Switches** are left out above connectivity-node level, along with any node
+  only a switch reached. An open disconnector joins nothing electrically, and
+  drawn as an edge it pulls the layout into a hairball. Pass `switches=True` to
+  draw them, with open and closed shown differently.
+- **Loads, generators and shunts** are drawn as small symbols beside their node,
+  unless the figure is crowded: more than ten nodes per inch of width. Pass
+  `attachments=True` to draw them anyway.
+
+## Testing what you drew
+
+The figure is built from plain data, so you can check it without looking at
+pixels. `figure.scene` is a list of primitives in page coordinates (points):
+
+```python
+from lazycim.viz.scene import Marker, Polyline
+
+figure = draw_topology(repo)
+
+nodes = [p for p in figure.scene.primitives if isinstance(p, Marker) and p.kind == "node"]
+lines = [p for p in figure.scene.primitives if isinstance(p, Polyline) and p.kind == "branch"]
+assert len(nodes) == 4
+assert len(lines) == 3
+```
+
+## The Nordic44 grid
+
+On a real grid, with the finest level the model has:
+
+```python
+from lazycim.demo import load_nordic44
+
+nordic44 = load_nordic44()
+figure = draw_topology(nordic44, style="ieee_1col", title="Nordic44")
+
+assert figure.graph.level == "topological_node"
+assert len(figure.graph.nodes) == 45
+```
+
+The 420 kV backbone, and a neighbourhood around a substation:
+
+```python
+backbone = draw_topology(nordic44, select=select.voltage(min_kv=400))
+assert {n.nominal_kv for n in backbone.graph.nodes.values()} == {420.0}
+
+oslo = next(n for n in figure.graph.nodes.values() if n.substation.name == "OSLO")
+around_oslo = draw_topology(nordic44, select=select.around(oslo.id, hops=1))
+assert oslo.id in around_oslo.graph.nodes
+```
+
+One node per substation:
+
+```python
+overview = draw_topology(nordic44, level="substation", style="ieee_2col")
+assert len(overview.graph.nodes) == 44
+```
+
+!!! note "Nordic44 is licensed CC BY-NC-SA 4.0"
+
+    Figures drawn from Nordic44 are derived from it and carry the same licence:
+    non-commercial use, with attribution and share-alike. See
+    [Data licensing](../project/data-licensing.md).

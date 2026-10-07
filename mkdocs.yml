@@ -129,6 +129,7 @@ nav:
       - CGMES profiles: guide/profiles.md
       - Transactions: guide/transactions.md
       - Exporting: guide/exporting.md
+      - Drawing: guide/drawing.md
       - Performance: guide/performance.md
       - Troubleshooting: guide/troubleshooting.md
   - Internals:
@@ -151,6 +152,14 @@ nav:
       - Backends: api/backends.md
       - Demo data: api/demo.md
       - Changes and stats: api/changes.md
+      - Drawing:
+          - Overview: api/viz.md
+          - Graph: api/viz-graph.md
+          - Selecting: api/viz-select.md
+          - Layout: api/viz-layout.md
+          - Style: api/viz-style.md
+          - Overlays: api/viz-overlay.md
+          - Scene and renderer: api/viz-scene.md
   - Project:
       - Contributing: project/contributing.md
       - Testing: project/testing.md

@@ -28,6 +28,7 @@ for name in ("CIMRepository", "CIMQuery", "F", "L", "InMemoryGraphBackend"):
 | `ChangeStatus` | A snapshot of pending changes | [Changes and stats](changes.md) |
 | `debug_object` | Inspect an object's fields | [Repository](repository.md) |
 | `lazycim.demo` | Ready-made models | [Demo data](demo.md) |
+| `lazycim.viz` | Drawing grids (needs the `viz` extra) | [Drawing](viz.md) |
 
 ## Constants
 

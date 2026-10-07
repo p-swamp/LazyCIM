@@ -24,6 +24,7 @@ Extras exist for the backends and tooling that need more than the core.
 | --- | --- | --- |
 | `graphdb` | `pip install 'LazyCIM[graphdb]'` | [`GraphDBBackend`](../guide/backends.md#graphdb), for a remote SPARQL endpoint. Pulls in `requests`. |
 | `kgraphpy` | `pip install 'LazyCIM[kgraphpy]'` | [`KGraphPyBackend`](../guide/backends.md#kgraphpy), an alternative file loader that also canonicalises CIM UUIDs. |
+| `viz` | `pip install 'LazyCIM[viz]'` | [Drawing](../guide/drawing.md): topology figures as PDF, SVG or PNG. Pulls in networkx, matplotlib and plotly, all pure Python. |
 | `validation` | `pip install 'LazyCIM[validation]'` | SHACL validation through KGVerifyPy. |
 | `docs` | `pip install 'LazyCIM[docs]'` | Builds this site. |
 
