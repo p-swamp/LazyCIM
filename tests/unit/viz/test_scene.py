@@ -264,3 +264,24 @@ def test_a_grayscale_colour_bar_runs_from_light_to_dark():
 
     assert bar.color_at(0.0) == "#d9d9d9"
     assert bar.color_at(1.0) == "#0d0d0d"
+
+
+def test_a_label_can_be_confined_to_one_direction():
+    above = LabelRequest("a", "NOTE", (100, 60), 3.0, 7.0, directions=((0, 1),))
+
+    result = place_labels([above], [], [], BOUNDS)
+
+    (text,) = result.texts
+    assert text.bbox()[1] >= 60.0  # entirely above the anchor
+
+
+def test_a_label_confined_to_a_direction_moves_further_out_rather_than_elsewhere():
+    wall = [(80.0, 62.0, 120.0, 75.0)]  # sits just above the anchor
+    above = LabelRequest(
+        "a", "NOTE", (100, 60), 3.0, 7.0, kind="annotation", directions=((0, 1),)
+    )
+
+    result = place_labels([above], wall, [], BOUNDS)
+
+    (text,) = result.texts
+    assert text.bbox()[1] >= 75.0
