@@ -480,7 +480,7 @@ def synthetic_cim_graph(n_lines: int, *, with_ontology: bool = True) -> Graph:
 MINI = "http://grid/mini/"
 
 
-def mini_grid_graph(*, ontology: bool = False) -> Graph:
+def mini_grid_graph(*, ontology: bool = False, locations: bool = False) -> Graph:
     """A small CGMES-shaped bus-branch model for the drawing tests.
 
     Three 400 kV substations joined in a ring by three lines, and a 132 kV
@@ -494,6 +494,12 @@ def mini_grid_graph(*, ontology: bool = False) -> Graph:
     ``Terminal.TopologicalNode``, as in Nordic44. A generator sits on CN1a, a
     shunt on CN2 and a load on CN4. A disconnector DIS2 is open between CN2 and a
     stub CN2x, so an open switch survives at both levels.
+
+    With ``locations`` the substations and two of the lines carry a ``Location``
+    with ``PositionPoint``s (longitude, latitude): S1, S2 and S3 near Oslo,
+    Bergen and Trondheim, L12 with a bend between them, L23 straight, L13 none.
+    Substations are linked from the ``Location`` (as in Nordic44), L12 from the
+    line, so both directions of the association are exercised.
 
     With ``ontology`` the class hierarchy is declared, and ``CustomBreaker`` -- a
     class no table knows -- is a subclass of ``ProtectedSwitch``.
@@ -635,6 +641,48 @@ def mini_grid_graph(*, ontology: bool = False) -> Graph:
 
     add("BAR1", "BusbarSection", "Busbar 1")
     terminals("BAR1", ("CN1a", "TN1"))
+
+    if locations:
+        points = {
+            "S1": [(10.75, 59.91)],
+            "S2": [(5.32, 60.39)],
+            "S3": [(10.40, 63.43)],
+            "L12": [(10.75, 59.91), (8.0, 60.8), (5.32, 60.39)],
+            "L23": [(5.32, 60.39), (10.40, 63.43)],
+        }
+        for key, coordinates in points.items():
+            location = URIRef(f"{MINI}LOC-{key}")
+            graph.add((location, rdf_type, URIRef(f"{CIM}Location")))
+            graph.add((location, mrid, Literal(f"LOC-{key}")))
+            if key.startswith("S"):
+                graph.add(
+                    (
+                        location,
+                        URIRef(f"{CIM}Location.PowerSystemResources"),
+                        URIRef(f"{MINI}{key}"),
+                    )
+                )
+            else:
+                graph.add(
+                    (
+                        URIRef(f"{MINI}{key}"),
+                        URIRef(f"{CIM}PowerSystemResource.Location"),
+                        location,
+                    )
+                )
+            for number, (x, y) in enumerate(coordinates, start=1):
+                point = URIRef(f"{MINI}PT-{key}-{number}")
+                graph.add((point, rdf_type, URIRef(f"{CIM}PositionPoint")))
+                graph.add((point, URIRef(f"{CIM}PositionPoint.Location"), location))
+                graph.add((point, URIRef(f"{CIM}PositionPoint.xPosition"), Literal(x)))
+                graph.add((point, URIRef(f"{CIM}PositionPoint.yPosition"), Literal(y)))
+                graph.add(
+                    (
+                        point,
+                        URIRef(f"{CIM}PositionPoint.sequenceNumber"),
+                        Literal(number),
+                    )
+                )
 
     if ontology:
         for child, parent in (
