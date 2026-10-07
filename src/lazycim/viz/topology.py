@@ -67,6 +67,12 @@ _REGION_COLORS = (
     OKABE_ITO["reddish_purple"],
 )
 _FADED = 0.35
+_SIDE_DIRECTIONS = {
+    "above": ((0, 1),),
+    "below": ((0, -1),),
+    "left": ((-1, 0),),
+    "right": ((1, 0),),
+}
 _SWATCH = 16.0
 _BAR_HEIGHT = 6.0
 
@@ -1047,6 +1053,7 @@ class _Builder:
                     "#000000",
                     False,
                     True,
+                    _SIDE_DIRECTIONS.get(callout.side or ""),
                 )
             )
         if not requests:

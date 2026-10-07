@@ -28,6 +28,7 @@ from typing import Any
 from lazycim.viz.select import _identifiers
 
 __all__ = [
+    "CALLOUT_SIDES",
     "MARK_KINDS",
     "Annotation",
     "Brace",
@@ -50,6 +51,7 @@ __all__ = [
 ]
 
 MARK_KINDS: tuple[str, ...] = ("fault", "outage")
+CALLOUT_SIDES: tuple[str, ...] = ("above", "below", "left", "right")
 _TARGETS: tuple[str, ...] = ("auto", "node", "branch")
 
 
@@ -141,6 +143,7 @@ class Callout(Overlay):
     near: str
     to: str | None = None
     arrow: bool = True
+    side: str | None = None
 
 
 @dataclass(frozen=True)
@@ -312,13 +315,34 @@ def outline(label: str | None = None, margin: float | None = None) -> Outline:
     return Outline(label, margin)
 
 
-def callout(text: str, near: Any, *, to: Any = None, arrow: bool = True) -> Callout:
-    """A boxed label beside ``near``, optionally linked by a dotted line to ``to``."""
+def callout(
+    text: str,
+    near: Any,
+    *,
+    to: Any = None,
+    arrow: bool = True,
+    side: str | None = None,
+) -> Callout:
+    """A boxed label beside ``near``, optionally linked by a dotted line to ``to``.
+
+    Parameters
+    ----------
+    side : str | None
+        ``"above"``, ``"below"``, ``"left"`` or ``"right"`` to put the box
+        there; ``None`` lets it go wherever there is room.
+
+    Raises
+    ------
+    ValueError
+        For no text, or an unknown side.
+    """
+    if side is not None and side not in CALLOUT_SIDES:
+        raise ValueError(f"side must be one of {CALLOUT_SIDES}, got {side!r}.")
     if not text:
         raise ValueError("A callout needs text.")
     (place,) = _identifiers([near])
     target = None if to is None else _identifiers([to])[0]
-    return Callout(text, place, target, arrow)
+    return Callout(text, place, target, arrow, side)
 
 
 def brace(*objects: Any, label: str | None = None, side: str = "below") -> Brace:

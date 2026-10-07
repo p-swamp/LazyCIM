@@ -58,6 +58,9 @@ class LabelRequest:
         Higher is placed first and so gets the better spot.
     kind : str
         ``"annotation"`` labels are never dropped.
+    directions : tuple[tuple[int, int], ...] | None
+        Confine the label to these directions from the anchor, for example
+        ``((0, 1),)`` for straight above; ``None`` to try all eight.
     """
 
     id: str
@@ -70,6 +73,7 @@ class LabelRequest:
     color: str = "#000000"
     bold: bool = False
     boxed: bool = False
+    directions: tuple[tuple[int, int], ...] | None = None
 
 
 @dataclass
@@ -244,7 +248,7 @@ def _best_spot(
     for ring in range(rings):
         if first_free is not None and ring > first_free + _LOOKAHEAD:
             break
-        for order, direction in enumerate(_DIRECTIONS):
+        for order, direction in enumerate(request.directions or _DIRECTIONS):
             text = _candidate(request, ring, direction)
             box = _padded(text.bbox())
             if (

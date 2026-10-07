@@ -244,3 +244,17 @@ def test_a_brace_goes_above_or_below(side):
 def test_a_brace_cannot_go_sideways():
     with pytest.raises(ValueError, match="side"):
         overlay.brace("A", side="left")
+
+
+@pytest.mark.parametrize("side", ["above", "below", "left", "right"])
+def test_a_callout_can_be_asked_to_sit_on_a_side(side):
+    assert overlay.callout("X", near="A", side=side).side == side
+
+
+def test_a_callout_goes_anywhere_by_default():
+    assert overlay.callout("X", near="A").side is None
+
+
+def test_a_callout_cannot_sit_on_a_diagonal():
+    with pytest.raises(ValueError, match="side"):
+        overlay.callout("X", near="A", side="northeast")

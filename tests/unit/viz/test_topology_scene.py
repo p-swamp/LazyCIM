@@ -1072,3 +1072,17 @@ def test_a_brace_of_things_not_drawn_is_dropped(small_grid, layout):
     scene = build(small_grid, layout, overlays=[overlay.brace("nowhere")])
 
     assert scene.of_kind("brace", "brace_label") == []
+
+
+@pytest.mark.parametrize(
+    ("side", "axis", "sign"),
+    [("above", 1, 1), ("below", 1, -1), ("left", 0, -1), ("right", 0, 1)],
+)
+def test_a_callout_sits_on_the_side_asked_for(small_grid, layout, side, axis, sign):
+    scene = build(
+        small_grid, layout, overlays=[overlay.callout("X", near="D", side=side)]
+    )
+    nodes = by_id(scene, "node", Marker)
+
+    (note,) = scene.of_kind("callout")
+    assert sign * (note.position[axis] - nodes["D"].position[axis]) > 0
