@@ -73,6 +73,12 @@ markdown_extensions:
   - pymdownx.snippets
   - pymdownx.superfences:
       custom_fences:
+        # Runs a block marked exec="on" and shows what it prints; every other
+        # python block is highlighted as usual.
+        - name: python
+          class: python
+          validator: !!python/name:markdown_exec.validator
+          format: !!python/name:markdown_exec.formatter
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format

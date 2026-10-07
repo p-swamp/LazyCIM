@@ -13,7 +13,7 @@ pip install 'LazyCIM[viz]'
 Without it, `import lazycim.viz` still works, and asking for something that
 needs the extra says what to install.
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 from lazycim import F, L
 from lazycim.demo import load_toy
 from lazycim.viz import draw_topology
@@ -23,17 +23,19 @@ repo = load_toy()
 
 ## A first figure
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 figure = draw_topology(repo, title="Toy grid")
 
 assert len(figure.graph.nodes) == 4
 assert len(figure.graph.branches) == 3
+
+print(figure.to_svg())  # puts the figure on this page
 ```
 
 `draw_topology` returns a `Figure`. In a notebook it shows itself; to write it
 to disk, pick the format with the extension:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 import tempfile
 from pathlib import Path
 
@@ -47,6 +49,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert png.read_bytes().startswith(b"\x89PNG")
 ```
 
+`to_svg()` returns the same drawing as markup, which is how the figures on this
+page are made: each example below runs when the documentation is built, and the
+figure under it is what its code produced.
+
 PDF and SVG are written without timestamps, so saving the same figure twice
 gives identical files and a figure under version control does not churn.
 
@@ -57,7 +63,7 @@ between them, and the loads, generators and shunts attached to nodes. It has no
 reference to the repository, so you can inspect it, select from it and test it
 without drawing anything.
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 from lazycim.viz import GridGraph
 
 graph = GridGraph.from_repository(repo)
@@ -94,12 +100,13 @@ above.
 Four ways to pick part of a grid, which combine with `&` (both), `|` (either)
 and `-` (the first without the second):
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 from lazycim.viz import select
 
 # Everything within one line of a node.
 figure = draw_topology(repo, select=select.around("CN-3", hops=1))
 assert set(figure.graph.nodes) == {"CN-1", "CN-3", "CN-4"}
+print(figure.to_svg())
 
 # Inside containers: substations, voltage levels, regions.
 # select.containers("SUB-NORTH")
@@ -117,7 +124,7 @@ assert len(figure.graph.nodes) == 4
 Objects can be given as mRIDs, as repository objects, or as a query. A query
 stands for everything it matches, plus whatever connects those objects:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 tie = repo.query(L.ACLineSegments).where(F.name == "SOUTH-TIE-LINE")
 
 figure = draw_topology(repo, subset=tie)
@@ -126,14 +133,14 @@ assert set(figure.graph.nodes) == {"CN-3", "CN-4"}
 
 Every query has a shortcut for that:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 figure = tie.draw(title="The tie line")
 assert set(figure.graph.nodes) == {"CN-3", "CN-4"}
 ```
 
 An empty selection is an error rather than an empty page:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 try:
     draw_topology(repo, select=select.containers("nowhere"))
 except ValueError as error:
@@ -154,9 +161,17 @@ seed gives the same picture.
 | `"radial"` | rings around a root, a sector per subtree | radial distribution grids |
 | `"layered"` | one row per voltage, highest on top | a clear voltage hierarchy |
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 radial = draw_topology(repo, layout_method="radial", root="CN-1", seed=3)
 assert radial.layout["CN-1"] == (0.0, 0.0)
+
+print('<div style="display: flex; flex-wrap: wrap; gap: 1rem">')
+for method in ("stress", "radial", "layered"):
+    shown = draw_topology(
+        repo, layout_method=method, root="CN-1", title=method, legend=False
+    )
+    print(shown.to_svg())
+print("</div>")
 ```
 
 ### Keeping a layout
@@ -165,7 +180,7 @@ A layout is a mapping from mRID to position, and saves as a small JSON sidecar.
 Tune a few nodes by hand, save it, and every later figure keeps them where you
 put them. Nodes the sidecar lacks are placed around the ones it has.
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 figure = draw_topology(repo)
 figure.layout.update({"CN-1": (0, 0), "CN-2": (4, 0)})
 
@@ -199,7 +214,7 @@ is keyed by mRID, it still applies to a different selection of the same grid.
 Text, lines and markers are sized in points at the *printed* size, so a 7 pt label is
 7 pt on the page. The height follows the shape of the drawing, within limits.
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 figure = draw_topology(repo, style="ieee_2col")
 
 assert round(figure.scene.width / 72 * 25.4, 1) == 181.9
@@ -210,16 +225,18 @@ blindness, by voltage band rather than by rank: a 420 kV line is the same colour
 in every figure. `grayscale=True` separates the bands by dash pattern and node
 marker as well as by shade, so the figure survives a black-and-white printer:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 gray = draw_topology(repo, grayscale=True)
 
 lines = gray.scene.of_kind("branch")
 assert all(line.color[1:3] == line.color[3:5] == line.color[5:7] for line in lines)
+
+print(gray.to_svg())
 ```
 
 Adjust a preset with `with_`:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 from lazycim.viz import Style
 
 wide = Style().with_(width_in=5.0, font_size=8.0)
@@ -232,7 +249,7 @@ assert figure.scene.width == 360.0
 Overlays are plain values you pass as `overlays=[...]`. They identify elements by
 mRID, or by repository object.
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 from lazycim.viz import overlay
 
 loading = overlay.values(
@@ -254,6 +271,8 @@ figure = draw_topology(
 assert len(figure.scene.of_kind("annotation")) == 1
 assert len(figure.scene.of_kind("highlight")) == 1
 assert len(figure.scene.of_kind("mark")) == 1
+
+print(figure.to_svg())
 ```
 
 Values are coloured with a perceptually uniform, colour-blind-safe map
@@ -264,7 +283,7 @@ kind only.
 A dict cannot be keyed by repository objects, which are not hashable, so give
 pairs instead:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 line = repo.query(L.ACLineSegments).first()
 
 by_object = overlay.values([(line, 0.7)])
@@ -278,7 +297,7 @@ highest-voltage node. Labels never overlap each other, the markers or, where it
 can help it, the lines. One that finds no room nearby is left out of the figure
 rather than drawn over something, and counted:
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 figure = draw_topology(repo, labels="auto")
 
 assert isinstance(figure.scene.meta["dropped_labels"], list)
@@ -304,7 +323,7 @@ Two defaults keep a bus-branch figure readable:
 The figure is built from plain data, so you can check it without looking at
 pixels. `figure.scene` is a list of primitives in page coordinates (points):
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 from lazycim.viz.scene import Marker, Polyline
 
 figure = draw_topology(repo)
