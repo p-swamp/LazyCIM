@@ -21,6 +21,7 @@ NAMES = [
     "series_compensator",
     "load",
     "generator",
+    "generator_ac",
     "shunt",
     "fault",
     "outage",
@@ -59,7 +60,7 @@ def test_every_symbol_has_something_to_draw(name):
     assert get_symbol("iec", name).shapes
 
 
-@pytest.mark.parametrize("name", ["load", "generator", "shunt"])
+@pytest.mark.parametrize("name", ["load", "generator", "generator_ac", "shunt"])
 def test_attachment_symbols_connect_at_the_top(name):
     """The renderer turns local +y toward the node, so that is where the lead is."""
     top = max(points_of(get_symbol("iec", name)), key=lambda p: p[1])
