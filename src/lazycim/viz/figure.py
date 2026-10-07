@@ -51,12 +51,14 @@ class Figure:
         dpi: int | None = None,
         transparent: bool = False,
     ) -> Path:
-        """Write the figure; the extension picks PDF, SVG or PNG.
+        """Write the figure; the extension picks the format.
 
         Parameters
         ----------
         path : str | Path
-            Where to write, ending in ``.pdf``, ``.svg`` or ``.png``.
+            Where to write: ``.pdf``, ``.svg`` or ``.png`` (matplotlib),
+            ``.tex`` (a standalone LaTeX document) or ``.tikz`` (the bare
+            TikZ picture).
         dpi : int | None
             Resolution of a PNG; the style's ``dpi`` when ``None``. PDF and SVG
             are vector and ignore it.
@@ -68,9 +70,30 @@ class Figure:
         Path
             The file written.
         """
+        target = Path(path)
+        extension = target.suffix.lower()
+        if extension in (".tex", ".tikz"):
+            text = self.to_tikz(standalone=extension == ".tex")
+            target.write_bytes(text.encode("utf-8"))
+            return target
+
         from lazycim.viz.render.mpl import save_scene
 
         return save_scene(self.scene, path, dpi=dpi, transparent=transparent)
+
+    def to_tikz(self, *, standalone: bool = False) -> str:
+        r"""The drawing as TikZ, for a LaTeX document.
+
+        Parameters
+        ----------
+        standalone : bool
+            A complete document that compiles on its own. Otherwise the bare
+            ``tikzpicture``, which needs ``\usepackage{tikz}`` and
+            ``\usetikzlibrary{shapes.geometric}``.
+        """
+        from lazycim.viz.render.tikz import scene_to_tikz
+
+        return scene_to_tikz(self.scene, standalone=standalone)
 
     def to_matplotlib(self) -> MplFigure:
         """The drawing as a matplotlib figure, for further adjustment."""
