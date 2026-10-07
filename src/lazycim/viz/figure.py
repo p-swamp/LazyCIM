@@ -14,8 +14,12 @@ from lazycim.viz.scene import Scene
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure as MplFigure
+    from plotly.graph_objects import Figure as PlotlyFigure
 
 __all__ = ["Figure"]
+
+#: Every file extension :meth:`Figure.save` writes.
+FORMATS: tuple[str, ...] = (".html", ".pdf", ".png", ".svg", ".tex", ".tikz")
 
 
 class Figure:
@@ -57,8 +61,8 @@ class Figure:
         ----------
         path : str | Path
             Where to write: ``.pdf``, ``.svg`` or ``.png`` (matplotlib),
-            ``.tex`` (a standalone LaTeX document) or ``.tikz`` (the bare
-            TikZ picture).
+            ``.tex`` (a standalone LaTeX document), ``.tikz`` (the bare TikZ
+            picture) or ``.html`` (interactive Plotly).
         dpi : int | None
             Resolution of a PNG; the style's ``dpi`` when ``None``. PDF and SVG
             are vector and ignore it.
@@ -72,6 +76,17 @@ class Figure:
         """
         target = Path(path)
         extension = target.suffix.lower()
+        if not extension:
+            raise ValueError(
+                f"{target} has no file extension; use one of {', '.join(FORMATS)}."
+            )
+        if extension not in FORMATS:
+            raise ValueError(
+                f"Cannot write {extension} files; use one of {', '.join(FORMATS)}."
+            )
+        if extension == ".html":
+            self.to_plotly().write_html(target, include_plotlyjs="cdn")
+            return target
         if extension in (".tex", ".tikz"):
             text = self.to_tikz(standalone=extension == ".tex")
             target.write_bytes(text.encode("utf-8"))
@@ -80,6 +95,16 @@ class Figure:
         from lazycim.viz.render.mpl import save_scene
 
         return save_scene(self.scene, path, dpi=dpi, transparent=transparent)
+
+    def to_plotly(self) -> PlotlyFigure:
+        """The drawing as an interactive Plotly figure.
+
+        Pan and zoom, and hover for the mRID, name, voltage and any values
+        drawn on a node or branch. For exploring, not editing.
+        """
+        from lazycim.viz.render.plotly import scene_to_plotly
+
+        return scene_to_plotly(self.scene, self.graph)
 
     def to_tikz(self, *, standalone: bool = False) -> str:
         r"""The drawing as TikZ, for a LaTeX document.

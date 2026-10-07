@@ -246,3 +246,21 @@ def test_an_annotation_looks_further_out_than_a_plain_label_would():
 
     assert [t.id for t in result.texts] == ["note"]
     assert result.leaders
+
+
+def test_a_colour_bar_gives_the_colour_at_a_fraction_of_its_length():
+    from lazycim.viz.scene import Colorbar
+
+    bar = Colorbar((0, 0), 10.0, 5.0, "cividis", 0.0, 1.0)
+
+    assert bar.color_at(0.0) != bar.color_at(1.0)
+    assert bar.color_at(0.5).startswith("#") and len(bar.color_at(0.5)) == 7
+
+
+def test_a_grayscale_colour_bar_runs_from_light_to_dark():
+    from lazycim.viz.scene import Colorbar
+
+    bar = Colorbar((0, 0), 10.0, 5.0, "cividis", 0.0, 1.0, grayscale=True)
+
+    assert bar.color_at(0.0) == "#d9d9d9"
+    assert bar.color_at(1.0) == "#0d0d0d"

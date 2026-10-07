@@ -228,7 +228,7 @@ class _Writer:
         step = bar.width / _BAR_SLICES
         for index in range(_BAR_SLICES):
             fraction = (index + 0.5) / _BAR_SLICES
-            color = self.color(_ramp(bar, fraction))
+            color = self.color(bar.color_at(fraction))
             left = x0 + index * step
             # A touch of overlap hides hairline gaps between slices.
             self.emit(
@@ -258,17 +258,6 @@ class _Writer:
 
 def _tick(value: float) -> str:
     return f"{value:.3g}"
-
-
-def _ramp(bar: Colorbar, fraction: float) -> str:
-    """The colour a colour bar shows at a fraction of its length."""
-    if bar.grayscale:
-        shade = round(255 * (0.85 - 0.8 * fraction))
-        return f"#{shade:02x}{shade:02x}{shade:02x}"
-
-    import matplotlib
-
-    return matplotlib.colors.to_hex(matplotlib.colormaps[bar.cmap](fraction))
 
 
 def scene_to_tikz(scene: Scene, *, standalone: bool = False) -> str:
