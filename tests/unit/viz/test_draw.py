@@ -222,3 +222,89 @@ def test_open_switches_do_not_pull_on_the_layout(small_grid):
     shown = draw_topology(small_grid, seed=1, switches=True)
 
     assert set(hidden.layout.positions) < set(shown.layout.positions)
+
+
+# ======================================================
+# Geographic layout
+# ======================================================
+
+
+def test_a_geographic_layout_uses_the_coordinates_in_the_model(located_repository):
+    figure = draw_topology(
+        located_repository, layout_method="geographic", level="substation"
+    )
+
+    assert figure.layout.coordinate_system == "geographic"
+    assert figure.layout["S1"][0] > figure.layout["S2"][0]
+
+
+def test_a_bent_line_is_drawn_with_its_bend(located_repository):
+    figure = draw_topology(located_repository, layout_method="geographic")
+
+    line = next(
+        p
+        for p in figure.scene.of_kind("branch")
+        if p.id == "L12" and isinstance(p, Polyline)
+    )
+    assert len(line.points) == 3
+
+
+def test_a_geographic_layout_keeps_the_true_proportions(located_repository):
+    figure = draw_topology(
+        located_repository, layout_method="geographic", level="substation"
+    )
+    nodes = {m.id: m for m in figure.scene.of_type(Marker) if m.kind == "node"}
+
+    dx = nodes["S1"].position[0] - nodes["S2"].position[0]
+    dy = nodes["S3"].position[1] - nodes["S1"].position[1]
+    assert dx / dy == pytest.approx(5.43 * 0.4775 / 3.52, rel=0.02)
+
+
+def test_the_projection_can_be_chosen(located_repository):
+    plain = draw_topology(
+        located_repository, layout_method="geographic", level="substation"
+    )
+    mercator = draw_topology(
+        located_repository,
+        layout_method="geographic",
+        projection="mercator",
+        level="substation",
+    )
+
+    assert plain.layout.positions != mercator.layout.positions
+
+
+def test_nodes_without_coordinates_are_placed_among_those_with(located_repository):
+    graph = located_repository.db.graph
+    for triple in [t for t in graph if "S3" in str(t[0]) and "LOC" in str(t[0])]:
+        graph.remove(triple)
+    for triple in [t for t in graph if "PT-S3" in str(t[0])]:
+        graph.remove(triple)
+
+    figure = draw_topology(
+        located_repository, layout_method="geographic", level="substation"
+    )
+
+    assert set(figure.layout.positions) == {"S1", "S2", "S3"}
+    assert figure.layout.coordinate_system == "geographic"
+
+
+def test_a_layout_and_a_geographic_method_cannot_both_be_given(located_repository):
+    with pytest.raises(ValueError, match="layout"):
+        draw_topology(
+            located_repository,
+            layout_method="geographic",
+            layout=Layout({"TN1": (0, 0)}),
+        )
+
+
+def test_a_model_with_no_coordinates_falls_back_to_an_automatic_layout(mini_repository):
+    figure = draw_topology(mini_repository, layout_method="geographic")
+
+    assert figure.layout.coordinate_system == "abstract"
+    assert len(figure.layout) == len(figure.graph.nodes)
+
+
+def test_a_geographic_layout_needs_the_repository(small_grid):
+    with pytest.raises(ValueError, match="repository"):
+        draw_topology(small_grid, layout_method="geographic")
