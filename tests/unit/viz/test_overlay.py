@@ -172,3 +172,7 @@ def test_an_unknown_mark_is_refused():
 def test_overlays_are_immutable():
     with pytest.raises(AttributeError):
         overlay.highlight("A").ids = ("B",)
+
+
+def test_a_value_that_reads_as_not_a_number_is_skipped():
+    assert overlay.values({"A": 1.0, "B": "nan"}).data == {"A": 1.0}

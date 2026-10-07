@@ -241,3 +241,8 @@ def test_applying_a_selection_returns_the_subgraph(small_grid):
 def test_combining_with_something_else_is_refused(small_grid):
     with pytest.raises(TypeError):
         select.containers("s1") & {"A"}
+
+
+def test_something_that_cannot_be_identified_is_refused():
+    with pytest.raises(TypeError, match="Cannot tell which object"):
+        select.containers(object())

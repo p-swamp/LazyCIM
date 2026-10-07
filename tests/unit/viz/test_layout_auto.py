@@ -305,3 +305,57 @@ def test_positions_for_nodes_not_in_the_graph_are_dropped(small_grid):
     done = complete_layout(small_grid, Layout({"ghost": (1, 1), "A": (0, 0)}))
 
     assert "ghost" not in done
+
+
+# ======================================================
+# Corners
+# ======================================================
+
+
+def test_an_island_with_nothing_placed_goes_beside_the_placed_part():
+    left = chain("a", "b", "c")
+    right = chain("x", "y", "z")
+    graph = GridGraph(
+        "topological_node",
+        {**left.nodes, **right.nodes},
+        {**left.branches, **right.branches},
+        {},
+    )
+    given = Layout({"a": (0, 0), "b": (2, 0), "c": (4, 0)})
+
+    done = complete_layout(graph, given)
+
+    assert set(done.positions) == set("abcxyz")
+    assert min(done[n][0] for n in "xyz") > max(done[n][0] for n in "abc")
+    assert done["a"] == (0.0, 0.0)
+
+
+def test_a_radial_root_in_one_island_leaves_the_others_to_choose():
+    left = star("hub", "a", "b", "c")
+    other = star("core", "p", "q", "r")
+    graph = GridGraph(
+        "topological_node",
+        {**left.nodes, **other.nodes},
+        {**left.branches, **other.branches},
+        {},
+    )
+
+    layout = auto_layout(graph, "radial", root="hub")
+
+    assert layout["hub"] == (0.0, 0.0)
+    assert set(layout.positions) == set(graph.nodes)
+
+
+def test_a_three_winding_junction_sits_among_its_windings_when_layered():
+    winding = GridBranch("T", "T", "transformer", "PowerTransformer", ("A", "B", "C"))
+    nodes = {
+        "A": GridNode("A", "A", "topological_node", 420),
+        "B": GridNode("B", "B", "topological_node", 132),
+        "C": GridNode("C", "C", "topological_node", 22),
+    }
+    graph = GridGraph("topological_node", nodes, {"T": winding}, {})
+
+    layout = auto_layout(graph, "layered")
+
+    ys = [layout[n][1] for n in "ABC"]
+    assert min(ys) <= layout["T"][1] <= max(ys)

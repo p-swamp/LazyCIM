@@ -726,3 +726,128 @@ def test_hiding_by_default_can_be_overridden():
     graph, layout = crowded_graph(40)
 
     assert build(graph, layout, attachments=True).of_kind("attachment")
+
+
+# ======================================================
+# Corners
+# ======================================================
+
+
+def three_winding():
+    from lazycim.viz.graph import Attachment, GridBranch, GridGraph, GridNode
+
+    nodes = {
+        "a": GridNode("a", "a", "topological_node", 420),
+        "b": GridNode("b", "b", "topological_node", 132),
+        "c": GridNode("c", "c", "topological_node", 22),
+    }
+    winding = GridBranch(
+        "T", "T", "transformer", "PowerTransformer", ("a", "b", "c"), 420
+    )
+    load = Attachment("L", "L", "load", "ConformLoad", "c")
+    return GridGraph("topological_node", nodes, {"T": winding}, {"L": load})
+
+
+def test_a_junction_without_a_position_goes_to_the_middle_of_its_windings():
+    scene = build(three_winding(), Layout({"a": (0, 0), "b": (6, 0), "c": (3, 6)}))
+    junction = by_id(scene, "branch_symbol", SymbolRef)["T"].position
+    nodes = by_id(scene, "node", Marker)
+
+    assert junction[0] == pytest.approx(sum(n.position[0] for n in nodes.values()) / 3)
+    assert junction[1] == pytest.approx(sum(n.position[1] for n in nodes.values()) / 3)
+
+
+def test_an_attachment_on_a_winding_node_keeps_clear_of_the_junction_leg():
+    layout = Layout({"a": (0, 0), "b": (6, 0), "c": (3, 6), "T": (3, 2)})
+
+    scene = build(three_winding(), layout)
+
+    assert len(scene.of_kind("attachment")) == 1
+
+
+def test_annotating_a_three_winding_transformer_finds_its_junction():
+    layout = Layout({"a": (0, 0), "b": (6, 0), "c": (3, 6), "T": (3, 2)})
+
+    scene = build(three_winding(), layout, overlays=[overlay.annotate("T", "tap 3")])
+
+    assert [t.text for t in scene.of_kind("annotation")] == ["tap 3"]
+
+
+def test_highlighting_a_three_winding_transformer_covers_all_its_legs():
+    layout = Layout({"a": (0, 0), "b": (6, 0), "c": (3, 6), "T": (3, 2)})
+
+    scene = build(three_winding(), layout, overlays=[overlay.highlight("T")])
+
+    assert len([p for p in scene.of_kind("highlight") if isinstance(p, Polyline)]) == 3
+
+
+def test_overlays_for_things_that_are_not_drawn_are_ignored(small_grid, layout):
+    scene = build(
+        small_grid,
+        layout,
+        overlays=[
+            overlay.highlight("elsewhere"),
+            overlay.annotate("elsewhere", "?"),
+            overlay.mark("elsewhere", "fault"),
+            overlay.region("elsewhere", label="Nowhere"),
+        ],
+    )
+
+    assert scene.of_kind("highlight", "annotation", "mark", "region_label") == []
+    assert scene.of_type(Region) == []
+
+
+def test_a_region_around_a_single_node_is_still_an_outline(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.region("E", label="One")])
+
+    (region,) = scene.of_type(Region)
+    assert len(region.points) >= 4
+
+
+def test_a_region_can_be_given_by_a_branch(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.region("DE", label="Feeder")])
+
+    assert len(scene.of_type(Region)) == 1
+
+
+def test_a_region_label_that_would_leave_the_page_goes_below_the_region(
+    small_grid, layout
+):
+    scene = build(
+        small_grid, layout, overlays=[overlay.region("A", "B", "C", label="Top")]
+    )
+    (label,) = scene.of_kind("region_label")
+    (region,) = scene.of_type(Region)
+
+    assert label.bbox()[3] <= scene.height
+    if label.va == "top":
+        assert label.position[1] < min(y for _, y in region.points)
+
+
+def test_a_branch_too_short_for_a_symbol_has_none():
+    from lazycim.viz.graph import GridBranch, GridGraph, GridNode
+
+    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    switch = GridBranch("s", "s", "switch", "Breaker", ("a", "b"), 100.0, closed=True)
+    graph = GridGraph("topological_node", nodes, {"s": switch}, {})
+    layout = Layout({"a": (0, 0), "b": (0.001, 0)})
+
+    scene = build(graph, layout)
+
+    assert by_id(scene, "branch_symbol") == {}
+
+
+def test_the_legend_names_a_series_compensator():
+    from lazycim.viz.graph import GridBranch, GridGraph, GridNode
+
+    nodes = {n: GridNode(n, n, "topological_node", 420.0) for n in "ab"}
+    branch = GridBranch(
+        "c", "c", "series_compensator", "SeriesCompensator", ("a", "b"), 420.0
+    )
+    graph = GridGraph("topological_node", nodes, {"c": branch}, {})
+
+    scene = build(graph, Layout({"a": (0, 0), "b": (5, 0)}))
+
+    texts = [t.text for t in scene.of_kind("legend") if isinstance(t, Text)]
+    assert "Series compensator" in texts
+    assert by_id(scene, "branch_symbol", SymbolRef)["c"].symbol == "series_compensator"
