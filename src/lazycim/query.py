@@ -52,6 +52,19 @@ class _CompiledPlan:
 
 
 @dataclass(frozen=True)
+class _CollectionOrigin:
+    """The owned collection a query was filtered from, e.g. ``analog.AnalogValues``.
+
+    The query itself runs over the collection's element URIs; this is kept only
+    so that methods users attached with `repo.extend` still resolve on it.
+    """
+
+    owner_uri: str
+    field_name: str
+    owner_class: str | None
+
+
+@dataclass(frozen=True)
 class CIMQuery:
     """An immutable query rooted in CIM resource URIs or an RDF class type."""
 
@@ -61,10 +74,15 @@ class CIMQuery:
     expressions: tuple[_ScopedExpression, ...] = ()
     root_class: str | None = None
     root_namespace: str | None = None
+    _origin: _CollectionOrigin | None = None
 
-    def __getattr__(self, name: str) -> CIMQuery:
+    def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
+        if name in self.repository._extensions.names:
+            from lazycim.extensions import bind_query
+
+            return bind_query(self, name)
         return replace(self, traversal=(*self.traversal, name))
 
     def where(self, expression: Expression) -> CIMQuery:

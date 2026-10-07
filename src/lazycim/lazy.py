@@ -165,11 +165,29 @@ class LazyList:
     def __len__(self) -> int:
         return len(self._uris)
 
+    def __getattr__(self, name: str) -> Any:
+        # Only reached for names the class does not define: the methods users
+        # attached with `repo.extend`, resolved for this collection's class.
+        repo = self.__dict__.get("_repo")
+        if name.startswith("_") or repo is None or name not in repo._extensions.names:
+            raise AttributeError(f"'LazyList' object has no attribute {name!r}")
+
+        from lazycim.extensions import bind_lazy_list
+
+        return bind_lazy_list(self, name)
+
     def where(self, expression):
         """Create a lazy query over this collection without loading its elements."""
-        from lazycim.query import CIMQuery
+        from lazycim.query import CIMQuery, _CollectionOrigin
 
-        return CIMQuery(self._repo, tuple(self._uris)).where(expression)
+        origin = None
+        if self._owner_uri is not None and self._field_name is not None:
+            # Remembered so user methods (`repo.extend`) still resolve on the
+            # filtered query; the query itself runs over `_uris` as before.
+            origin = _CollectionOrigin(
+                self._owner_uri, self._field_name, self._owner_class
+            )
+        return CIMQuery(self._repo, tuple(self._uris), _origin=origin).where(expression)
 
     def __call__(self) -> list[DynamicCIMObject]:
         """Convert the entire lazy sequence into a fully resolved Python list."""

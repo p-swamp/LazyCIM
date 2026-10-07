@@ -72,6 +72,7 @@ CIM100 = "http://iec.ch/TC57/CIM100#"
 XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 XSD_FLOAT = "http://www.w3.org/2001/XMLSchema#float"
 XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
+XSD_DATETIME = "http://www.w3.org/2001/XMLSchema#dateTime"
 
 #: How to fill the cache without running any of this.
 _PREWARM_HINT = "Run 'python -m lazycim.demo' once while online to fill the cache."
@@ -365,6 +366,29 @@ def _toy_ontology_triples() -> list[tuple[str, str, str]]:
         f"{c}ConductingEquipment.BaseVoltage",
         f"{c}ConductingEquipment",
         f"{c}BaseVoltage",
+    )
+
+    # Measurements, as the Operation profile declares them. The toy model has
+    # no instances of these: they are for examples that create Analogs, and
+    # for readings kept outside the graph (see the "Data outside the graph"
+    # guide).
+    triples += _subclass_chain(
+        [f"{c}Analog", f"{c}Measurement", f"{c}IdentifiedObject"]
+    )
+    triples += _subclass_chain(
+        [f"{c}AnalogValue", f"{c}MeasurementValue", f"{c}IdentifiedObject"]
+    )
+    triples += _property(
+        f"{c}Measurement.Terminal", f"{c}Measurement", f"{c}ACDCTerminal"
+    )
+    triples += _property(
+        f"{c}ACDCTerminal.Measurements", f"{c}ACDCTerminal", f"{c}Measurement"
+    )
+    triples += _property(f"{c}AnalogValue.Analog", f"{c}AnalogValue", f"{c}Analog")
+    triples += _property(f"{c}Analog.AnalogValues", f"{c}Analog", f"{c}AnalogValue")
+    triples += _property(f"{c}AnalogValue.value", f"{c}AnalogValue", XSD_FLOAT)
+    triples += _property(
+        f"{c}MeasurementValue.timeStamp", f"{c}MeasurementValue", XSD_DATETIME
     )
 
     return triples
