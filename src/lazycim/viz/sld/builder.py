@@ -432,12 +432,8 @@ class _SldBuilder(_Builder):
         if len(members) > 1:
             text = Text(
                 (
-                    centre[0]
-                    + out[0] * (size / 2 + 4)
-                    + (size / 2 + 3) * (out[1] != 0),
-                    centre[1]
-                    + out[1] * (size / 2 + 4)
-                    + (size / 2 + 3) * (out[0] != 0),
+                    centre[0] + out[0] * (size / 2 + style.font_size * 0.5),
+                    centre[1] + out[1] * (size / 2 + style.font_size * 0.5),
                 ),
                 f"×{len(members)}",  # noqa: RUF001 - a multiplication sign, on purpose
                 style.font_size * 0.8,
