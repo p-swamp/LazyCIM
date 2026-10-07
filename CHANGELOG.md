@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.3](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.2...lazycim-v0.1.3) (2026-10-07)
+
+
+### Features
+
+* integrating cim and timeseries services ([#3](https://github.com/p-swamp/LazyCIM/issues/3)) ([bd5cf66](https://github.com/p-swamp/LazyCIM/commit/bd5cf66890b2d60f677b2bbbfc3b1cb69cd63784))
+
+
+### Bug Fixes
+
+* trigger a release ([9462844](https://github.com/p-swamp/LazyCIM/commit/946284446653a9bc0cec1f435c1958f2ae4a6292))
+
 ## [0.1.2](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.1...lazycim-v0.1.2) (2026-10-06)
 
 
