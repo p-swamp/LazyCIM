@@ -44,7 +44,14 @@ viz = [
     "plotly>=5.18",
 ]
 
-docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.27"]
+# markdown-exec runs the drawing guide's code at build time, so its figures are
+# the ones the code really produces; that needs the viz extra too.
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.27",
+    "markdown-exec>=1.9",
+    "LazyCIM[viz]",
+]
 
 tests = [
     "pytest>=8.3.0",
