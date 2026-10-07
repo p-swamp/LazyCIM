@@ -133,10 +133,12 @@ def complete_layout(
     simple = _simple(graph)
     known = {k: v for k, v in layout.positions.items() if k in simple}
     waypoints = {k: list(v) for k, v in layout.waypoints.items() if k in graph.branches}
+    bars = {k: v for k, v in layout.bars.items() if k in simple}
     if not known:
         fresh = auto_layout(graph, method, seed=seed)
         fresh.waypoints = waypoints
         fresh.coordinate_system = layout.coordinate_system
+        fresh.bars = bars
         return fresh
 
     rng = np.random.default_rng(seed)
@@ -164,7 +166,7 @@ def complete_layout(
         for key, (x, y) in placed.positions.items():
             positions[key] = (right + (x - left) * unit, y * unit)
 
-    return Layout(positions, waypoints, layout.coordinate_system)
+    return Layout(positions, waypoints, layout.coordinate_system, bars)
 
 
 # ======================================================

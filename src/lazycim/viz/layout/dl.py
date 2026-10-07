@@ -193,6 +193,7 @@ def dl_layout(
         return (point[0], sign * point[1] + 0.0)
 
     anchors: dict[str, Point] = {}
+    bars: dict[str, tuple[str, float]] = {}
     for node_id in graph.nodes:
         points = _anchor(graph, objects, node_id)
         if points:
@@ -202,6 +203,12 @@ def dl_layout(
                     sum(y for _, y in points) / len(points),
                 )
             )
+        own = objects.get(node_id)
+        if own and len(own) > 1:
+            width = max(x for x, _ in own) - min(x for x, _ in own)
+            height = max(y for _, y in own) - min(y for _, y in own)
+            if max(width, height) > 0:
+                bars[node_id] = ("h", width) if width >= height else ("v", height)
     positions = spread_shared(graph, anchors)
 
     waypoints = {
@@ -209,4 +216,4 @@ def dl_layout(
         for branch_id in graph.branches
         if len(objects.get(branch_id, ())) > 2
     }
-    return Layout(positions, waypoints, "diagram")
+    return Layout(positions, waypoints, "diagram", bars)

@@ -161,3 +161,60 @@ def test_a_sidecar_with_no_waypoints_or_system_loads_with_defaults(tmp_path):
 
     assert loaded.waypoints == {}
     assert loaded.coordinate_system == "abstract"
+
+
+# ======================================================
+# Bars
+# ======================================================
+
+
+def test_a_bar_has_an_orientation_and_a_length():
+    layout = Layout({"a": (0, 0)}, bars={"a": ("h", 40)})
+
+    assert layout.bars == {"a": ("h", 40.0)}
+
+
+@pytest.mark.parametrize("orientation", ["x", "horizontal", ""])
+def test_an_unknown_orientation_is_refused(orientation):
+    with pytest.raises(ValueError, match="orientation"):
+        Layout({"a": (0, 0)}, bars={"a": (orientation, 10)})
+
+
+@pytest.mark.parametrize("length", [0, -5])
+def test_a_bar_must_have_a_positive_length(length):
+    with pytest.raises(ValueError, match="length"):
+        Layout({"a": (0, 0)}, bars={"a": ("v", length)})
+
+
+def test_bars_survive_the_sidecar(tmp_path):
+    layout = Layout({"a": (1, 2)}, bars={"a": ("v", 30.5)})
+
+    layout.save(tmp_path / "x.json")
+
+    assert Layout.load(tmp_path / "x.json").bars == {"a": ("v", 30.5)}
+
+
+def test_a_sidecar_without_bars_loads_with_none(tmp_path):
+    Layout({"a": (1, 2)}).save(tmp_path / "x.json")
+
+    assert Layout.load(tmp_path / "x.json").bars == {}
+
+
+def test_restricting_keeps_the_bars_of_the_nodes_kept():
+    layout = Layout({"a": (0, 0), "b": (1, 1)}, bars={"a": ("h", 4), "b": ("v", 6)})
+
+    assert layout.restricted(["b"]).bars == {"b": ("v", 6.0)}
+
+
+def test_copying_does_not_share_bars():
+    layout = Layout({"a": (0, 0)}, bars={"a": ("h", 4)})
+    clone = layout.copy()
+    clone.bars["a"] = ("v", 9.0)
+
+    assert layout.bars["a"] == ("h", 4.0)
+
+
+def test_bounds_reach_the_ends_of_the_bars():
+    layout = Layout({"a": (0, 0), "b": (10, 0)}, bars={"a": ("h", 8), "b": ("v", 6)})
+
+    assert layout.bounds() == (-4.0, -3.0, 10.0, 3.0)

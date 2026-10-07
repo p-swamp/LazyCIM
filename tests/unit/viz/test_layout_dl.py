@@ -143,3 +143,22 @@ def test_a_model_without_diagrams_gives_an_empty_layout(mini_repository):
     graph = GridGraph.from_repository(mini_repository)
 
     assert len(dl_layout(mini_repository, graph)) == 0
+
+
+# ======================================================
+# Busbars
+# ======================================================
+
+
+def test_a_node_drawn_as_a_line_keeps_its_orientation_and_length(diagram_repository):
+    graph = GridGraph.from_repository(diagram_repository, level="connectivity_node")
+
+    layout = dl_layout(diagram_repository, graph, "Station 1")
+
+    assert layout.bars == {"CN1a": ("h", 10.0)}
+
+
+def test_a_node_drawn_as_a_point_has_no_bar(diagram_repository):
+    graph = GridGraph.from_repository(diagram_repository, level="substation")
+
+    assert dl_layout(diagram_repository, graph, "Overview").bars == {}
