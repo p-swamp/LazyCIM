@@ -460,7 +460,9 @@ def synthetic_cim_graph(n_lines: int, *, with_ontology: bool = True) -> Graph:
 MINI = "http://grid/mini/"
 
 
-def mini_grid_graph(*, ontology: bool = False, locations: bool = False) -> Graph:
+def mini_grid_graph(
+    *, ontology: bool = False, locations: bool = False, diagrams: bool = False
+) -> Graph:
     """A small CGMES-shaped bus-branch model for the drawing tests.
 
     Three 400 kV substations joined in a ring by three lines, and a 132 kV
@@ -480,6 +482,10 @@ def mini_grid_graph(*, ontology: bool = False, locations: bool = False) -> Graph
     Bergen and Trondheim, L12 with a bend between them, L23 straight, L13 none.
     Substations are linked from the ``Location`` (as in Nordic44), L12 from the
     line, so both directions of the association are exercised.
+
+    With ``diagrams`` two CIM diagrams are added, y pointing down as in Nordic44:
+    "Overview" places S1, S2 and S3 (and bends L12), "Station 1" places the
+    connectivity nodes CN1a and CN1b, the first as a three-point busbar.
 
     With ``ontology`` the class hierarchy is declared, and ``CustomBreaker`` -- a
     class no table knows -- is a subclass of ``ProtectedSwitch``.
@@ -663,6 +669,45 @@ def mini_grid_graph(*, ontology: bool = False, locations: bool = False) -> Graph
                         Literal(number),
                     )
                 )
+
+    if diagrams:
+        orientation = URIRef(f"{CIM}Diagram.orientation")
+        negative = URIRef(f"{CIM}OrientationKind.negative")
+        for key, label in (("OVERVIEW", "Overview"), ("ST1", "Station 1")):
+            diagram = add(f"DG-{key}", "Diagram", label)
+            graph.add((diagram, orientation, negative))
+
+        objects = {
+            "OVERVIEW": {
+                "S1": [(100.0, 100.0)],
+                "S2": [(0.0, 120.0)],
+                "S3": [(60.0, 0.0)],
+                "L12": [(100.0, 100.0), (50.0, 90.0), (0.0, 120.0)],
+            },
+            "ST1": {
+                "CN1a": [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)],
+                "CN1b": [(20.0, 10.0)],
+            },
+        }
+        for diagram_key, members in objects.items():
+            for target, coordinates in members.items():
+                object_id = f"DO-{diagram_key}-{target}"
+                add(
+                    object_id,
+                    "DiagramObject",
+                    DiagramObject__Diagram=f"@DG-{diagram_key}",
+                    DiagramObject__IdentifiedObject=f"@{target}",
+                )
+                for number, (x, y) in enumerate(coordinates, start=1):
+                    point = add(
+                        f"DOP-{diagram_key}-{target}-{number}",
+                        "DiagramObjectPoint",
+                        DiagramObjectPoint__DiagramObject=f"@{object_id}",
+                        DiagramObjectPoint__xPosition=x,
+                        DiagramObjectPoint__yPosition=y,
+                        DiagramObjectPoint__sequenceNumber=number,
+                    )
+                    del point
 
     if ontology:
         for child, parent in (
