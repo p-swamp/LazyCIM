@@ -103,3 +103,13 @@ def located_repository(make_store):
     from ...fixtures.graphs import mini_grid_graph
 
     return CIMRepository(make_store(mini_grid_graph(locations=True)))
+
+
+@pytest.fixture
+def diagram_repository(make_store):
+    """The mini grid with an overview diagram and a station diagram."""
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import mini_grid_graph
+
+    return CIMRepository(make_store(mini_grid_graph(diagrams=True)))
