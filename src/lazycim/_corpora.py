@@ -39,6 +39,7 @@ NORDIC44_FILES = (
     "Nordic44-HV_TP.xml",
     "Nordic44-HV_SSH.xml",
     "Nordic44-HV_SV.xml",
+    "Nordic44-HV_DL.xml",
 )
 
 NORDIC44_LICENSE = "CC BY-NC-SA 4.0"
@@ -64,6 +65,7 @@ CGMES_FILES = (
     "61970-600-2_Topology-AP-Voc-RDFS2020.rdf",
     "61970-600-2_StateVariables-AP-Voc-RDFS2020.rdf",
     "61970-600-2_SteadyStateHypothesis-AP-Voc-RDFS2020.rdf",
+    "61970-600-2_DiagramLayout-AP-Voc-RDFS2020.rdf",
 )
 
 #: What the demo model loads. Operation is added so the Measurement classes --
