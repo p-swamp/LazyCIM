@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
-from lazycim.viz.graph import GridGraph
+from lazycim.viz.graph import GridGraph, GridNode
 from lazycim.viz.layout.dl import dl_layout, list_diagrams
 
 # ======================================================
@@ -102,8 +104,37 @@ def test_the_diagram_that_shows_most_of_the_graph_is_chosen(diagram_repository):
     assert set(dl_layout(diagram_repository, nodes).positions) == {"CN1a", "CN1b"}
 
 
+def test_buses_take_the_position_of_the_substation_the_diagram_draws(
+    diagram_repository,
+):
+    """The overview draws substations; the buses inside them sit at those spots."""
+    stations = GridGraph.from_repository(diagram_repository, level="substation")
+    buses = GridGraph.from_repository(diagram_repository)
+
+    centres = dl_layout(diagram_repository, stations, "Overview")
+    layout = dl_layout(diagram_repository, buses, "Overview")
+
+    assert layout["TN1"] == centres["S1"]  # alone in its substation
+    assert layout["TN2"] == centres["S2"]
+    assert layout["TN3"] != layout["TN4"]  # S3 holds two buses: spread apart
+    nearby = math.dist(layout["TN3"], layout["TN4"])
+    assert 0 < nearby < math.dist(layout["TN3"], layout["TN1"]) / 5
+
+
+def test_the_diagram_that_shows_the_substations_is_chosen_for_buses(diagram_repository):
+    buses = GridGraph.from_repository(diagram_repository)
+
+    assert set(dl_layout(diagram_repository, buses).positions) == {
+        "TN1",
+        "TN2",
+        "TN3",
+        "TN4",
+    }
+
+
 def test_a_graph_no_diagram_shows_gets_an_empty_layout(diagram_repository):
-    graph = GridGraph.from_repository(diagram_repository, level="topological_node")
+    nodes = {"x": GridNode("x", "x", "topological_node")}
+    graph = GridGraph("topological_node", nodes, {}, {})
 
     assert len(dl_layout(diagram_repository, graph)) == 0
 

@@ -22,6 +22,7 @@ from lazycim.expressions import F
 from lazycim.lazy import CIMClass
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout.core import Layout, Point
+from lazycim.viz.layout.stations import spread_shared
 
 if TYPE_CHECKING:
     from lazycim.repository import CIMRepository
@@ -103,6 +104,22 @@ def _read(
     return infos, drawn
 
 
+def _anchor(
+    graph: GridGraph, objects: dict[str, list[Point]], node_id: str
+) -> list[Point] | None:
+    """The diagram points a node is drawn at: its own, else its substation's.
+
+    Diagrams draw substations, busbars and connectivity nodes, rarely the
+    topological nodes a bus-level graph is made of, so a node the diagram does
+    not show takes the place of the substation that holds it.
+    """
+    own = objects.get(node_id)
+    if own:
+        return own
+    station = graph.nodes[node_id].substation
+    return objects.get(station.id) if station else None
+
+
 def list_diagrams(repo: CIMRepository) -> list[DiagramInfo]:
     """The diagrams a model carries, in no particular order."""
     return _read(repo)[0]
@@ -115,8 +132,9 @@ def dl_layout(
 
     A node sits at the middle of its diagram object, so a node drawn as a
     busbar line sits at the middle of the bar. A branch drawn with more than
-    two points keeps the inner ones as waypoints. Diagrams whose ``y`` axis
-    points down are turned over.
+    two points keeps the inner ones as waypoints. A node the diagram does not
+    show sits at its substation, spread from the other nodes there. Diagrams
+    whose ``y`` axis points down are turned over.
 
     Parameters
     ----------
@@ -152,12 +170,19 @@ def dl_layout(
             )
     else:
 
-        def coverage(info: DiagramInfo) -> tuple[int, int, str]:
-            shown = sum(1 for n in graph.nodes if drawn.get(info.id, {}).get(n))
-            return (shown, info.objects, info.name)
+        def coverage(info: DiagramInfo) -> tuple[int, int, int, str]:
+            """Nodes it draws itself, nodes only via their substation, size, name."""
+            objects = drawn.get(info.id, {})
+            direct = sum(1 for n in graph.nodes if objects.get(n))
+            inherited = sum(
+                1
+                for n in graph.nodes
+                if not objects.get(n) and _anchor(graph, objects, n)
+            )
+            return (direct, inherited, info.objects, info.name)
 
         chosen = max(infos, key=coverage)
-        if coverage(chosen)[0] == 0:
+        if sum(coverage(chosen)[:2]) == 0:
             logger.warning("No diagram in the model shows these nodes")
             return Layout(coordinate_system="diagram")
 
@@ -167,16 +192,17 @@ def dl_layout(
     def turned(point: Point) -> Point:
         return (point[0], sign * point[1] + 0.0)
 
-    positions: dict[str, Point] = {}
+    anchors: dict[str, Point] = {}
     for node_id in graph.nodes:
-        points = objects.get(node_id)
+        points = _anchor(graph, objects, node_id)
         if points:
-            positions[node_id] = turned(
+            anchors[node_id] = turned(
                 (
                     sum(x for x, _ in points) / len(points),
                     sum(y for _, y in points) / len(points),
                 )
             )
+    positions = spread_shared(graph, anchors)
 
     waypoints = {
         branch_id: [turned(p) for p in objects[branch_id][1:-1]]
