@@ -93,3 +93,13 @@ def mini_repository_with_ontology(make_store):
     from ...fixtures.graphs import mini_grid_graph
 
     return CIMRepository(make_store(mini_grid_graph(ontology=True)))
+
+
+@pytest.fixture
+def located_repository(make_store):
+    """The mini grid with coordinates on its substations and two lines."""
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import mini_grid_graph
+
+    return CIMRepository(make_store(mini_grid_graph(locations=True)))
