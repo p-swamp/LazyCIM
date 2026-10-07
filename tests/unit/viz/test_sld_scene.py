@@ -523,3 +523,21 @@ def test_a_callout_beside_a_bar_points_at_a_link(small_grid, layout):
 
     assert [t.text for t in scene.of_kind("callout")] == ["TCSC"]
     assert len(scene.of_kind("callout_link")) == 1
+
+
+def test_the_count_of_several_attachments_sits_straight_beyond_the_symbol():
+    """Centred on the stub's line, so neighbours' counts do not run into each other."""
+    attachments = [
+        Attachment(f"g{i}", f"G{i}", "generator", "SynchronousMachine", "a")
+        for i in range(3)
+    ]
+    graph = small({"a": 420.0}, attachments=attachments)
+
+    scene = build(graph, Layout({"a": (0, 0)}))
+
+    (count,) = scene.of_kind("count")
+    (symbol,) = scene.of_kind("attachment")
+    assert count.position[0] == pytest.approx(symbol.position[0])
+    assert (
+        count.position[1] < symbol.position[1]
+    )  # a stub hangs down; the count is below
