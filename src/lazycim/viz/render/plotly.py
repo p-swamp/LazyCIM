@@ -149,6 +149,7 @@ def scene_to_plotly(scene: Scene, graph: GridGraph | None = None) -> go.Figure:
         _region(figure, region)
     _lines(figure, scene.of_type(Polyline))
     _branch_hover(figure, scene.of_type(Polyline), hover)
+    _bar_hover(figure, scene.of_type(Polyline), hover)
     _symbols(figure, scene, annotations)
     _markers(figure, scene.of_type(Marker), hover)
     for text in scene.of_type(Text):
@@ -260,6 +261,26 @@ def _branch_hover(figure: go.Figure, lines: list[Polyline], hover: _Hover) -> No
             hovertext=[hover.branch(i) for i in ids],
             hoverinfo="text",
             name="branch hover",
+        )
+    )
+
+
+def _bar_hover(figure: go.Figure, lines: list[Polyline], hover: _Hover) -> None:
+    """Hover on busbars: the middle of each bar says what it is."""
+    bars = [line for line in lines if line.kind == "bar" and line.id is not None]
+    if not bars:
+        return
+    middles = [_middle([list(bar.points)]) for bar in bars]
+    figure.add_trace(
+        go.Scatter(
+            x=[m[0] for m in middles],
+            y=[m[1] for m in middles],
+            mode="markers",
+            marker={"size": 14, "opacity": 0},
+            customdata=[bar.id for bar in bars],
+            hovertext=[hover.node(str(bar.id)) for bar in bars],
+            hoverinfo="text",
+            name="bar hover",
         )
     )
 
