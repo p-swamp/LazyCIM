@@ -121,8 +121,8 @@ See [Named graphs](../guide/named-graphs.md) and
 
 | Part | Source | Licence |
 | --- | --- | --- |
-| Instance data, 5 CIM/XML profiles (EQ, GL, TP, SSH, SV) | [statnett/Nordic44](https://github.com/statnett/Nordic44) | **CC BY-NC-SA 4.0** |
-| Ontology, 7 CGMES RDFS profiles | [entsoe/application-profiles-library](https://github.com/entsoe/application-profiles-library) | Apache-2.0 |
+| Instance data, 6 CIM/XML profiles (EQ, GL, TP, SSH, SV, DL) | [statnett/Nordic44](https://github.com/statnett/Nordic44) | **CC BY-NC-SA 4.0** |
+| Ontology, 8 CGMES RDFS profiles | [entsoe/application-profiles-library](https://github.com/entsoe/application-profiles-library) | Apache-2.0 |
 
 `describe()` prints the full provenance, including the pinned revisions and
 where the files went:
@@ -138,7 +138,7 @@ assert "Statnett" in text
 
 ### One profile more than the tests use
 
-The demo loads the **Operation** profile in addition to the six the test suite
+The demo loads the **Operation** profile in addition to the seven the test suite
 runs against. Measurement classes are declared there, so without it a creation
 fails:
 

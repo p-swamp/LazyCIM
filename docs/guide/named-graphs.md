@@ -141,7 +141,7 @@ from lazycim.demo import load_nordic44
 
 repo = load_nordic44(backend="oxigraph")
 assert repo.graphs is not None
-assert sorted(repo.graphs.model) == ["EQ", "GL", "SSH", "SV", "TP"]
+assert sorted(repo.graphs.model) == ["DL", "EQ", "GL", "SSH", "SV", "TP"]
 
 breaker = repo.query(L.Breakers).first()
 breaker.open = not breaker.open
