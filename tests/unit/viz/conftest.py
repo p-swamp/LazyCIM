@@ -73,3 +73,23 @@ def small_grid() -> GridGraph:
         branches={b.id: b for b in branches},
         attachments={a.id: a for a in attachments},
     )
+
+
+@pytest.fixture
+def mini_repository(make_store):
+    """A repository over the CGMES-shaped mini grid, with no ontology."""
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import mini_grid_graph
+
+    return CIMRepository(make_store(mini_grid_graph()))
+
+
+@pytest.fixture
+def mini_repository_with_ontology(make_store):
+    """The mini grid with its class hierarchy declared."""
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import mini_grid_graph
+
+    return CIMRepository(make_store(mini_grid_graph(ontology=True)))

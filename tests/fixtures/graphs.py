@@ -471,3 +471,182 @@ def synthetic_cim_graph(n_lines: int, *, with_ontology: bool = True) -> Graph:
             graph.add((node, name, Literal(f"NODE {index} {terminal_index}")))
 
     return graph
+
+
+# ======================================================
+# Mini grid (drawing tests)
+# ======================================================
+
+MINI = "http://grid/mini/"
+
+
+def mini_grid_graph(*, ontology: bool = False) -> Graph:
+    """A small CGMES-shaped bus-branch model for the drawing tests.
+
+    Three 400 kV substations joined in a ring by three lines, and a 132 kV
+    voltage level behind a two-winding transformer in the third::
+
+        S1: CN1a --BRK1-- CN1b          S2: CN2          S3: CN3 --T3-- CN4 (132 kV)
+        L12: CN1a - CN2   L23: CN2 - CN3   L13: CN1b - CN3
+
+    CN1a and CN1b share the topological node TN1, so the closed breaker between
+    them disappears at the topological level. The breaker's terminals carry no
+    ``Terminal.TopologicalNode``, as in Nordic44. A generator sits on CN1a, a
+    shunt on CN2 and a load on CN4. A disconnector DIS2 is open between CN2 and a
+    stub CN2x, so an open switch survives at both levels.
+
+    With ``ontology`` the class hierarchy is declared, and ``CustomBreaker`` -- a
+    class no table knows -- is a subclass of ``ProtectedSwitch``.
+    """
+    graph = Graph()
+    rdf_type = URIRef(RDF_TYPE)
+    mrid = URIRef(f"{CIM}IdentifiedObject.mRID")
+    name = URIRef(f"{CIM}IdentifiedObject.name")
+
+    def add(uri_id: str, cls: str, label: str | None = None, **fields: Any) -> URIRef:
+        subject = URIRef(f"{MINI}{uri_id}")
+        graph.add((subject, rdf_type, URIRef(f"{CIM}{cls}")))
+        graph.add((subject, mrid, Literal(uri_id)))
+        graph.add((subject, name, Literal(label or uri_id)))
+        for predicate, value in fields.items():
+            target = (
+                URIRef(f"{MINI}{value[1:]}")
+                if isinstance(value, str) and value.startswith("@")
+                else Literal(value)
+            )
+            graph.add((subject, URIRef(f"{CIM}{predicate.replace('__', '.')}"), target))
+        return subject
+
+    add("bv400", "BaseVoltage", BaseVoltage__nominalVoltage=400.0)
+    add("bv132", "BaseVoltage", BaseVoltage__nominalVoltage=132.0)
+
+    add("reg", "GeographicalRegion", "Region")
+    add(
+        "sgr",
+        "SubGeographicalRegion",
+        "Sub region",
+        SubGeographicalRegion__Region="@reg",
+    )
+
+    for number, base in (("1", "bv400"), ("2", "bv400"), ("3", "bv400")):
+        add(f"S{number}", "Substation", f"Station {number}", Substation__Region="@sgr")
+        add(
+            f"VL{number}",
+            "VoltageLevel",
+            f"VL {number}",
+            VoltageLevel__Substation=f"@S{number}",
+            VoltageLevel__BaseVoltage=f"@{base}",
+        )
+    add(
+        "VL3b",
+        "VoltageLevel",
+        "VL 3 low",
+        VoltageLevel__Substation="@S3",
+        VoltageLevel__BaseVoltage="@bv132",
+    )
+
+    for tn, container, base in (
+        ("TN1", "VL1", "bv400"),
+        ("TN2", "VL2", "bv400"),
+        ("TN3", "VL3", "bv400"),
+        ("TN4", "VL3b", "bv132"),
+    ):
+        add(
+            tn,
+            "TopologicalNode",
+            TopologicalNode__ConnectivityNodeContainer=f"@{container}",
+            TopologicalNode__BaseVoltage=f"@{base}",
+        )
+
+    for cn, container, tn in (
+        ("CN1a", "VL1", "TN1"),
+        ("CN1b", "VL1", "TN1"),
+        ("CN2", "VL2", "TN2"),
+        ("CN2x", "VL2", "TN2"),
+        ("CN3", "VL3", "TN3"),
+        ("CN4", "VL3b", "TN4"),
+    ):
+        add(
+            cn,
+            "ConnectivityNode",
+            ConnectivityNode__ConnectivityNodeContainer=f"@{container}",
+            ConnectivityNode__TopologicalNode=f"@{tn}",
+        )
+
+    def terminals(equipment: str, *nodes: tuple[str, str | None]) -> None:
+        for sequence, (cn, tn) in enumerate(nodes, start=1):
+            fields: dict[str, Any] = {
+                "Terminal__ConductingEquipment": f"@{equipment}",
+                "Terminal__ConnectivityNode": f"@{cn}",
+                "ACDCTerminal__sequenceNumber": sequence,
+            }
+            if tn:
+                fields["Terminal__TopologicalNode"] = f"@{tn}"
+            add(f"{equipment}.T{sequence}", "Terminal", **fields)
+
+    for line, (a, b) in {
+        "L12": (("CN1a", "TN1"), ("CN2", "TN2")),
+        "L23": (("CN2", "TN2"), ("CN3", "TN3")),
+        "L13": (("CN1b", "TN1"), ("CN3", "TN3")),
+    }.items():
+        add(
+            line,
+            "ACLineSegment",
+            f"Line {line[1:]}",
+            ConductingEquipment__BaseVoltage="@bv400",
+            Equipment__EquipmentContainer="@VL1",
+        )
+        terminals(line, a, b)
+
+    add("BRK1", "Breaker", "Breaker 1", Switch__open=False)
+    terminals("BRK1", ("CN1a", None), ("CN1b", None))
+    add("DIS2", "Disconnector", "Disconnector 2", Switch__open=True)
+    terminals("DIS2", ("CN2", None), ("CN2x", None))
+
+    add("T3", "PowerTransformer", "Transformer 3")
+    terminals("T3", ("CN3", "TN3"), ("CN4", "TN4"))
+    for sequence, base in ((1, "bv400"), (2, "bv132")):
+        add(
+            f"T3.E{sequence}",
+            "PowerTransformerEnd",
+            TransformerEnd__Terminal=f"@T3.T{sequence}",
+            TransformerEnd__BaseVoltage=f"@{base}",
+            PowerTransformerEnd__PowerTransformer="@T3",
+            TransformerEnd__endNumber=sequence,
+        )
+
+    add("GEN1", "SynchronousMachine", "Generator 1", Equipment__inService=True)
+    terminals("GEN1", ("CN1a", "TN1"))
+    add("SH2", "LinearShuntCompensator", "Shunt 2")
+    terminals("SH2", ("CN2", "TN2"))
+    add("LD4", "ConformLoad", "Load 4", Equipment__inService=False)
+    terminals("LD4", ("CN4", "TN4"))
+
+    add("BAR1", "BusbarSection", "Busbar 1")
+    terminals("BAR1", ("CN1a", "TN1"))
+
+    if ontology:
+        for child, parent in (
+            ("ACLineSegment", "Conductor"),
+            ("Conductor", "ConductingEquipment"),
+            ("Breaker", "ProtectedSwitch"),
+            ("CustomBreaker", "ProtectedSwitch"),
+            ("ProtectedSwitch", "Switch"),
+            ("Disconnector", "Switch"),
+            ("Switch", "ConductingEquipment"),
+            ("ConformLoad", "EnergyConsumer"),
+            ("EnergyConsumer", "ConductingEquipment"),
+        ):
+            graph.add(
+                (
+                    URIRef(f"{CIM}{child}"),
+                    URIRef(RDFS_SUBCLASS_OF),
+                    URIRef(f"{CIM}{parent}"),
+                )
+            )
+        add("CB9", "CustomBreaker", "Custom breaker 9", Switch__open=False)
+        terminals("CB9", ("CN3", "TN3"), ("CN4", "TN4"))
+        add("MYS", "MysteryDevice", "Mystery")
+        terminals("MYS", ("CN3", "TN3"))
+
+    return graph
