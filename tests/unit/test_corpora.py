@@ -222,7 +222,7 @@ def test_downloading_while_forbidden_explains_itself(monkeypatch, tmp_path):
 def test_nordic44_files_are_cached_under_the_pinned_revision(downloads, tmp_path):
     paths = nordic44_files(tmp_path)
 
-    assert len(paths) == 5
+    assert len(paths) == 6
     assert all(path.exists() for path in paths)
     assert all(_corpora.NORDIC44_REF[:12] in path.parts for path in paths)
 
@@ -250,6 +250,12 @@ def test_an_unknown_nordic44_profile_is_refused(downloads, tmp_path):
 def test_the_test_profile_set_excludes_operation():
     """Nordic44 has known problems with operation variables, so tests skip it."""
     assert not any("Operation" in name for name in CGMES_FILES)
+
+
+def test_the_diagram_layout_files_are_part_of_the_pinned_sets():
+    """The drawing feature reads Nordic44's DiagramLayout, so it needs both halves."""
+    assert "Nordic44-HV_DL.xml" in _corpora.NORDIC44_FILES
+    assert "61970-600-2_DiagramLayout-AP-Voc-RDFS2020.rdf" in CGMES_FILES
 
 
 def test_the_demo_profile_set_adds_operation():

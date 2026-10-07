@@ -23,6 +23,7 @@ pytestmark = pytest.mark.integration
 pytest.importorskip("pyoxigraph", reason="needs the 'oxigraph' extra")
 
 NAMES = {
+    "Nordic44-HV_DL.xml",
     "Nordic44-HV_EQ.xml",
     "Nordic44-HV_GL.xml",
     "Nordic44-HV_SSH.xml",
@@ -114,7 +115,7 @@ def test_a_store_that_remembers_no_file_still_exports_every_profile(
     repo.export(tmp_path)
 
     written = {path.name.rsplit("_", 1)[-1]: path for path in tmp_path.iterdir()}
-    assert set(written) == {"EQ.xml", "GL.xml", "SSH.xml", "SV.xml", "TP.xml"}
+    assert set(written) == {"DL.xml", "EQ.xml", "GL.xml", "SSH.xml", "SV.xml", "TP.xml"}
     for original in corpus:
         keyword = original.stem.rsplit("_", 1)[-1]
         assert as_written(load_cimxml_graph(written[f"{keyword}.xml"])) == as_written(
