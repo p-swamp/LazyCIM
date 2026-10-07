@@ -44,10 +44,71 @@ def test_a_link_to_something_below_leaves_from_the_bottom():
     assert plan.ports["a"].side == "bottom"
 
 
-def test_a_link_to_something_on_the_same_row_leaves_from_the_top():
+def test_a_link_to_a_bar_in_line_on_the_right_leaves_from_the_right_end():
     plan = horizontal([("a", (90.0, 50.0))])
 
-    assert plan.ports["a"].side == "top"
+    port = plan.ports["a"]
+    assert port.side == "right"
+    assert port.point == (50.0 + plan.length / 2, 50.0)
+
+
+def test_a_link_to_a_bar_in_line_on_the_left_leaves_from_the_left_end():
+    plan = horizontal([("a", (10.0, 50.0))])
+
+    assert plan.ports["a"].side == "left"
+    assert plan.ports["a"].point == (50.0 - plan.length / 2, 50.0)
+
+
+def test_only_the_nearest_bar_in_line_gets_the_end():
+    plan = horizontal([("near", (70.0, 50.0)), ("far", (90.0, 50.0))])
+
+    assert plan.ports["near"].side == "right"
+    assert plan.ports["far"].side == "top"  # the rest go over the top
+
+
+def test_end_links_do_not_lengthen_the_bar():
+    plan = horizontal([("a", (90.0, 50.0)), ("b", (10.0, 50.0))])
+
+    assert plan.length == MINIMUM
+
+
+def test_a_link_to_a_bar_directly_below_a_vertical_bar_leaves_its_lower_end():
+    plan = plan_bar(
+        "bus",
+        (50.0, 50.0),
+        "v",
+        links=[("down", (50.0, 0.0))],
+        attachments=[],
+        pitch=PITCH,
+        min_length=MINIMUM,
+        length=None,
+    )
+
+    assert plan.ports["down"].side == "bottom"
+    assert plan.ports["down"].point == (50.0, 50.0 - plan.length / 2)
+
+
+def test_a_link_to_a_bar_directly_above_a_vertical_bar_leaves_its_upper_end():
+    plan = plan_bar(
+        "bus",
+        (50.0, 50.0),
+        "v",
+        links=[("up", (50.0, 100.0))],
+        attachments=[],
+        pitch=PITCH,
+        min_length=MINIMUM,
+        length=None,
+    )
+
+    assert plan.ports["up"].side == "top"
+
+
+def test_a_link_to_a_bar_directly_above_a_horizontal_bar_still_leaves_the_top_side():
+    plan = horizontal([("up", (50.0, 100.0))])
+
+    assert plan.ports["up"].side == "top"
+    assert plan.ports["up"].point[1] == 50.0
+    assert plan.ports["up"].point[0] == 50.0
 
 
 def test_a_vertical_bar_uses_its_left_and_right():

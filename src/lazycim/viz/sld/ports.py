@@ -20,6 +20,9 @@ __all__ = ["SIDE_VECTORS", "BarPlan", "Port", "plan_bar"]
 Point = tuple[float, float]
 
 #: The direction a port points away from its bar, by side.
+#: How far off the line of a bar another may be and still count as in line.
+_IN_LINE = 0.5
+
 SIDE_VECTORS: dict[str, Point] = {
     "top": (0.0, 1.0),
     "bottom": (0.0, -1.0),
@@ -99,8 +102,19 @@ def plan_bar(
     along, across = (0, 1) if orientation == "h" else (1, 0)
     positive, negative = ("top", "bottom") if orientation == "h" else ("right", "left")
 
-    on_side: dict[str, list[tuple[float, str]]] = {positive: [], negative: []}
+    # A bar in line with this one, beyond an end, is joined from that end: the
+    # nearest one each way. Anything else leaves from the side it lies on.
+    low_end, high_end = ("left", "right") if orientation == "h" else ("bottom", "top")
+    in_line: dict[str, list[tuple[float, str]]] = {low_end: [], high_end: []}
     for key, far in links:
+        offset = far[along] - centre[along]
+        if abs(far[across] - centre[across]) <= _IN_LINE and offset != 0:
+            in_line[high_end if offset > 0 else low_end].append((abs(offset), key))
+    ends = {end: min(found)[1] for end, found in in_line.items() if found}
+    remaining = [(key, far) for key, far in links if key not in ends.values()]
+
+    on_side: dict[str, list[tuple[float, str]]] = {positive: [], negative: []}
+    for key, far in remaining:
         side = positive if far[across] >= centre[across] else negative
         on_side[side].append((far[along], key))
     for members in on_side.values():
@@ -124,6 +138,12 @@ def plan_bar(
 
     start = centre[along] - size / 2
     ports: dict[str, Port] = {}
+    for end, key in ends.items():
+        offset = size / 2 if end == high_end else -size / 2
+        at = centre[along] + offset
+        ports[key] = Port(
+            key, (at, centre[1]) if orientation == "h" else (centre[0], at), end
+        )
     for side, keys in ordered.items():
         for index, key in enumerate(keys):
             position = start + (index + 1) * size / (len(keys) + 1)
