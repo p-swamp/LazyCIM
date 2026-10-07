@@ -176,3 +176,21 @@ def test_overlays_are_immutable():
 
 def test_a_value_that_reads_as_not_a_number_is_skipped():
     assert overlay.values({"A": 1.0, "B": "nan"}).data == {"A": 1.0}
+
+
+def test_an_outline_has_a_label_and_a_margin():
+    result = overlay.outline(label="Nordic grid", margin=12.0)
+
+    assert isinstance(result, overlay.Outline)
+    assert (result.label, result.margin) == ("Nordic grid", 12.0)
+
+
+def test_an_outline_needs_no_arguments():
+    result = overlay.outline()
+
+    assert result.label is None and result.margin is None
+
+
+def test_a_negative_margin_is_refused():
+    with pytest.raises(ValueError, match="margin"):
+        overlay.outline(margin=-1.0)
