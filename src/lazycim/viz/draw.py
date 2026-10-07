@@ -17,6 +17,7 @@ from lazycim.viz.figure import Figure
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout import Layout
 from lazycim.viz.layout.auto import auto_layout, complete_layout
+from lazycim.viz.layout.dl import dl_layout
 from lazycim.viz.layout.geo import geo_layout
 from lazycim.viz.overlay import Overlay
 from lazycim.viz.select import Selection
@@ -35,6 +36,7 @@ def draw_topology(
     layout: Layout | str | PathLike[str] | None = None,
     layout_method: str = "auto",
     projection: str = "equirectangular",
+    diagram: str | None = None,
     root: str | None = None,
     seed: int = 0,
     style: Style | str | None = None,
@@ -64,12 +66,16 @@ def draw_topology(
         Positions to use, or a JSON sidecar written by :meth:`Layout.save`. Nodes
         it lacks are placed automatically, around the ones it has.
     layout_method : str
-        ``"auto"``, ``"stress"``, ``"radial"``, ``"layered"``, or
-        ``"geographic"`` to use the coordinates in the model (needs a repository,
-        and cannot be combined with ``layout``). Nodes without coordinates are
-        placed among those that have them.
+        ``"auto"``, ``"stress"``, ``"radial"``, ``"layered"``;
+        ``"geographic"`` to use the coordinates in the model; or ``"diagram"`` to
+        follow a CIM diagram layout. The last two need a repository and cannot
+        be combined with ``layout``; nodes they have no position for are placed
+        among those that have one.
     projection : str
         For the geographic layout: ``"equirectangular"`` or ``"mercator"``.
+    diagram : str, optional
+        For the diagram layout: the name or mRID of the diagram. By default the
+        one that shows most of the graph.
     root : str, optional
         For the radial layout: the node or container at the centre.
     seed : int
@@ -143,7 +149,7 @@ def draw_topology(
         raise ValueError("The selection is empty: there is nothing to draw.")
 
     positions = _positions(
-        graph, repository, layout, layout_method, projection, root, seed
+        graph, repository, layout, layout_method, projection, diagram, root, seed
     )
     logger.debug("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
 
@@ -167,26 +173,31 @@ def _positions(
     layout: Layout | str | PathLike[str] | None,
     method: str,
     projection: str,
+    diagram: str | None,
     root: str | None,
     seed: int,
 ) -> Layout:
-    """Where the nodes go: given, from the model's coordinates, or automatic."""
-    if method == "geographic":
+    """Where the nodes go: given, read from the model, or automatic."""
+    if method in ("geographic", "diagram"):
         if layout is not None:
             raise ValueError(
-                "Give either layout or layout_method='geographic', not both."
+                f"Give either layout or layout_method={method!r}, not both."
             )
         if repository is None:
             raise ValueError(
-                "A geographic layout needs the repository, not a bare graph."
+                f"A {method} layout needs the repository, not a bare graph."
             )
-        located = geo_layout(repository, graph, projection=projection)
-        if len(located) == 0:
+        if method == "geographic":
+            read = geo_layout(repository, graph, projection=projection)
+        else:
+            read = dl_layout(repository, graph, diagram)
+        if len(read) == 0:
             logger.warning(
-                "The model has no coordinates for these nodes; using an automatic layout"
+                "The model has no {} positions for these nodes; using an automatic layout",
+                method,
             )
             return auto_layout(graph, "auto", root=root, seed=seed)
-        return complete_layout(graph, located, method="auto", seed=seed)
+        return complete_layout(graph, read, method="auto", seed=seed)
 
     if layout is None:
         return auto_layout(graph, method, root=root, seed=seed)

@@ -308,3 +308,70 @@ def test_a_model_with_no_coordinates_falls_back_to_an_automatic_layout(mini_repo
 def test_a_geographic_layout_needs_the_repository(small_grid):
     with pytest.raises(ValueError, match="repository"):
         draw_topology(small_grid, layout_method="geographic")
+
+
+# ======================================================
+# Diagram layout
+# ======================================================
+
+
+def test_a_diagram_layout_follows_the_models_own_drawing(diagram_repository):
+    figure = draw_topology(
+        diagram_repository,
+        layout_method="diagram",
+        diagram="Overview",
+        level="substation",
+    )
+
+    assert figure.layout.coordinate_system == "diagram"
+    assert figure.layout["S3"][1] > figure.layout["S2"][1]
+
+
+def test_the_diagram_is_chosen_automatically(diagram_repository):
+    figure = draw_topology(
+        diagram_repository, layout_method="diagram", level="connectivity_node"
+    )
+
+    assert figure.layout["CN1b"] == (20.0, -10.0)
+    assert set(figure.layout.positions) == set(figure.graph.nodes)  # rest filled in
+
+
+def test_a_bend_in_the_diagram_is_drawn(diagram_repository):
+    figure = draw_topology(
+        diagram_repository,
+        layout_method="diagram",
+        diagram="Overview",
+        level="substation",
+    )
+
+    line = next(
+        p
+        for p in figure.scene.of_kind("branch")
+        if p.id == "L12" and isinstance(p, Polyline)
+    )
+    assert len(line.points) == 3
+
+
+def test_a_model_without_diagrams_falls_back_to_an_automatic_layout(mini_repository):
+    figure = draw_topology(mini_repository, layout_method="diagram")
+
+    assert figure.layout.coordinate_system == "abstract"
+
+
+def test_a_diagram_layout_needs_the_repository(small_grid):
+    with pytest.raises(ValueError, match="repository"):
+        draw_topology(small_grid, layout_method="diagram")
+
+
+def test_an_unknown_diagram_is_an_error(diagram_repository):
+    with pytest.raises(ValueError, match="Overview"):
+        draw_topology(diagram_repository, layout_method="diagram", diagram="Nope")
+
+
+def test_a_layout_and_a_diagram_cannot_both_be_given(diagram_repository):
+    with pytest.raises(ValueError, match="layout"):
+        draw_topology(
+            diagram_repository,
+            layout_method="diagram",
+            layout=Layout({"TN1": (0, 0)}),
+        )
