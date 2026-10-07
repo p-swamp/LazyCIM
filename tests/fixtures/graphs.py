@@ -461,7 +461,11 @@ MINI = "http://grid/mini/"
 
 
 def mini_grid_graph(
-    *, ontology: bool = False, locations: bool = False, diagrams: bool = False
+    *,
+    ontology: bool = False,
+    locations: bool = False,
+    diagrams: bool = False,
+    results: bool = False,
 ) -> Graph:
     """A small CGMES-shaped bus-branch model for the drawing tests.
 
@@ -486,6 +490,12 @@ def mini_grid_graph(
     With ``diagrams`` two CIM diagrams are added, y pointing down as in Nordic44:
     "Overview" places S1, S2 and S3 (and bends L12), "Station 1" places the
     connectivity nodes CN1a and CN1b, the first as a three-point busbar.
+
+    With ``results`` the state variables of a solved case are added: SvVoltage on
+    the four topological nodes (kV, degrees), SvPowerFlow on L12 (100 + j30 MVA
+    into T1, towards TN2) and on L23 (-50 - j10 MVA at T1, i.e. flowing
+    backwards, from TN3 to TN2), and two CurrentLimits (300 A and 450 A) on
+    L12's first terminal. L13 and the transformer have no results.
 
     With ``ontology`` the class hierarchy is declared, and ``CustomBreaker`` -- a
     class no table knows -- is a subclass of ``ProtectedSwitch``.
@@ -708,6 +718,42 @@ def mini_grid_graph(
                         DiagramObjectPoint__sequenceNumber=number,
                     )
                     del point
+
+    if results:
+        for tn, volts, angle in (
+            ("TN1", 404.0, 0.0),
+            ("TN2", 398.5, -2.5),
+            ("TN3", 401.2, -4.0),
+            ("TN4", 131.0, -6.0),
+        ):
+            add(
+                f"SVV-{tn}",
+                "SvVoltage",
+                SvVoltage__TopologicalNode=f"@{tn}",
+                SvVoltage__v=volts,
+                SvVoltage__angle=angle,
+            )
+        for terminal, p, q in (
+            ("L12.T1", 100.0, 30.0),
+            ("L12.T2", -99.0, -28.0),
+            ("L23.T1", -50.0, -10.0),
+            ("L23.T2", 50.5, 9.0),
+        ):
+            add(
+                f"SVP-{terminal}",
+                "SvPowerFlow",
+                SvPowerFlow__Terminal=f"@{terminal}",
+                SvPowerFlow__p=p,
+                SvPowerFlow__q=q,
+            )
+        add("OLS-L12", "OperationalLimitSet", OperationalLimitSet__Terminal="@L12.T1")
+        for label, amps in (("A", 300.0), ("B", 450.0)):
+            add(
+                f"CL-L12-{label}",
+                "CurrentLimit",
+                OperationalLimit__OperationalLimitSet="@OLS-L12",
+                CurrentLimit__value=amps,
+            )
 
     if ontology:
         for child, parent in (

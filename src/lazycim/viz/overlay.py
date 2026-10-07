@@ -30,6 +30,7 @@ from lazycim.viz.select import _identifiers
 __all__ = [
     "MARK_KINDS",
     "Annotation",
+    "FlowArrows",
     "Highlight",
     "Mark",
     "Overlay",
@@ -126,6 +127,18 @@ class RegionOverlay(Overlay):
 
     ids: tuple[str, ...]
     label: str | None = None
+
+
+@dataclass(frozen=True)
+class FlowArrows(Overlay):
+    """Arrows along branches, pointing the way power flows.
+
+    ``flows`` maps a branch id to a signed number: positive means from the
+    branch's first node towards its last, negative the other way. Branches
+    with no flow, or a flow of exactly zero, get no arrow.
+    """
+
+    flows: dict[str, float]
 
 
 @dataclass(frozen=True)

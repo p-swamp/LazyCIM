@@ -121,6 +121,11 @@ _IEC: dict[str, Symbol] = {
                 Stroke(((-0.2, -0.9), (0.2, -0.9))),
             ),
         ),
+        # An arrowhead pointing along +x, for power flow.
+        Symbol(
+            "arrow",
+            (Poly(((1.0, 0.0), (-0.8, 0.6), (-0.8, -0.6)), filled=True),),
+        ),
         # A lightning bolt.
         Symbol(
             "fault",

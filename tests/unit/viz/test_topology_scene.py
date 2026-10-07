@@ -851,3 +851,70 @@ def test_the_legend_names_a_series_compensator():
     texts = [t.text for t in scene.of_kind("legend") if isinstance(t, Text)]
     assert "Series compensator" in texts
     assert by_id(scene, "branch_symbol", SymbolRef)["c"].symbol == "series_compensator"
+
+
+# ======================================================
+# Bent lines and arrows
+# ======================================================
+
+
+def test_a_symbol_on_a_bent_line_sits_halfway_along_its_length():
+    """Segments of 1 and 9 units: the middle is 5 units along, on the long one."""
+    from lazycim.viz.graph import GridBranch, GridGraph, GridNode
+
+    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    switch = GridBranch("s", "s", "switch", "Breaker", ("a", "b"), 100.0, closed=True)
+    graph = GridGraph("topological_node", nodes, {"s": switch}, {})
+    layout = Layout({"a": (0, 0), "b": (10, 0)}, waypoints={"s": [(1, 0)]})
+
+    scene = build(graph, layout)
+    marks = by_id(scene, "node", Marker)
+    symbol = by_id(scene, "branch_symbol", SymbolRef)["s"]
+
+    middle = (marks["a"].position[0] + marks["b"].position[0]) / 2
+    assert symbol.position[0] == pytest.approx(middle)
+
+
+def test_a_flow_arrow_sits_on_its_branch_pointing_the_way_the_power_goes(
+    small_grid, layout
+):
+    from lazycim.viz.overlay import FlowArrows
+
+    scene = build(small_grid, layout, overlays=[FlowArrows({"AB": 5.0, "BC": -3.0})])
+    arrows = by_id(scene, "flow_arrow", SymbolRef)
+    nodes = by_id(scene, "node", Marker)
+
+    assert set(arrows) == {"AB", "BC"}
+    assert arrows["AB"].symbol == "arrow"
+    # A is left of B, so power from A to B points right (0 degrees); B to C is
+    # leftward (C is left of B), and BC's negative flow means C to B: rightward.
+    assert arrows["AB"].rotation % 360 == pytest.approx(0.0)
+    assert arrows["BC"].rotation % 360 == pytest.approx(0.0)
+    assert nodes["A"].position[0] < arrows["AB"].position[0] < nodes["B"].position[0]
+
+
+def test_a_flow_of_zero_gets_no_arrow(small_grid, layout):
+    from lazycim.viz.overlay import FlowArrows
+
+    scene = build(small_grid, layout, overlays=[FlowArrows({"AB": 0.0})])
+
+    assert scene.of_kind("flow_arrow") == []
+
+
+def test_flow_on_a_transformer_keeps_clear_of_its_symbol(small_grid, layout):
+    from lazycim.viz.overlay import FlowArrows
+
+    scene = build(small_grid, layout, overlays=[FlowArrows({"T1": 5.0})])
+    arrow = by_id(scene, "flow_arrow", SymbolRef)["T1"]
+    symbol = by_id(scene, "branch_symbol", SymbolRef)["T1"]
+
+    assert math.dist(arrow.position, symbol.position) > 1.0
+
+
+def test_the_legend_names_the_arrows(small_grid, layout):
+    from lazycim.viz.overlay import FlowArrows
+
+    scene = build(small_grid, layout, overlays=[FlowArrows({"AB": 5.0})])
+
+    texts = [t.text for t in scene.of_kind("legend") if isinstance(t, Text)]
+    assert "Power flow" in texts
