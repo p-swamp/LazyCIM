@@ -358,6 +358,13 @@ class _Builder:
             self.oy + (point[1] - self.y0) * self.scale,
         )
 
+    def _reserve(self, centre: Point, size: float) -> None:
+        """Keep labels off a square of the given side, centred on a point."""
+        half = size / 2
+        self.obstacles.append(
+            (centre[0] - half, centre[1] - half, centre[0] + half, centre[1] + half)
+        )
+
     # ------------------------------------------------------
     # Nodes
     # ------------------------------------------------------
@@ -383,15 +390,7 @@ class _Builder:
                     z=_Z_NODE,
                 )
             )
-            half = style.node_size / 2
-            self.obstacles.append(
-                (
-                    position[0] - half,
-                    position[1] - half,
-                    position[0] + half,
-                    position[1] + half,
-                )
-            )
+            self._reserve(position, style.node_size)
 
     # ------------------------------------------------------
     # Branches
@@ -500,10 +499,7 @@ class _Builder:
                 "branch_symbol",
             )
         )
-        half = size / 2
-        self.obstacles.append(
-            (middle[0] - half, middle[1] - half, middle[0] + half, middle[1] + half)
-        )
+        self._reserve(middle, size)
 
     def _star(self, branch: GridBranch, alpha: float) -> None:
         """A transformer with three or more windings, meeting at a junction."""
@@ -538,15 +534,7 @@ class _Builder:
                 "branch_symbol",
             )
         )
-        half = size / 2
-        self.obstacles.append(
-            (
-                junction[0] - half,
-                junction[1] - half,
-                junction[0] + half,
-                junction[1] + half,
-            )
-        )
+        self._reserve(junction, size)
 
     # ------------------------------------------------------
     # Attachments
@@ -659,10 +647,7 @@ class _Builder:
                 "attachment",
             )
         )
-        half = size / 2
-        self.obstacles.append(
-            (centre[0] - half, centre[1] - half, centre[0] + half, centre[1] + half)
-        )
+        self._reserve(centre, size)
 
         if len(members) > 1:
             text = Text(
@@ -765,10 +750,7 @@ class _Builder:
                     kind="mark",
                 )
             )
-            half = size / 2
-            self.obstacles.append(
-                (point[0] - half, point[1] - half, point[0] + half, point[1] + half)
-            )
+            self._reserve(point, size)
 
     def _regions(self) -> None:
         pad = self.style.node_size * 2.4
