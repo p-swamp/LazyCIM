@@ -16,7 +16,7 @@ needs the extra says what to install.
 ```python exec="on" source="above" html="1" session="drawing"
 from lazycim import F, L
 from lazycim.demo import load_toy
-from lazycim.viz import draw_topology
+from lazycim.viz import GridGraph, draw_topology
 
 repo = load_toy()
 ```
@@ -336,38 +336,98 @@ assert len(lines) == 3
 
 ## The Nordic44 grid
 
-On a real grid, with the finest level the model has:
+The figures in this section are drawn from the real Nordic44 test grid, which the
+page downloads when the documentation is built. Each carries its licence in the
+caption, because a figure drawn from the data is a derivative of it.
 
-```python
+```python exec="on" source="above" html="1" session="drawing"
 from lazycim.demo import load_nordic44
 
 nordic44 = load_nordic44()
-figure = draw_topology(nordic44, style="ieee_1col", title="Nordic44")
+
+CAPTION = (
+    "Drawn from the Nordic44 test model, Statnett SF "
+    "(github.com/statnett/Nordic44), licensed CC BY-NC-SA 4.0: "
+    "non-commercial use, with attribution and share-alike."
+)
+
+
+def show(figure, caption):
+    """Print a figure and its caption as HTML, for the documentation."""
+    print("<figure>", figure.to_svg(), sep="\n")
+    print(f"<figcaption>{caption} {CAPTION}</figcaption></figure>")
+
+
+figure = draw_topology(nordic44, style="ieee_2col", title="Nordic44")
 
 assert figure.graph.level == "topological_node"
 assert len(figure.graph.nodes) == 45
+
+show(figure, "<b>The whole grid</b>, one node per bus, in the IEEE two-column preset.")
 ```
 
-The 420 kV backbone, and a neighbourhood around a substation:
+### Zooming in
 
-```python
+A connectivity-node drawing of one substation shows its internal structure: the
+nodes of Arendal, and the breakers and disconnectors between them, closed ones
+filled and open ones hollow. This is the topology graph of the substation, not
+yet a single-line diagram with busbars and bays.
+
+```python exec="on" source="above" html="1" session="drawing"
+detail = GridGraph.from_repository(nordic44, level="connectivity_node")
+arendal = next(
+    n.substation for n in detail.nodes.values() if n.substation.name == "ARENDAL"
+)
+
+inside = draw_topology(
+    nordic44,
+    level="connectivity_node",
+    select=select.containers(arendal.id),
+    labels="nodes",
+    style="ieee_2col",
+    title="Arendal substation",
+)
+
+assert len(inside.graph.nodes) == 15
+assert any(b.closed is False for b in inside.graph.branches.values())
+
+show(inside, "<b>Inside Arendal substation</b>, at connectivity-node level.")
+```
+
+And the substation in its surroundings, two lines out, with the transformers
+that step 420 kV down to 300 kV:
+
+```python exec="on" source="above" html="1" session="drawing"
+around = draw_topology(
+    nordic44,
+    select=select.around(arendal.id, hops=2),
+    style="ieee_2col",
+    title="Around Arendal",
+)
+
+assert arendal.id in {c.id for n in around.graph.nodes.values() for c in n.containers}
+
+show(around, "<b>Arendal and its neighbourhood</b>, two lines out.")
+```
+
+### Other selections
+
+The 420 kV backbone, and one node per substation:
+
+```python exec="on" source="above" html="1" session="drawing"
 backbone = draw_topology(nordic44, select=select.voltage(min_kv=400))
 assert {n.nominal_kv for n in backbone.graph.nodes.values()} == {420.0}
 
-oslo = next(n for n in figure.graph.nodes.values() if n.substation.name == "OSLO")
-around_oslo = draw_topology(nordic44, select=select.around(oslo.id, hops=1))
-assert oslo.id in around_oslo.graph.nodes
-```
-
-One node per substation:
-
-```python
 overview = draw_topology(nordic44, level="substation", style="ieee_2col")
 assert len(overview.graph.nodes) == 44
+
+show(overview, "<b>One node per substation</b>, 44 in all.")
 ```
 
 !!! note "Nordic44 is licensed CC BY-NC-SA 4.0"
 
     Figures drawn from Nordic44 are derived from it and carry the same licence:
     non-commercial use, with attribution and share-alike. See
-    [Data licensing](../project/data-licensing.md).
+    [Data licensing](../project/data-licensing.md). Building this page downloads
+    the model into the cache, as `lazycim.demo` does everywhere else, so the
+    documentation build needs network access.
