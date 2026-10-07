@@ -15,6 +15,7 @@ Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven
 - ✏️ Creation and modification of CIM objects
 - 🔄 Change tracking and commits
 - 🌐 Multiple backends with SPARQL support (RDFLib, GraphDB, ...)
+- 🗺️ Publication-ready topology figures (`pip install 'LazyCIM[viz]'`)
 
 ## Install
 

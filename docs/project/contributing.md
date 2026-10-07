@@ -11,7 +11,7 @@ cd LazyCIM
 uv sync --extra dev
 ```
 
-`dev` pulls in the test, lint, docs, kgraphpy and validation extras. Python
+`dev` pulls in the test, lint, docs, viz, kgraphpy and validation extras. Python
 3.12 or newer.
 
 ## Before opening a pull request
