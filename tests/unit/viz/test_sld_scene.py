@@ -101,14 +101,23 @@ def test_a_bar_takes_its_voltage_colour(small_grid, layout):
     assert bars["D"].color == style.voltage_style(132).color
 
 
-def test_a_busier_bar_is_longer(small_grid, layout):
-    scene = build(small_grid.subgraph(set(POSITIONS) - {"F"}), layout)
+def test_a_busier_bar_is_longer():
+    graph = small(
+        {"hub": 420.0, "a": 420.0, "b": 420.0, "c": 420.0, "d": 420.0},
+        [line(f"h{n}", "hub", n) for n in "abc"] + [line("hd", "hub", "d")],
+    )
+    layout = Layout(
+        {"hub": (6, 0), "a": (0, 4), "b": (4, 4), "c": (8, 4), "d": (12, 4)}
+    )
+
+    scene = build(graph, layout)
     bars = by_id(scene, "bar", Polyline)
 
     def length(bar):
         return abs(bar.points[1][0] - bar.points[0][0])
 
-    assert length(bars["C"]) > length(bars["E"])  # C has three links, E one
+    assert length(bars["hub"]) > 2 * length(bars["a"]) - 1e-9  # four ports vs one
+    assert length(bars["hub"]) > length(bars["a"])
 
 
 def test_a_length_from_the_layout_is_used_at_the_drawing_scale(small_grid):
@@ -158,13 +167,30 @@ def test_every_link_is_orthogonal_and_runs_from_bar_to_bar(small_grid, layout):
         assert on_bar(bars[branch.nodes[-1]], path.points[-1])
 
 
-def test_a_link_leaves_its_bar_at_right_angles(small_grid, layout):
+def test_a_link_leaves_its_bar_at_right_angles_or_from_its_end(small_grid, layout):
     scene = build(small_grid.subgraph(set(POSITIONS) - {"F"}), layout)
+    bars = by_id(scene, "bar", Polyline)
 
     for link in (p for p in scene.of_kind("branch") if isinstance(p, Polyline)):
-        assert (
-            link.points[0][0] == link.points[1][0]
-        )  # links leave a horizontal bar vertically
+        start, second = link.points[0], link.points[1]
+        bar = next((b for b in bars.values() if on_bar(b, start)), None)
+        if bar is None:  # the second half of a transformer link starts mid-way
+            continue
+        ends = {bar.points[0], bar.points[1]}
+        leaves_vertically = start[0] == second[0]
+        leaves_from_an_end = start in ends and start[1] == second[1]
+        assert leaves_vertically or leaves_from_an_end
+
+
+def test_bars_in_line_are_joined_end_to_end_by_a_straight_line(small_grid, layout):
+    scene = build(small_grid.subgraph(set(POSITIONS) - {"F"}), layout)
+    bars = by_id(scene, "bar", Polyline)
+
+    (link,) = [
+        p for p in scene.of_kind("branch") if p.id == "CA" and isinstance(p, Polyline)
+    ]
+    assert len(link.points) == 2
+    assert link.points[0][1] == link.points[1][1] == bars["A"].points[0][1]
 
 
 def test_no_two_ports_on_a_bar_coincide(small_grid, layout):
