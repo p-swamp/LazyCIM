@@ -354,3 +354,42 @@ def test_a_node_whose_container_is_the_substation_itself_is_found_there(make_sto
 
     assert graph.nodes["S1"].substation.id == "S1"
     assert set(graph.nodes) == {"S1"}
+
+
+# ======================================================
+# Topological islands
+# ======================================================
+
+
+def test_a_node_in_an_island_has_it_as_a_container():
+    graph = extract()
+
+    island = graph.nodes["TN1"].container("TopologicalIsland")
+    assert (island.id, island.name) == ("ISL", "Main island")
+
+
+def test_a_node_outside_every_island_has_none():
+    assert extract().nodes["TN4"].container("TopologicalIsland") is None
+
+
+def test_the_island_comes_after_the_geographic_containers():
+    kinds = [c.kind for c in extract().nodes["TN1"].containers]
+
+    assert kinds == [
+        "VoltageLevel",
+        "Substation",
+        "SubGeographicalRegion",
+        "GeographicalRegion",
+        "TopologicalIsland",
+    ]
+
+
+def test_a_connectivity_node_takes_the_island_of_its_topological_node():
+    graph = extract("connectivity_node")
+
+    assert graph.nodes["CN1a"].container("TopologicalIsland").id == "ISL"
+    assert graph.nodes["CN4"].container("TopologicalIsland") is None
+
+
+def test_the_island_resolves_to_its_members():
+    assert extract().resolve("ISL") == {"TN1", "TN2", "TN3"}

@@ -538,6 +538,17 @@ def mini_grid_graph(*, ontology: bool = False) -> Graph:
             TopologicalNode__BaseVoltage=f"@{base}",
         )
 
+    # The energised island: everything but the 132 kV bus behind the transformer.
+    add("ISL", "TopologicalIsland", "Main island")
+    for tn in ("TN1", "TN2", "TN3"):
+        graph.add(
+            (
+                URIRef(f"{MINI}ISL"),
+                URIRef(f"{CIM}TopologicalIsland.TopologicalNodes"),
+                URIRef(f"{MINI}{tn}"),
+            )
+        )
+
     for cn, container, tn in (
         ("CN1a", "VL1", "TN1"),
         ("CN1b", "VL1", "TN1"),

@@ -393,6 +393,28 @@ def _winding_voltages(repo: CIMRepository) -> dict[str, float | None]:
     }
 
 
+def _islands(repo: CIMRepository) -> dict[str, Container]:
+    """For each topological node in an island, the island it belongs to."""
+    frame = _project(
+        repo,
+        "TopologicalIsland",
+        None,
+        id=F._root,
+        name=F.name,
+        nodes=F.TopologicalNodes,
+    )
+    found: dict[str, Container] = {}
+    for row in frame.to_dict("records"):
+        island = Container("TopologicalIsland", row["id"], row["name"] or row["id"])
+        members = row["nodes"] if isinstance(row["nodes"], list) else [row["nodes"]]
+        for member in members:
+            if member is not None and not (
+                isinstance(member, float) and pd.isna(member)
+            ):
+                found[member] = island
+    return found
+
+
 class _NodeTable:
     """Maps terminals onto nodes at the chosen level, and builds the nodes."""
 
@@ -419,6 +441,11 @@ class _NodeTable:
                 container=F.ConnectivityNodeContainer,
             )
             self.topological = {r["id"]: r for r in _rows(frame)}
+
+        #: Topological node id -> the island it is in, for the nodes that have one.
+        self.islands: dict[str, Container] = {}
+        if level != "substation":
+            self.islands = _islands(repo)
 
         needs_connectivity = level != "topological_node" or any(
             t["cn"] and not t["tn"] for t in terminals
@@ -477,10 +504,15 @@ class _NodeTable:
             or (_kilovolts(level["kv"]) if level else None)
             or incident_kv
         )
+        topological_id = node_id if self.level == "topological_node" else row.get("tn")
+        island = self.islands.get(topological_id)
         return GridNode(
             id=node_id,
             name=row.get("name") or node_id,
             level=self.level,
             nominal_kv=kv,
-            containers=self.containers.chain(container_id),
+            containers=(
+                *self.containers.chain(container_id),
+                *((island,) if island else ()),
+            ),
         )

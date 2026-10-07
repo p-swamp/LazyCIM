@@ -246,3 +246,16 @@ def test_combining_with_something_else_is_refused(small_grid):
 def test_something_that_cannot_be_identified_is_refused():
     with pytest.raises(TypeError, match="Cannot tell which object"):
         select.containers(object())
+
+
+def test_an_island_selects_its_buses():
+    from lazycim.viz.graph import Container
+
+    island = (Container("TopologicalIsland", "ISL", "Main"),)
+    nodes = {
+        "a": GridNode("a", "a", "topological_node", containers=island),
+        "b": GridNode("b", "b", "topological_node"),
+    }
+    graph = GridGraph("topological_node", nodes, {}, {})
+
+    assert select.containers("ISL").nodes(graph) == {"a"}
