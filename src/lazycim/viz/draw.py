@@ -17,6 +17,7 @@ from lazycim.viz.figure import Figure
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout import Layout
 from lazycim.viz.layout.auto import auto_layout, complete_layout
+from lazycim.viz.layout.geo import geo_layout
 from lazycim.viz.overlay import Overlay
 from lazycim.viz.select import Selection
 from lazycim.viz.style import Style
@@ -33,6 +34,7 @@ def draw_topology(
     level: str = "auto",
     layout: Layout | str | PathLike[str] | None = None,
     layout_method: str = "auto",
+    projection: str = "equirectangular",
     root: str | None = None,
     seed: int = 0,
     style: Style | str | None = None,
@@ -62,7 +64,12 @@ def draw_topology(
         Positions to use, or a JSON sidecar written by :meth:`Layout.save`. Nodes
         it lacks are placed automatically, around the ones it has.
     layout_method : str
-        ``"auto"``, ``"stress"``, ``"radial"`` or ``"layered"``.
+        ``"auto"``, ``"stress"``, ``"radial"``, ``"layered"``, or
+        ``"geographic"`` to use the coordinates in the model (needs a repository,
+        and cannot be combined with ``layout``). Nodes without coordinates are
+        placed among those that have them.
+    projection : str
+        For the geographic layout: ``"equirectangular"`` or ``"mercator"``.
     root : str, optional
         For the radial layout: the node or container at the centre.
     seed : int
@@ -111,9 +118,10 @@ def draw_topology(
     >>> len(figure.graph.nodes)
     4
     """
+    repository = source if isinstance(source, CIMRepository) else None
     if isinstance(source, GridGraph):
         graph = source
-    elif isinstance(source, CIMRepository):
+    elif repository is not None:
         graph = GridGraph.from_repository(source, level)
     else:
         raise TypeError(
@@ -134,11 +142,9 @@ def draw_topology(
     if not graph.nodes:
         raise ValueError("The selection is empty: there is nothing to draw.")
 
-    if layout is None:
-        positions = auto_layout(graph, layout_method, root=root, seed=seed)
-    else:
-        given = layout if isinstance(layout, Layout) else Layout.load(layout)
-        positions = complete_layout(graph, given, method=layout_method, seed=seed)
+    positions = _positions(
+        graph, repository, layout, layout_method, projection, root, seed
+    )
     logger.debug("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
 
     scene = build_topology_scene(
@@ -153,3 +159,36 @@ def draw_topology(
         attachments=attachments,
     )
     return Figure(scene, graph, positions)
+
+
+def _positions(
+    graph: GridGraph,
+    repository: CIMRepository | None,
+    layout: Layout | str | PathLike[str] | None,
+    method: str,
+    projection: str,
+    root: str | None,
+    seed: int,
+) -> Layout:
+    """Where the nodes go: given, from the model's coordinates, or automatic."""
+    if method == "geographic":
+        if layout is not None:
+            raise ValueError(
+                "Give either layout or layout_method='geographic', not both."
+            )
+        if repository is None:
+            raise ValueError(
+                "A geographic layout needs the repository, not a bare graph."
+            )
+        located = geo_layout(repository, graph, projection=projection)
+        if len(located) == 0:
+            logger.warning(
+                "The model has no coordinates for these nodes; using an automatic layout"
+            )
+            return auto_layout(graph, "auto", root=root, seed=seed)
+        return complete_layout(graph, located, method="auto", seed=seed)
+
+    if layout is None:
+        return auto_layout(graph, method, root=root, seed=seed)
+    given = layout if isinstance(layout, Layout) else Layout.load(layout)
+    return complete_layout(graph, given, method=method, seed=seed)
