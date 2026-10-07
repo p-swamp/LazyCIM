@@ -918,3 +918,19 @@ def test_the_legend_names_the_arrows(small_grid, layout):
 
     texts = [t.text for t in scene.of_kind("legend") if isinstance(t, Text)]
     assert "Power flow" in texts
+
+
+def test_the_values_shown_are_kept_in_the_scene_for_hovering(small_grid, layout):
+    first = overlay.values({"A": 1.5, "AB": 0.4}, label="Quantity")
+    second = overlay.values({"A": 7.0}, label="Other")
+
+    scene = build(small_grid, layout, overlays=[first, second])
+
+    assert scene.meta["values"] == {
+        "A": {"Quantity": 1.5, "Other": 7.0},
+        "AB": {"Quantity": 0.4},
+    }
+
+
+def test_a_scene_without_value_overlays_has_no_values(small_grid, layout):
+    assert build(small_grid, layout).meta["values"] == {}

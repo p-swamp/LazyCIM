@@ -237,6 +237,8 @@ class _Builder:
             if isinstance(item, FlowArrows):
                 self.flows.update(item.flows)
 
+        #: Every value shown, by element id then overlay label, for hover text.
+        self.meta["values"] = {}
         self.node_values: dict[str, tuple[ValueOverlay, float]] = {}
         self.branch_values: dict[str, tuple[ValueOverlay, float]] = {}
         self._match_values()
@@ -260,9 +262,11 @@ class _Builder:
             for key, value in values.data.items():
                 if key in self.graph.nodes and values.target in ("auto", "node"):
                     self.node_values[key] = (values, value)
+                    self.meta["values"].setdefault(key, {})[values.label] = value
                     matched += 1
                 elif key in self.graph.branches and values.target in ("auto", "branch"):
                     self.branch_values[key] = (values, value)
+                    self.meta["values"].setdefault(key, {})[values.label] = value
                     matched += 1
             if matched < len(values.data):
                 logger.debug(
@@ -694,7 +698,7 @@ class _Builder:
 
     def _flow_arrows(self) -> None:
         """An arrowhead on each branch with flow, pointing the way power goes."""
-        size = self.style.node_size * 1.5
+        size = self.style.node_size * 1.2
         for branch_id, flow in self.flows.items():
             path = self.paths.get(branch_id)
             branch = self.graph.branches.get(branch_id)
