@@ -326,7 +326,9 @@ class _Builder:
         self.title_height = style.title_size * 1.6 + 2 if self.title else 0.0
 
         has_attachments = self.show_attachments and bool(self.graph.attachments)
-        reserve = style.node_size * (3.6 if has_attachments else 1.5)
+        reserve = max(
+            style.node_size * (3.6 if has_attachments else 1.5), self._extra_inset()
+        )
         label_x = 0.09 * width if self.label_mode != "none" else 0.0
         label_y = style.font_size * 1.6 if self.label_mode != "none" else 0.0
         inset_x, inset_y = reserve + label_x, reserve + label_y
@@ -364,6 +366,10 @@ class _Builder:
         self.width, self.height = width, height
         self.bottom = margin + self.legend_height + self.colorbar_height
         self.top = margin + self.title_height
+
+    def _extra_inset(self) -> float:
+        """Room to leave round the drawing beyond what the node positions need."""
+        return 0.0
 
     def _page(self, point: Point) -> Point:
         return (
@@ -466,6 +472,10 @@ class _Builder:
             "branch",
         )
 
+    def _middle(self, points: Sequence[Point]) -> tuple[Point, float, int]:
+        """Where a branch's symbol sits and which way it faces: halfway along."""
+        return _along(points)
+
     def _branch_lines(
         self, branch: GridBranch, points: list[Point], alpha: float
     ) -> None:
@@ -473,7 +483,7 @@ class _Builder:
             self.primitives.append(self._line(branch, points, branch.nominal_kv, alpha))
             return
         # A transformer joins two voltages, so each half takes its own.
-        middle, _, index = _along(points)
+        middle, _, index = self._middle(points)
         first = [*points[: index + 1], middle]
         second = [middle, *points[index + 1 :]]
         for half, node_id in ((first, branch.nodes[0]), (second, branch.nodes[-1])):
@@ -492,7 +502,7 @@ class _Builder:
         if name is None:
             return
 
-        middle, angle, _ = _along(points)
+        middle, angle, _ = self._middle(points)
         length = sum(math.dist(a, b) for a, b in pairwise(points))
         size = min(self.style.node_size * 1.8, 0.55 * length)
         if size < 0.6 * self.style.node_size:
@@ -590,6 +600,10 @@ class _Builder:
         best = max(clearance(a) for a in candidates)
         return next(a for a in candidates if clearance(a) >= best - 1e-9)
 
+    def _attachment_symbol(self, kind: str) -> str:
+        """The symbol that draws an attachment of this kind."""
+        return kind
+
     def _attachments(self) -> None:
         style = self.style
         size = style.node_size * 1.7
@@ -647,7 +661,7 @@ class _Builder:
         self.segments.append((start, lead))
         self.primitives.append(
             SymbolRef(
-                first.kind,
+                self._attachment_symbol(first.kind),
                 centre,
                 size,
                 math.degrees(angle) + 90.0,
@@ -736,21 +750,24 @@ class _Builder:
                     self._branch_halo(identifier, color)
                     continue
                 for node_id in sorted(self.graph.resolve(identifier)):
-                    if node_id not in self.pos:
-                        continue
-                    self.primitives.append(
-                        Marker(
-                            self.pos[node_id],
-                            self.style.node_size * 2.4,
-                            "o",
-                            color,
-                            color,
-                            alpha=0.6,
-                            z=_Z_NODE_HALO,
-                            id=node_id,
-                            kind="highlight",
-                        )
-                    )
+                    if node_id in self.pos:
+                        self._halo_node(node_id, color)
+
+    def _halo_node(self, node_id: str, color: str) -> None:
+        """A soft disc behind a highlighted node."""
+        self.primitives.append(
+            Marker(
+                self.pos[node_id],
+                self.style.node_size * 2.4,
+                "o",
+                color,
+                color,
+                alpha=0.6,
+                z=_Z_NODE_HALO,
+                id=node_id,
+                kind="highlight",
+            )
+        )
 
     def _branch_halo(self, identifier: str, color: str) -> None:
         legs = [
@@ -1034,7 +1051,9 @@ class _Builder:
             ("shunt", "Shunt"),
         ):
             if kind in present:
-                items.append(_LegendItem(label, "symbol", symbol=kind))
+                items.append(
+                    _LegendItem(label, "symbol", symbol=self._attachment_symbol(kind))
+                )
         return items
 
     def _legend_rows(
@@ -1097,7 +1116,9 @@ class _Builder:
                     item.symbol,
                     (centre, y),
                     size,
-                    90.0 if item.symbol in ("load", "generator", "shunt") else 0.0,
+                    90.0
+                    if item.symbol in ("load", "generator", "generator_ac", "shunt")
+                    else 0.0,
                     _EDGE,
                     "#ffffff",
                     style.line_width * 0.8,

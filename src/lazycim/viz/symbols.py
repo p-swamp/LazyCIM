@@ -17,6 +17,7 @@ Only the IEC 60617 set exists so far; a set is chosen by
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 __all__ = [
@@ -107,6 +108,19 @@ _IEC: dict[str, Symbol] = {
         Symbol(
             "generator",
             (Ring((0.0, 0.1), 0.9), Glyph("G", (0.0, 0.1), 1.1)),
+        ),
+        # A circle with a sine wave: an AC generator, as in a one-line diagram.
+        Symbol(
+            "generator_ac",
+            (
+                Ring((0.0, 0.0), 1.0),
+                Stroke(
+                    tuple(
+                        (x / 10 - 0.5, 0.28 * math.sin(2 * math.pi * x / 10))
+                        for x in range(11)
+                    )
+                ),
+            ),
         ),
         # A capacitor to earth.
         Symbol(
