@@ -20,6 +20,7 @@ from lazycim.viz.layout.auto import auto_layout, complete_layout
 from lazycim.viz.layout.dl import dl_layout
 from lazycim.viz.layout.geo import geo_layout
 from lazycim.viz.overlay import Overlay
+from lazycim.viz.results import resolve_overlays
 from lazycim.viz.select import Selection
 from lazycim.viz.style import Style
 from lazycim.viz.topology import build_topology_scene
@@ -41,7 +42,7 @@ def draw_topology(
     seed: int = 0,
     style: Style | str | None = None,
     grayscale: bool | None = None,
-    overlays: Iterable[Overlay] = (),
+    overlays: Iterable[Overlay | str] = (),
     labels: str = "auto",
     title: str | None = None,
     legend: bool = True,
@@ -85,9 +86,11 @@ def draw_topology(
         :class:`~lazycim.viz.style.Style`.
     grayscale : bool, optional
         Force grayscale on or off.
-    overlays : iterable of overlays
+    overlays : iterable of overlays or names
         Values, highlights, notes, regions and marks; see
-        :mod:`lazycim.viz.overlay`.
+        :mod:`lazycim.viz.overlay`. The names ``"sv.voltage"``, ``"sv.angle"``,
+        ``"loading"`` and ``"flow_arrows"`` read a solved case from the model;
+        see :mod:`lazycim.viz.results`.
     labels : str
         ``"auto"`` (one per station, dropping those that do not fit), ``"all"``,
         ``"nodes"`` or ``"none"``.
@@ -158,7 +161,7 @@ def draw_topology(
         positions,
         style=style,
         grayscale=grayscale,
-        overlays=overlays,
+        overlays=resolve_overlays(repository, graph, overlays),
         labels=labels,
         title=title,
         legend=legend,

@@ -113,3 +113,13 @@ def diagram_repository(make_store):
     from ...fixtures.graphs import mini_grid_graph
 
     return CIMRepository(make_store(mini_grid_graph(diagrams=True)))
+
+
+@pytest.fixture
+def solved_repository(make_store):
+    """The mini grid with state variables and a current limit."""
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import mini_grid_graph
+
+    return CIMRepository(make_store(mini_grid_graph(results=True)))

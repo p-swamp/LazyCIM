@@ -24,6 +24,7 @@ NAMES = [
     "shunt",
     "fault",
     "outage",
+    "arrow",
 ]
 
 

@@ -23,6 +23,7 @@ from lazycim.viz.graph import Attachment, GridBranch, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import (
     Annotation,
+    FlowArrows,
     Highlight,
     Mark,
     Overlay,
@@ -76,17 +77,18 @@ def _unit(a: Point, b: Point) -> Point:
     return ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
 
 
-def _along(points: Sequence[Point]) -> tuple[Point, float, int]:
-    """The point halfway along a polyline, the direction there, and the segment."""
+def _along(points: Sequence[Point], fraction: float = 0.5) -> tuple[Point, float, int]:
+    """The point a fraction of the way along a polyline, its direction, and segment."""
     lengths = [math.dist(a, b) for a, b in pairwise(points)]
-    half = sum(lengths) / 2
+    remaining = sum(lengths) * fraction
     for index, length in enumerate(lengths):
-        if half <= length or index == len(lengths) - 1:
-            fraction = half / length if length else 0.0
+        if remaining <= length or index == len(lengths) - 1:
+            share = remaining / length if length else 0.0
             a, b = points[index], points[index + 1]
-            point = (a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction)
+            point = (a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share)
             angle = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
             return point, angle, index
+        remaining -= length
     raise ValueError("A polyline needs at least two points.")  # pragma: no cover
 
 
@@ -230,6 +232,10 @@ class _Builder:
         self.annotations = [o for o in overlays if isinstance(o, Annotation)]
         self.regions = [o for o in overlays if isinstance(o, RegionOverlay)]
         self.marks = [o for o in overlays if isinstance(o, Mark)]
+        self.flows: dict[str, float] = {}
+        for item in overlays:
+            if isinstance(item, FlowArrows):
+                self.flows.update(item.flows)
 
         self.node_values: dict[str, tuple[ValueOverlay, float]] = {}
         self.branch_values: dict[str, tuple[ValueOverlay, float]] = {}
@@ -287,6 +293,7 @@ class _Builder:
         self._branches()
         if self.show_attachments:
             self._attachments()
+        self._flow_arrows()
         self._highlights()
         self._marks()
         self._regions()
@@ -685,6 +692,35 @@ class _Builder:
             sum(y for _, y in found) / len(found),
         )
 
+    def _flow_arrows(self) -> None:
+        """An arrowhead on each branch with flow, pointing the way power goes."""
+        size = self.style.node_size * 1.5
+        for branch_id, flow in self.flows.items():
+            path = self.paths.get(branch_id)
+            branch = self.graph.branches.get(branch_id)
+            if path is None or branch is None or flow == 0:
+                continue
+            # Transformers and switches carry a symbol in the middle: sit beside it.
+            fraction = 0.5 if branch.kind in ("line", "series_compensator") else 0.28
+            point, angle, _ = _along(path, fraction)
+            alpha = 1.0 if branch.in_service else _FADED
+            self.primitives.append(
+                SymbolRef(
+                    "arrow",
+                    point,
+                    size,
+                    angle if flow > 0 else angle + 180.0,
+                    _EDGE,
+                    _EDGE,
+                    self.style.line_width * 0.6,
+                    alpha,
+                    _Z_SYMBOL,
+                    branch_id,
+                    "flow_arrow",
+                )
+            )
+            self._reserve(point, size)
+
     def _highlights(self) -> None:
         default = "#8c8c8c" if self.style.grayscale else OKABE_ITO["yellow"]
         for highlight in self.highlights:
@@ -955,6 +991,8 @@ class _Builder:
             items.append(_LegendItem("Closed switch", "symbol", symbol="switch_closed"))
         if any(b.closed is False for b in switches):
             items.append(_LegendItem("Open switch", "symbol", symbol="switch_open"))
+        if self.flows:
+            items.append(_LegendItem("Power flow", "symbol", symbol="arrow"))
         present = (
             {a.kind for a in self.graph.attachments.values()}
             if self.show_attachments
