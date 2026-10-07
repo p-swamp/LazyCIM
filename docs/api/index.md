@@ -49,6 +49,7 @@ for name in (
 | `lazycim.frame` | A query result that can be brought up to date | [Live frames](frames.md) |
 | `debug_object` | Inspect an object's fields | [Repository](repository.md) |
 | `lazycim.demo` | Ready-made models | [Demo data](demo.md) |
+| `lazycim.viz` | Drawing grids (needs the `viz` extra) | [Drawing](viz.md) |
 
 ## Constants
 

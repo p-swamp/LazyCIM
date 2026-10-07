@@ -132,6 +132,7 @@ nav:
       - Transactions: guide/transactions.md
       - Exporting: guide/exporting.md
       - Simulator models: guide/simulation.md
+      - Drawing: guide/drawing.md
       - Performance: guide/performance.md
       - Live data and cache expiry: guide/caching.md
       - Troubleshooting: guide/troubleshooting.md
@@ -163,6 +164,14 @@ nav:
       - Namespaces: api/namespaces.md
       - Simulator models: api/sim.md
       - Live frames: api/frames.md
+      - Drawing:
+          - Overview: api/viz.md
+          - Graph: api/viz-graph.md
+          - Selecting: api/viz-select.md
+          - Layout: api/viz-layout.md
+          - Style: api/viz-style.md
+          - Overlays: api/viz-overlay.md
+          - Scene and renderer: api/viz-scene.md
   - Project:
       - Contributing: project/contributing.md
       - Testing: project/testing.md
