@@ -131,15 +131,16 @@ not be loaded — that is the first thing to check. See
 
 ## The demo model's profiles
 
-The demo loads seven RDFS profiles: the six the test suite uses plus Operation,
+The demo loads eight RDFS profiles: the seven the test suite uses plus Operation,
 so the Measurement classes have a schema:
 
 ```python
 from lazycim.demo import cgmes_profile_files
 
-assert len(cgmes_profile_files()) == 7
+assert len(cgmes_profile_files()) == 8
 ```
 
-Nordic44's *instance* data covers EQ, GL, TP, SSH and SV — there is no
+Nordic44's *instance* data covers EQ, GL, TP, SSH, SV and DL (the diagram
+layout) — there is no
 Operation data, which is why `Analog` has a schema but no members until you
 create one.

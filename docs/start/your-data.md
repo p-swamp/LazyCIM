@@ -82,7 +82,7 @@ from lazycim.demo import cgmes_profile_files
 
 paths = cgmes_profile_files()
 
-assert len(paths) == 7
+assert len(paths) == 8
 assert all(path.suffix == ".rdf" for path in paths)
 ```
 
