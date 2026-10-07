@@ -26,6 +26,7 @@ from lazycim.viz.overlay import (
     FlowArrows,
     Highlight,
     Mark,
+    Outline,
     Overlay,
     RegionOverlay,
     ValueOverlay,
@@ -232,6 +233,7 @@ class _Builder:
         self.annotations = [o for o in overlays if isinstance(o, Annotation)]
         self.regions = [o for o in overlays if isinstance(o, RegionOverlay)]
         self.marks = [o for o in overlays if isinstance(o, Mark)]
+        self.outlines = [o for o in overlays if isinstance(o, Outline)]
         self.flows: dict[str, float] = {}
         for item in overlays:
             if isinstance(item, FlowArrows):
@@ -792,7 +794,31 @@ class _Builder:
             )
             self._reserve(point, size)
 
+    def _outlines(self) -> None:
+        for outline in self.outlines:
+            pad = (
+                outline.margin
+                if outline.margin is not None
+                else self.style.node_size * 5.0
+            )
+            ring = [
+                (
+                    position[0] + pad * math.cos(a * math.pi / 8),
+                    position[1] + pad * math.sin(a * math.pi / 8),
+                )
+                for position in self.pos.values()
+                for a in range(16)
+            ]
+            hull = _hull(ring)
+            color = "#808080"
+            self.primitives.append(
+                Region(tuple(hull), color, alpha=0.05, id=outline.label, z=_Z_REGION)
+            )
+            if outline.label:
+                self._region_label(outline.label, hull, color)
+
     def _regions(self) -> None:
+        self._outlines()
         pad = self.style.node_size * 2.4
         for index, region in enumerate(self.regions):
             found: set[str] = set()

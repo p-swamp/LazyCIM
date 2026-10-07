@@ -934,3 +934,35 @@ def test_the_values_shown_are_kept_in_the_scene_for_hovering(small_grid, layout)
 
 def test_a_scene_without_value_overlays_has_no_values(small_grid, layout):
     assert build(small_grid, layout).meta["values"] == {}
+
+
+def test_an_outline_wraps_every_node_without_any_external_data(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.outline(label="Grid")])
+
+    (region,) = scene.of_type(Region)
+    xs = [p[0] for p in region.points]
+    ys = [p[1] for p in region.points]
+    for marker in scene.of_type(Marker):
+        if marker.kind != "node":
+            continue
+        x, y = marker.position
+        assert min(xs) < x < max(xs) and min(ys) < y < max(ys)
+    assert [t.text for t in scene.of_kind("region_label")] == ["Grid"]
+
+
+def test_an_outline_is_quieter_than_a_region(small_grid, layout):
+    outlined = build(small_grid, layout, overlays=[overlay.outline()])
+    grouped = build(small_grid, layout, overlays=[overlay.region("D", "E")])
+
+    assert outlined.of_type(Region)[0].alpha < grouped.of_type(Region)[0].alpha
+
+
+def test_a_wider_margin_gives_a_bigger_outline(small_grid, layout):
+    def width(margin):
+        (region,) = build(
+            small_grid, layout, overlays=[overlay.outline(margin=margin)]
+        ).of_type(Region)
+        xs = [p[0] for p in region.points]
+        return max(xs) - min(xs)
+
+    assert width(30.0) > width(10.0) + 30.0

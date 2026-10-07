@@ -33,12 +33,14 @@ __all__ = [
     "FlowArrows",
     "Highlight",
     "Mark",
+    "Outline",
     "Overlay",
     "RegionOverlay",
     "ValueOverlay",
     "annotate",
     "highlight",
     "mark",
+    "outline",
     "region",
     "values",
 ]
@@ -127,6 +129,19 @@ class RegionOverlay(Overlay):
 
     ids: tuple[str, ...]
     label: str | None = None
+
+
+@dataclass(frozen=True)
+class Outline(Overlay):
+    """A soft outline around the whole drawing, from the nodes alone.
+
+    ``margin`` is how far it stands off the outermost nodes, in points; a few
+    node widths when ``None``. It needs no map data: it is the hull of what is
+    drawn, which is often all a schematic map of a grid wants.
+    """
+
+    label: str | None = None
+    margin: float | None = None
 
 
 @dataclass(frozen=True)
@@ -249,3 +264,16 @@ def mark(obj: Any, kind: str) -> Mark:
         raise ValueError(f"Unknown mark {kind!r}; use one of {MARK_KINDS}.")
     (identifier,) = _identifiers([obj])
     return Mark(identifier, kind)
+
+
+def outline(label: str | None = None, margin: float | None = None) -> Outline:
+    """Wrap the whole drawing in a soft outline, optionally named.
+
+    Raises
+    ------
+    ValueError
+        For a negative margin.
+    """
+    if margin is not None and margin < 0:
+        raise ValueError(f"margin must not be negative, got {margin}.")
+    return Outline(label, margin)
