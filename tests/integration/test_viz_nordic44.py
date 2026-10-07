@@ -63,3 +63,83 @@ def test_extraction_stays_within_a_bounded_number_of_queries(nordic44_repository
         GridGraph.from_repository(repo)
 
     assert work.queries < 40
+
+
+# ======================================================
+# Drawing
+# ======================================================
+
+
+@pytest.mark.parametrize("style", ["ieee_1col", "ieee_2col"])
+@pytest.mark.parametrize("grayscale", [False, True])
+def test_the_grid_draws_in_the_paper_presets(
+    nordic44_repository, tmp_path, style, grayscale
+):
+    from lazycim.viz import draw_topology
+
+    repo, _ = nordic44_repository
+
+    figure = draw_topology(repo, style=style, grayscale=grayscale, title="Nordic44")
+    written = figure.save(tmp_path / "nordic44.pdf")
+
+    assert written.read_bytes().startswith(b"%PDF")
+    assert (
+        len(figure.scene.of_kind("node")) == 45
+    )  # 60 buses, minus those only open switches reached
+    assert figure.scene.width == pytest.approx(
+        {"ieee_1col": 252.0, "ieee_2col": 515.6}[style], abs=0.5
+    )
+
+
+def test_open_switches_leave_the_default_drawing_but_not_the_graph(nordic44_repository):
+    from lazycim.viz import draw_topology
+
+    repo, _ = nordic44_repository
+
+    shown = draw_topology(repo, switches=True)
+    hidden = draw_topology(repo)
+
+    assert len(shown.graph.nodes) == 60
+    assert len(hidden.graph.nodes) == 45
+    assert not any(b.kind == "switch" for b in hidden.graph.branches.values())
+
+
+def test_a_neighbourhood_can_be_drawn_around_a_substation(nordic44_repository):
+    from lazycim.viz import draw_topology, select
+
+    repo, _ = nordic44_repository
+    oslo = next(
+        n
+        for n in draw_topology(repo).graph.nodes.values()
+        if n.substation.name == "OSLO"
+    )
+
+    figure = draw_topology(repo, select=select.around(oslo.id, hops=1))
+
+    assert 2 <= len(figure.graph.nodes) < 20
+    assert oslo.id in figure.graph.nodes
+
+
+def test_the_high_voltage_backbone_is_a_selection_away(nordic44_repository):
+    from lazycim.viz import draw_topology, select
+
+    repo, _ = nordic44_repository
+
+    figure = draw_topology(repo, select=select.voltage(min_kv=400))
+
+    assert {n.nominal_kv for n in figure.graph.nodes.values()} == {420.0}
+
+
+def test_a_hand_tuned_layout_survives_a_round_trip_through_the_sidecar(
+    nordic44_repository, tmp_path
+):
+    from lazycim.viz import draw_topology
+
+    repo, _ = nordic44_repository
+    first = draw_topology(repo)
+    node = next(iter(first.graph.nodes))
+    first.layout.update({node: (99.0, 99.0)}).save(tmp_path / "n44.layout.json")
+
+    again = draw_topology(repo, layout=tmp_path / "n44.layout.json")
+
+    assert again.layout[node] == (99.0, 99.0)
