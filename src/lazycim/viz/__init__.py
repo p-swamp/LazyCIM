@@ -24,14 +24,19 @@ from typing import Any
 # extra that provides that module's dependencies; ``None`` marks a name that
 # needs no extra and so is always available.
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "Annotation": ("lazycim.viz.overlay", None),
     "Attachment": ("lazycim.viz.graph", None),
     "Container": ("lazycim.viz.graph", None),
     "GridBranch": ("lazycim.viz.graph", None),
     "GridGraph": ("lazycim.viz.graph", None),
     "GridNode": ("lazycim.viz.graph", None),
+    "Highlight": ("lazycim.viz.overlay", None),
     "Layout": ("lazycim.viz.layout", None),
+    "Mark": ("lazycim.viz.overlay", None),
+    "RegionOverlay": ("lazycim.viz.overlay", None),
     "Selection": ("lazycim.viz.select", None),
     "Style": ("lazycim.viz.style", None),
+    "ValueOverlay": ("lazycim.viz.overlay", None),
 }
 
 
@@ -65,12 +70,17 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "Annotation",
     "Attachment",
     "Container",
     "GridBranch",
     "GridGraph",
     "GridNode",
+    "Highlight",
     "Layout",
+    "Mark",
+    "RegionOverlay",
     "Selection",
     "Style",
+    "ValueOverlay",
 ]

@@ -1,0 +1,174 @@
+"""Overlays: what to show on top of the grid."""
+
+from __future__ import annotations
+
+import math
+
+import pandas as pd
+import pytest
+
+from lazycim import L
+from lazycim.demo import load_toy
+from lazycim.viz import overlay
+from lazycim.viz.overlay import Annotation, Highlight, Mark, RegionOverlay, ValueOverlay
+
+# ======================================================
+# Values
+# ======================================================
+
+
+def test_values_can_be_a_dict_keyed_by_id():
+    result = overlay.values({"A": 1.0, "B": 3.0})
+
+    assert isinstance(result, ValueOverlay)
+    assert result.data == {"A": 1.0, "B": 3.0}
+
+
+def test_values_can_be_a_series():
+    result = overlay.values(pd.Series({"A": 1.0, "B": 3.0}))
+
+    assert result.data == {"A": 1.0, "B": 3.0}
+
+
+def test_values_can_be_pairs_of_repository_object_and_value():
+    """Repository objects are not hashable, so they cannot be dict keys."""
+    repo = load_toy()
+    line = repo.query(L.ACLineSegments).first()
+
+    result = overlay.values([(line, 7.5)])
+
+    assert result.data == {line.mRID: 7.5}
+
+
+def test_missing_values_are_dropped():
+    result = overlay.values({"A": 1.0, "B": math.nan, "C": None})
+
+    assert result.data == {"A": 1.0}
+
+
+def test_non_numeric_values_are_refused():
+    with pytest.raises(TypeError, match="number"):
+        overlay.values({"A": "high"})
+
+
+def test_the_limits_default_to_the_data_range():
+    assert overlay.values({"A": 2.0, "B": 6.0}).limits() == (2.0, 6.0)
+
+
+def test_given_limits_win():
+    result = overlay.values({"A": 2.0, "B": 6.0}, vmin=0.0, vmax=10.0)
+
+    assert result.limits() == (0.0, 10.0)
+
+
+def test_constant_data_still_gives_a_usable_range():
+    low, high = overlay.values({"A": 5.0, "B": 5.0}).limits()
+
+    assert low < 5.0 < high
+
+
+def test_empty_values_are_refused():
+    with pytest.raises(ValueError, match="no values"):
+        overlay.values({})
+
+
+def test_inverted_limits_are_refused():
+    with pytest.raises(ValueError, match="vmin"):
+        overlay.values({"A": 1.0}, vmin=5.0, vmax=1.0)
+
+
+def test_a_value_maps_into_the_unit_interval():
+    result = overlay.values({"A": 0.0, "B": 10.0})
+
+    assert result.fraction(0.0) == 0.0
+    assert result.fraction(5.0) == 0.5
+    assert result.fraction(10.0) == 1.0
+
+
+def test_values_outside_the_limits_are_clipped():
+    result = overlay.values({"A": 0.0, "B": 10.0}, vmin=2.0, vmax=8.0)
+
+    assert result.fraction(0.0) == 0.0
+    assert result.fraction(10.0) == 1.0
+
+
+def test_a_value_becomes_a_hex_colour():
+    result = overlay.values({"A": 0.0, "B": 10.0})
+
+    low, high = result.color(0.0), result.color(10.0)
+
+    assert low.startswith("#") and len(low) == 7
+    assert low != high
+
+
+def test_grayscale_colours_are_gray():
+    result = overlay.values({"A": 0.0, "B": 10.0})
+
+    for value in (0.0, 5.0, 10.0):
+        colour = result.color(value, grayscale=True)
+        assert colour[1:3] == colour[3:5] == colour[5:7]
+
+
+def test_an_unknown_colormap_is_refused():
+    with pytest.raises(ValueError, match="colormap"):
+        overlay.values({"A": 1.0}, cmap="not-a-colormap")
+
+
+def test_the_target_must_be_known():
+    with pytest.raises(ValueError, match="target"):
+        overlay.values({"A": 1.0}, target="edges")
+
+
+# ======================================================
+# Highlights, annotations, regions and marks
+# ======================================================
+
+
+def test_highlight_collects_ids():
+    result = overlay.highlight("A", "B", color="#ff0000")
+
+    assert isinstance(result, Highlight)
+    assert result.ids == ("A", "B")
+    assert result.color == "#ff0000"
+
+
+def test_highlight_accepts_a_list():
+    assert overlay.highlight(["A", "B"]).ids == ("A", "B")
+
+
+def test_annotate_pairs_an_object_with_text():
+    result = overlay.annotate("A", "N-1 violated")
+
+    assert isinstance(result, Annotation)
+    assert (result.id, result.text) == ("A", "N-1 violated")
+
+
+def test_an_annotation_needs_text():
+    with pytest.raises(ValueError, match="text"):
+        overlay.annotate("A", "")
+
+
+def test_region_groups_objects_under_a_label():
+    result = overlay.region("A", "B", label="Area 1")
+
+    assert isinstance(result, RegionOverlay)
+    assert result.ids == ("A", "B")
+    assert result.label == "Area 1"
+
+
+@pytest.mark.parametrize("kind", ["fault", "outage"])
+def test_mark_flags_an_object(kind):
+    result = overlay.mark("A", kind)
+
+    assert isinstance(result, Mark)
+    assert result.kind == kind
+
+
+def test_an_unknown_mark_is_refused():
+    with pytest.raises(ValueError, match="mark"):
+        overlay.mark("A", "explosion")
+
+
+def test_overlays_are_immutable():
+    with pytest.raises(AttributeError):
+        overlay.highlight("A").ids = ("B",)
