@@ -30,6 +30,8 @@ from lazycim.viz.select import _identifiers
 __all__ = [
     "MARK_KINDS",
     "Annotation",
+    "Brace",
+    "Callout",
     "FlowArrows",
     "Highlight",
     "Mark",
@@ -38,6 +40,8 @@ __all__ = [
     "RegionOverlay",
     "ValueOverlay",
     "annotate",
+    "brace",
+    "callout",
     "highlight",
     "mark",
     "outline",
@@ -121,6 +125,35 @@ class Annotation(Overlay):
 
     id: str
     text: str
+
+
+@dataclass(frozen=True)
+class Callout(Overlay):
+    """A boxed label next to one element, optionally with a dotted link to another.
+
+    The box sits beside ``near``. With ``to``, a dotted line runs from the box
+    to that element, ending in an arrowhead unless ``arrow`` is false: a note
+    such as "PSS off" beside a generator, or a control signal drawn from a box
+    to a measurement point.
+    """
+
+    text: str
+    near: str
+    to: str | None = None
+    arrow: bool = True
+
+
+@dataclass(frozen=True)
+class Brace(Overlay):
+    """A curly brace under (or over) a group of elements, with a name.
+
+    Spans the group from its leftmost to its rightmost element, for marking an
+    area of the grid: "Area 1", "Area 2".
+    """
+
+    ids: tuple[str, ...]
+    label: str | None = None
+    side: str = "below"
 
 
 @dataclass(frozen=True)
@@ -277,3 +310,25 @@ def outline(label: str | None = None, margin: float | None = None) -> Outline:
     if margin is not None and margin < 0:
         raise ValueError(f"margin must not be negative, got {margin}.")
     return Outline(label, margin)
+
+
+def callout(text: str, near: Any, *, to: Any = None, arrow: bool = True) -> Callout:
+    """A boxed label beside ``near``, optionally linked by a dotted line to ``to``."""
+    if not text:
+        raise ValueError("A callout needs text.")
+    (place,) = _identifiers([near])
+    target = None if to is None else _identifiers([to])[0]
+    return Callout(text, place, target, arrow)
+
+
+def brace(*objects: Any, label: str | None = None, side: str = "below") -> Brace:
+    """A brace under (``side="below"``) or over (``"above"``) a group, with a name.
+
+    Raises
+    ------
+    ValueError
+        For any side but ``"above"`` or ``"below"``.
+    """
+    if side not in ("above", "below"):
+        raise ValueError(f"side must be 'above' or 'below', got {side!r}.")
+    return Brace(tuple(_identifiers(objects)), label, side)

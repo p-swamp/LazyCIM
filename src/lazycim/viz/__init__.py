@@ -26,6 +26,8 @@ from typing import Any
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "Annotation": ("lazycim.viz.overlay", None),
     "Attachment": ("lazycim.viz.graph", None),
+    "Brace": ("lazycim.viz.overlay", None),
+    "Callout": ("lazycim.viz.overlay", None),
     "Container": ("lazycim.viz.graph", None),
     "Figure": ("lazycim.viz.figure", None),
     "FlowArrows": ("lazycim.viz.overlay", None),
@@ -77,6 +79,8 @@ def __dir__() -> list[str]:
 __all__ = [
     "Annotation",
     "Attachment",
+    "Brace",
+    "Callout",
     "Container",
     "Figure",
     "FlowArrows",

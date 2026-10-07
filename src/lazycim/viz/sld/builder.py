@@ -271,6 +271,16 @@ class _SldBuilder(_Builder):
             )
         return overlaps
 
+    def _node_extent(self, node_id: str) -> tuple[float, float, float, float]:
+        (x0, y0), (x1, y1) = self.plans[node_id].extent
+        half = self.thickness / 2
+        return (
+            min(x0, x1) - half,
+            min(y0, y1) - half,
+            max(x0, x1) + half,
+            max(y0, y1) + half,
+        )
+
     def _halo_node(self, node_id: str, color: str) -> None:
         bar = self.plans[node_id]
         self.primitives.append(

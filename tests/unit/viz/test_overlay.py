@@ -194,3 +194,53 @@ def test_an_outline_needs_no_arguments():
 def test_a_negative_margin_is_refused():
     with pytest.raises(ValueError, match="margin"):
         overlay.outline(margin=-1.0)
+
+
+# ======================================================
+# Callouts and braces
+# ======================================================
+
+
+def test_a_callout_names_what_it_is_next_to_and_what_it_points_at():
+    result = overlay.callout("PSS off", near="G8", to="BUS25")
+
+    assert isinstance(result, overlay.Callout)
+    assert (result.text, result.near, result.to, result.arrow) == (
+        "PSS off",
+        "G8",
+        "BUS25",
+        True,
+    )
+
+
+def test_a_callout_need_not_point_at_anything():
+    result = overlay.callout("TCSC", near="L26-27")
+
+    assert result.to is None
+
+
+def test_a_callout_can_do_without_the_arrowhead():
+    assert overlay.callout("P-POD", near="A", to="B", arrow=False).arrow is False
+
+
+def test_a_callout_needs_text():
+    with pytest.raises(ValueError, match="text"):
+        overlay.callout("", near="A")
+
+
+def test_a_brace_spans_a_group_and_may_be_named():
+    result = overlay.brace("A", "B", label="Area 1")
+
+    assert isinstance(result, overlay.Brace)
+    assert result.ids == ("A", "B")
+    assert (result.label, result.side) == ("Area 1", "below")
+
+
+@pytest.mark.parametrize("side", ["above", "below"])
+def test_a_brace_goes_above_or_below(side):
+    assert overlay.brace("A", side=side).side == side
+
+
+def test_a_brace_cannot_go_sideways():
+    with pytest.raises(ValueError, match="side"):
+        overlay.brace("A", side="left")

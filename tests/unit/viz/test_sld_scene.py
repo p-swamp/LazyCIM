@@ -492,3 +492,34 @@ def test_a_layout_with_missing_nodes_is_refused(small_grid):
 
 def test_unused_imports_stay_used():
     assert Marker and PRESETS
+
+
+# ======================================================
+# Callouts and braces
+# ======================================================
+
+
+def test_a_brace_under_a_group_of_bars_spans_their_ends(small_grid, layout):
+    scene = build(
+        small_grid.subgraph(set(POSITIONS) - {"F"}),
+        layout,
+        overlays=[overlay.brace("A", "C", label="Area 1")],
+    )
+    bars = by_id(scene, "bar", Polyline)
+
+    (brace,) = [p for p in scene.of_kind("brace") if isinstance(p, Polyline)]
+    xs = [x for x, _ in brace.points]
+    assert min(xs) <= min(x for n in "AC" for x, _ in bars[n].points)
+    assert max(xs) >= max(x for n in "AC" for x, _ in bars[n].points)
+    assert max(y for _, y in brace.points) < bars["A"].points[0][1]
+
+
+def test_a_callout_beside_a_bar_points_at_a_link(small_grid, layout):
+    scene = build(
+        small_grid.subgraph(set(POSITIONS) - {"F"}),
+        layout,
+        overlays=[overlay.callout("TCSC", near="B", to="AB")],
+    )
+
+    assert [t.text for t in scene.of_kind("callout")] == ["TCSC"]
+    assert len(scene.of_kind("callout_link")) == 1

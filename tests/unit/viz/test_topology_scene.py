@@ -966,3 +966,109 @@ def test_a_wider_margin_gives_a_bigger_outline(small_grid, layout):
         return max(xs) - min(xs)
 
     assert width(30.0) > width(10.0) + 30.0
+
+
+# ======================================================
+# Callouts and braces
+# ======================================================
+
+
+def test_a_callout_is_a_boxed_note_beside_what_it_names(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.callout("PSS off", near="D")])
+    nodes = by_id(scene, "node", Marker)
+
+    (note,) = scene.of_kind("callout")
+    assert (note.text, note.boxed) == ("PSS off", True)
+    assert math.dist(note.position, nodes["D"].position) < 60
+    assert scene.of_kind("callout_link") == []
+
+
+def test_a_callout_can_point_at_another_element_with_a_dotted_arrow(small_grid, layout):
+    scene = build(
+        small_grid, layout, overlays=[overlay.callout("P-POD", near="D", to="AB")]
+    )
+    nodes = by_id(scene, "node", Marker)
+
+    (link,) = scene.of_kind("callout_link")
+    (head,) = scene.of_kind("callout_arrow")
+    assert link.dashes is not None
+    middle = (
+        (nodes["A"].position[0] + nodes["B"].position[0]) / 2,
+        (nodes["A"].position[1] + nodes["B"].position[1]) / 2,
+    )
+    assert math.dist(link.points[-1], middle) < 1e-6
+    assert head.symbol == "arrow"
+    assert math.dist(head.position, link.points[-1]) < head.size
+
+
+def test_the_dotted_link_starts_on_the_edge_of_the_box(small_grid, layout):
+    scene = build(
+        small_grid, layout, overlays=[overlay.callout("P-POD", near="D", to="AB")]
+    )
+
+    (note,) = scene.of_kind("callout")
+    (link,) = scene.of_kind("callout_link")
+    x0, y0, x1, y1 = note.bbox()
+    sx, sy = link.points[0]
+    assert x0 - 1e-6 <= sx <= x1 + 1e-6 and y0 - 1e-6 <= sy <= y1 + 1e-6
+
+
+def test_a_callout_without_an_arrowhead_has_none(small_grid, layout):
+    scene = build(
+        small_grid,
+        layout,
+        overlays=[overlay.callout("P-POD", near="D", to="AB", arrow=False)],
+    )
+
+    assert scene.of_kind("callout_link")
+    assert scene.of_kind("callout_arrow") == []
+
+
+def test_a_callout_about_something_not_drawn_is_dropped(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.callout("X", near="nowhere")])
+
+    assert scene.of_kind("callout") == []
+
+
+def test_a_callout_that_points_at_nothing_drawn_still_shows_its_box(small_grid, layout):
+    scene = build(
+        small_grid, layout, overlays=[overlay.callout("X", near="D", to="nowhere")]
+    )
+
+    assert len(scene.of_kind("callout")) == 1
+    assert scene.of_kind("callout_link") == []
+
+
+def test_a_brace_spans_a_group_below_it_and_is_named(small_grid, layout):
+    scene = build(
+        small_grid, layout, overlays=[overlay.brace("D", "E", label="Feeder")]
+    )
+    nodes = by_id(scene, "node", Marker)
+
+    (brace,) = [p for p in scene.of_kind("brace") if isinstance(p, Polyline)]
+    (label,) = scene.of_kind("brace_label")
+    xs = [x for x, _ in brace.points]
+    low = min(nodes["D"].position[1], nodes["E"].position[1])
+    assert min(xs) <= min(nodes[n].position[0] for n in "DE")
+    assert max(xs) >= max(nodes[n].position[0] for n in "DE")
+    assert max(y for _, y in brace.points) < low
+    assert label.text == "Feeder"
+    assert label.position[1] < min(y for _, y in brace.points) + 1e-6
+
+
+def test_a_brace_above_a_group_sits_over_it(small_grid, layout):
+    scene = build(
+        small_grid,
+        layout,
+        overlays=[overlay.brace("A", "B", label="Top", side="above")],
+    )
+    nodes = by_id(scene, "node", Marker)
+
+    (brace,) = [p for p in scene.of_kind("brace") if isinstance(p, Polyline)]
+    assert min(y for _, y in brace.points) > nodes["A"].position[1]
+
+
+def test_a_brace_of_things_not_drawn_is_dropped(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.brace("nowhere")])
+
+    assert scene.of_kind("brace", "brace_label") == []
