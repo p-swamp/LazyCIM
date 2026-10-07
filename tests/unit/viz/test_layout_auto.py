@@ -359,3 +359,17 @@ def test_a_three_winding_junction_sits_among_its_windings_when_layered():
 
     ys = [layout[n][1] for n in "ABC"]
     assert min(ys) <= layout["T"][1] <= max(ys)
+
+
+def test_completing_keeps_the_bars_of_nodes_in_the_graph(small_grid):
+    given = Layout({"A": (0, 0)}, bars={"A": ("v", 12.0), "ghost": ("h", 3.0)})
+
+    done = complete_layout(small_grid, given)
+
+    assert done.bars == {"A": ("v", 12.0)}
+
+
+def test_completing_nothing_keeps_the_bars_too(small_grid):
+    done = complete_layout(small_grid, Layout(bars={}), seed=1)
+
+    assert done.bars == {}
