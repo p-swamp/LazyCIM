@@ -216,6 +216,13 @@ def place_labels(
     return result
 
 
+#: What a crossing of a line costs against moving one ring further out. A
+#: label that crosses one line is worse than one a ring away on a leader.
+_CROSSING_COST = 6.0
+_RING_COST = 3.0
+_LOOKAHEAD = 2
+
+
 def _best_spot(
     request: LabelRequest,
     rings: int,
@@ -224,9 +231,19 @@ def _best_spot(
     segments: Sequence[tuple[Point, Point]],
     bounds: Rect,
 ) -> tuple[Text, int] | None:
-    """The closest free spot, or ``None`` when every one hits something."""
+    """The cheapest free spot, or ``None`` when every one hits something.
+
+    Spots that overlap another label, a marker or the page edge are never
+    taken. Among the rest, a crossing of a line costs more than a ring of
+    distance, so a label moves out before it sits on a line. The search stops a
+    couple of rings past the first free spot, where distance outweighs anything
+    a further ring could save.
+    """
+    best: tuple[float, Text, int] | None = None
+    first_free: int | None = None
     for ring in range(rings):
-        best: tuple[float, Text] | None = None
+        if first_free is not None and ring > first_free + _LOOKAHEAD:
+            break
         for order, direction in enumerate(_DIRECTIONS):
             text = _candidate(request, ring, direction)
             box = _padded(text.bbox())
@@ -236,10 +253,10 @@ def _best_spot(
                 or any(_overlap(box, other) > 0 for other in obstacles)
             ):
                 continue
+            if first_free is None:
+                first_free = ring
             crossings = sum(_crosses(box, segment) for segment in segments)
-            cost = crossings * 5.0 + order * 0.2
+            cost = crossings * _CROSSING_COST + ring * _RING_COST + order * 0.2
             if best is None or cost < best[0]:
-                best = (cost, text)
-        if best is not None:
-            return best[1], ring
-    return None
+                best = (cost, text, ring)
+    return None if best is None else (best[1], best[2])

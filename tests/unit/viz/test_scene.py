@@ -218,3 +218,15 @@ def test_the_requested_text_and_style_carry_through():
         7.0,
     )
     assert text.id == "a"
+
+
+def test_a_clear_spot_a_little_further_out_beats_a_near_one_on_a_line():
+    """Three close lines cross every spot beside the node; one ring out is clear."""
+    lines = [((0.0, y), (200.0, y)) for y in (54.0, 60.0, 66.0)]
+
+    result = place_labels([request("a", 100, 60, "AB")], [], lines, BOUNDS)
+
+    (text,) = result.texts
+    _, y0, _, y1 = text.bbox()
+    assert not any(y0 < y < y1 for _, (_, y) in lines)
+    assert result.leaders
