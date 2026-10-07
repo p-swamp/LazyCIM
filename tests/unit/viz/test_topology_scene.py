@@ -675,3 +675,54 @@ def test_an_outage_mark_uses_the_outage_symbol(small_grid, layout):
 def test_an_unrecognised_overlay_is_refused(small_grid, layout):
     with pytest.raises(TypeError, match="overlay"):
         build(small_grid, layout, overlays=["red"])
+
+
+# ======================================================
+# Attachments on and off
+# ======================================================
+
+
+def crowded_graph(n: int):
+    from lazycim.viz.graph import Attachment, GridGraph, GridNode
+
+    nodes = {
+        f"n{i}": GridNode(f"n{i}", f"N{i}", "topological_node", 100.0) for i in range(n)
+    }
+    attachments = {
+        f"g{i}": Attachment(
+            f"g{i}", f"G{i}", "generator", "SynchronousMachine", f"n{i}"
+        )
+        for i in range(n)
+    }
+    positions = {f"n{i}": (i % 8, i // 8) for i in range(n)}
+    return GridGraph("topological_node", nodes, {}, attachments), Layout(positions)
+
+
+def test_attachments_can_be_left_out(small_grid, layout):
+    scene = build(small_grid, layout, attachments=False)
+
+    assert scene.of_kind("attachment", "stub", "count") == []
+    texts = [t.text for t in scene.of_kind("legend") if isinstance(t, Text)]
+    assert "Load" not in texts and "Generator" not in texts
+
+
+def test_a_small_grid_shows_its_attachments_by_default(small_grid, layout):
+    assert build(small_grid, layout).of_kind("attachment")
+
+
+def test_a_crowded_narrow_figure_hides_attachments_by_default():
+    graph, layout = crowded_graph(40)
+
+    assert build(graph, layout).of_kind("attachment") == []
+
+
+def test_the_same_grid_in_a_wide_figure_shows_them():
+    graph, layout = crowded_graph(40)
+
+    assert build(graph, layout, style="ieee_2col").of_kind("attachment")
+
+
+def test_hiding_by_default_can_be_overridden():
+    graph, layout = crowded_graph(40)
+
+    assert build(graph, layout, attachments=True).of_kind("attachment")

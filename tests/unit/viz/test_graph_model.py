@@ -210,3 +210,48 @@ def test_a_branch_needs_two_nodes():
 def test_an_attachment_kind_is_validated():
     with pytest.raises(ValueError, match="kind"):
         Attachment("x", "x", "bogus", "Thing", "a")
+
+
+# ======================================================
+# Hiding switches
+# ======================================================
+
+
+def test_without_switches_removes_them_and_the_nodes_only_they_reached(small_grid):
+    """F hangs off the grid by the open breaker BF alone."""
+    result = small_grid.without_switches()
+
+    assert "BF" not in result.branches
+    assert "F" not in result.nodes
+    assert set(result.nodes) == {"A", "B", "C", "D", "E"}
+
+
+def test_without_switches_keeps_the_rest_untouched(small_grid):
+    result = small_grid.without_switches()
+
+    assert set(result.branches) == {"AB", "BC", "CA", "T1", "DE"}
+    assert set(result.attachments) == set(small_grid.attachments)
+
+
+def test_a_node_that_was_isolated_all_along_is_kept():
+    graph = GridGraph("topological_node", _nodes("a", "b"), {}, {})
+
+    assert set(graph.without_switches().nodes) == {"a", "b"}
+
+
+def test_the_attachments_of_a_node_left_behind_go_with_it():
+    nodes = _nodes("a", "b", "c")
+    branches = {
+        "ab": GridBranch("ab", "ab", "line", "ACLineSegment", ("a", "b")),
+        "bc": GridBranch("bc", "bc", "switch", "Breaker", ("b", "c"), closed=False),
+    }
+    load = Attachment("l", "l", "load", "ConformLoad", "c")
+    graph = GridGraph("topological_node", nodes, branches, {"l": load})
+
+    assert graph.without_switches().attachments == {}
+
+
+def test_a_graph_with_no_switches_comes_back_as_it_is(small_grid):
+    plain = small_grid.subgraph({"A", "B", "C"})
+
+    assert plain.without_switches() is plain

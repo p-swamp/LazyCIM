@@ -44,7 +44,11 @@ from lazycim.viz.scene import (
 from lazycim.viz.style import OKABE_ITO, Style, resolve_style
 from lazycim.viz.symbols import get_symbol
 
-__all__ = ["LABEL_MODES", "build_topology_scene"]
+__all__ = ["CROWDED_NODES_PER_INCH", "LABEL_MODES", "build_topology_scene"]
+
+#: Above this many nodes per inch of figure width, attachments are left out by
+#: default: at that density their symbols hide more than they tell.
+CROWDED_NODES_PER_INCH = 10.0
 
 #: ``"auto"``: one label per station, dropping any that do not fit. ``"all"``:
 #: the same, but none dropped. ``"nodes"``: one per node. ``"none"``.
@@ -129,6 +133,7 @@ def build_topology_scene(
     labels: str = "auto",
     title: str | None = None,
     legend: bool = True,
+    attachments: bool | None = None,
 ) -> Scene:
     """Build the drawing of a graph.
 
@@ -150,6 +155,10 @@ def build_topology_scene(
         A title above the drawing.
     legend : bool
         Whether to add a legend of voltages and equipment.
+    attachments : bool | None
+        Draw loads, generators and shunts beside their nodes. ``None`` draws
+        them unless the figure is crowded: more than
+        :data:`CROWDED_NODES_PER_INCH` nodes per inch of width.
 
     Raises
     ------
@@ -177,7 +186,19 @@ def build_topology_scene(
             + ("..." if len(missing) > 5 else "")
         )
 
-    return _Builder(graph, layout, resolved, chosen, labels, title, legend).build()
+    if attachments is None:
+        attachments = len(graph.nodes) / resolved.width_in <= CROWDED_NODES_PER_INCH
+        if not attachments and graph.attachments:
+            logger.info(
+                "Leaving out loads, generators and shunts: {} nodes in {:.1f} in is "
+                "crowded. Pass attachments=True to draw them.",
+                len(graph.nodes),
+                resolved.width_in,
+            )
+
+    return _Builder(
+        graph, layout, resolved, chosen, labels, title, legend, attachments
+    ).build()
 
 
 class _Builder:
@@ -192,8 +213,10 @@ class _Builder:
         labels: str,
         title: str | None,
         legend: bool,
+        attachments: bool,
     ) -> None:
         self.graph = graph
+        self.show_attachments = attachments
         self.layout = layout
         self.style = style
         self.label_mode = labels
@@ -262,7 +285,8 @@ class _Builder:
         self._frame(legend_items)
         self._nodes()
         self._branches()
-        self._attachments()
+        if self.show_attachments:
+            self._attachments()
         self._highlights()
         self._marks()
         self._regions()
@@ -288,7 +312,7 @@ class _Builder:
         self.colorbar_height = len(self.used_values) * self._colorbar_block()
         self.title_height = style.title_size * 1.6 + 2 if self.title else 0.0
 
-        has_attachments = bool(self.graph.attachments)
+        has_attachments = self.show_attachments and bool(self.graph.attachments)
         reserve = style.node_size * (3.6 if has_attachments else 1.5)
         label_x = 0.09 * width if self.label_mode != "none" else 0.0
         label_y = style.font_size * 1.6 if self.label_mode != "none" else 0.0
@@ -949,7 +973,11 @@ class _Builder:
             items.append(_LegendItem("Closed switch", "symbol", symbol="switch_closed"))
         if any(b.closed is False for b in switches):
             items.append(_LegendItem("Open switch", "symbol", symbol="switch_open"))
-        present = {a.kind for a in self.graph.attachments.values()}
+        present = (
+            {a.kind for a in self.graph.attachments.values()}
+            if self.show_attachments
+            else set()
+        )
         for kind, label in (
             ("load", "Load"),
             ("generator", "Generator"),

@@ -307,6 +307,28 @@ class GridGraph:
             attachments=attachments,
         )
 
+    def without_switches(self) -> GridGraph:
+        """The graph with every switch removed, open or closed.
+
+        Nodes that only a switch reached go with it, along with their
+        attachments: with the switches gone they would float free of the rest.
+        A node that never had a branch at all is kept.
+        """
+        switches = {b.id for b in self.branches.values() if b.kind == "switch"}
+        if not switches:
+            return self
+
+        branches = {k: b for k, b in self.branches.items() if k not in switches}
+        before = {n for b in self.branches.values() for n in b.nodes}
+        after = {n for b in branches.values() for n in b.nodes}
+        keep = set(self.nodes) - (before - after)
+        return GridGraph(
+            level=self.level,
+            nodes={n: self.nodes[n] for n in self.nodes if n in keep},
+            branches=branches,
+            attachments={k: a for k, a in self.attachments.items() if a.node in keep},
+        )
+
     def _anchors(self, keep: set[str]) -> dict[str, str]:
         """For each dropped node, the nearest kept node reached through dropped ones.
 
