@@ -424,6 +424,135 @@ assert len(overview.graph.nodes) == 44
 show(overview, "<b>One node per substation</b>, 44 in all.")
 ```
 
+### On a map, and on the model's own drawing
+
+Nordic44 carries two kinds of position. Its **geographical** profile gives
+coordinates for each substation and the bends of each line;
+`layout_method="geographic"` projects them onto a plane, equirectangular by
+default or `projection="mercator"`. `overlay.outline()` wraps the result in a
+soft outline of where the grid reaches, from the nodes alone, so no map data is
+needed.
+
+```python exec="on" source="above" html="1" session="drawing"
+on_a_map = draw_topology(
+    nordic44,
+    level="substation",
+    layout_method="geographic",
+    attachments=False,
+    overlays=[overlay.outline("Nordic grid")],
+    style="ieee_2col",
+    title="Geographic layout",
+)
+
+assert on_a_map.layout.coordinate_system == "geographic"
+assert len(on_a_map.layout) == 44
+
+show(on_a_map, "<b>Substations at their coordinates</b>, true proportions.")
+```
+
+Its **diagram layout** profile holds the schematic drawings the model's authors
+made. `layout_method="diagram"` follows one, by name, or by default the diagram
+that shows most of your graph:
+
+```python exec="on" source="above" html="1" session="drawing"
+schematic = draw_topology(
+    nordic44,
+    level="substation",
+    layout_method="diagram",
+    diagram="Nordic Synchronous Area",
+    attachments=False,
+    style="ieee_2col",
+    title="The model's own diagram",
+)
+
+assert schematic.layout.coordinate_system == "diagram"
+
+show(schematic, "<b>Following the model's diagram layout</b>, named by its authors.")
+```
+
+Either way, nodes the model has no position for are placed among those that do,
+and a model with none at all falls back to an automatic layout with a warning.
+
+### A solved case
+
+A model with state variables can be drawn with its results. Name the overlay,
+and LazyCIM reads `SvVoltage`, `SvPowerFlow` and the current limits with a few
+bulk queries:
+
+| Name | Shows |
+| --- | --- |
+| `"sv.voltage"` | node voltage in kV, as colour |
+| `"sv.angle"` | node voltage angle in degrees, as colour |
+| `"loading"` | current over the lowest current limit, as colour on each branch |
+| `"flow_arrows"` | an arrow along each branch, pointing the way active power flows |
+
+```python exec="on" source="above" html="1" session="drawing"
+solved = draw_topology(
+    nordic44,
+    style="ieee_2col",
+    layout_method="diagram",
+    attachments=False,
+    overlays=["sv.voltage", "loading", "flow_arrows"],
+    title="A solved case",
+)
+
+assert len(solved.scene.of_kind("flow_arrow")) > 50
+assert solved.scene.meta["values"]
+
+show(solved, "<b>Voltage, loading and active power flow</b> from the model's state variables.")
+```
+
+The same functions are in `lazycim.viz.results`, if you want the overlay itself.
+Loading is read at the first terminal of a branch that has a result, and a
+branch with no rating is left out of it.
+
+### Interactive
+
+`Figure.to_plotly()` gives a Plotly figure for exploring: pan, zoom, and hover a
+node or branch for its mRID, name, voltage and values. It is for looking, not
+for editing: nothing drags. `figure.save("grid.html")` writes it as a page.
+
+```python exec="on" source="above" html="1" session="drawing"
+exploring = draw_topology(
+    nordic44,
+    select=select.around(arendal.id, hops=2),
+    overlays=["sv.voltage"],
+    style="screen",
+)
+
+print(exploring.to_plotly().to_html(full_html=False, include_plotlyjs="cdn"))
+print(f"<p><small>{CAPTION}</small></p>")
+```
+
+### For LaTeX
+
+`figure.save("grid.tex")` writes a standalone document, and `grid.tikz` the bare
+picture to `\input` in your paper. The output is plain TikZ: it needs only
+`tikz` and its `shapes.geometric` library, and the symbols are drawn from the
+same shapes as in the PDF, so the two agree. One point is one point, so the
+figure is as large in the document as it was drawn; scale it as you would any
+picture.
+
+```python
+with tempfile.TemporaryDirectory() as directory:
+    picture = figure.save(Path(directory) / "nordic44.tikz")
+    document = figure.save(Path(directory) / "nordic44.tex")
+
+    assert picture.read_text(encoding="utf-8").startswith("% LazyCIM figure")
+    assert "\\documentclass" in document.read_text(encoding="utf-8")
+```
+
+```latex
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric}
+% ...
+\begin{figure}
+  \centering
+  \input{nordic44.tikz}
+  \caption{The Nordic44 test grid.}
+\end{figure}
+```
+
 !!! note "Nordic44 is licensed CC BY-NC-SA 4.0"
 
     Figures drawn from Nordic44 are derived from it and carry the same licence:

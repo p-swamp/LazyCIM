@@ -27,6 +27,18 @@ without looking at pixels, and any renderer only has to place each one.
     options:
       show_root_heading: false
 
+## TikZ writer
+
+::: lazycim.viz.render.tikz
+    options:
+      show_root_heading: false
+
+## Plotly renderer
+
+::: lazycim.viz.render.plotly
+    options:
+      show_root_heading: false
+
 ## matplotlib renderer
 
 ::: lazycim.viz.render.mpl

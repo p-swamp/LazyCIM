@@ -19,6 +19,7 @@ from lazycim.expressions import F
 from lazycim.lazy import CIMClass
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout.core import Layout, Point
+from lazycim.viz.layout.stations import spread_shared
 
 if TYPE_CHECKING:
     from lazycim.repository import CIMRepository
@@ -26,10 +27,6 @@ if TYPE_CHECKING:
 __all__ = ["PROJECTIONS", "geo_layout", "project"]
 
 PROJECTIONS: tuple[str, ...] = ("equirectangular", "mercator")
-
-#: How far apart nodes sharing one substation are drawn, as a fraction of the
-#: larger side of the map.
-_SPREAD = 0.012
 
 
 def project(
@@ -154,26 +151,7 @@ def geo_layout(
         n: project(*c, lat0=lat0, projection=projection) for n, c in anchors.items()
     }
 
-    xs = [x for x, _ in flat.values()]
-    ys = [y for _, y in flat.values()]
-    radius = _SPREAD * max(max(xs) - min(xs), max(ys) - min(ys), 1e-9)
-
-    sharing: dict[tuple[float, float], list[str]] = defaultdict(list)
-    for node_id, position in flat.items():
-        sharing[position].append(node_id)
-
-    positions: dict[str, Point] = {}
-    for position, members in sharing.items():
-        members.sort(key=lambda n: (-(graph.nodes[n].nominal_kv or 0.0), n))
-        if len(members) == 1:
-            positions[members[0]] = position
-            continue
-        for index, node_id in enumerate(members):
-            angle = 2 * math.pi * index / len(members) + math.pi / 2
-            positions[node_id] = (
-                position[0] + radius * math.cos(angle),
-                position[1] + radius * math.sin(angle),
-            )
+    positions = spread_shared(graph, flat)
 
     waypoints: dict[str, list[Point]] = {}
     for branch_id in graph.branches:
