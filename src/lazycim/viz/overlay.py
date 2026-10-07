@@ -1,0 +1,238 @@
+"""What to show on top of the grid: values, highlights, notes, areas and marks.
+
+Every constructor identifies objects by mRID, or accepts repository objects,
+queries and lists of them. Overlays are plain frozen data, resolved against a
+graph only when it is drawn, so one overlay works on any selection of the grid
+and ids the drawing does not contain are ignored.
+
+Examples
+--------
+>>> from lazycim.viz import overlay
+>>> loading = overlay.values({"LINE-1": 0.62, "LINE-2": 0.97}, label="Loading")
+>>> loading.limits()
+(0.62, 0.97)
+>>> overlay.highlight("LINE-2").ids
+('LINE-2',)
+"""
+
+# SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from lazycim.viz.select import _identifiers
+
+__all__ = [
+    "MARK_KINDS",
+    "Annotation",
+    "Highlight",
+    "Mark",
+    "Overlay",
+    "RegionOverlay",
+    "ValueOverlay",
+    "annotate",
+    "highlight",
+    "mark",
+    "region",
+    "values",
+]
+
+MARK_KINDS: tuple[str, ...] = ("fault", "outage")
+_TARGETS: tuple[str, ...] = ("auto", "node", "branch")
+
+
+class Overlay:
+    """Base of everything that can be passed to ``overlays=``."""
+
+
+@dataclass(frozen=True)
+class ValueOverlay(Overlay):
+    """A number per element, drawn as colour.
+
+    Attributes
+    ----------
+    data : dict[str, float]
+        Element id to value.
+    label : str
+        Names the quantity on the colour bar.
+    cmap : str
+        A matplotlib colormap name. Ignored in grayscale, which uses shades of
+        gray.
+    vmin, vmax : float | None
+        The values at the two ends of the colour scale; the range of the data
+        when ``None``.
+    target : str
+        ``"node"`` or ``"branch"`` to colour only that kind of element, or
+        ``"auto"`` to colour whichever each id names.
+    """
+
+    data: dict[str, float]
+    label: str = ""
+    cmap: str = "cividis"
+    vmin: float | None = None
+    vmax: float | None = None
+    target: str = "auto"
+
+    def limits(self) -> tuple[float, float]:
+        """The values at the two ends of the colour scale."""
+        low = min(self.data.values()) if self.vmin is None else self.vmin
+        high = max(self.data.values()) if self.vmax is None else self.vmax
+        if low == high:
+            return (low - 0.5, high + 0.5)
+        return (low, high)
+
+    def fraction(self, value: float) -> float:
+        """Where a value falls on the colour scale, from 0 to 1, clipped."""
+        low, high = self.limits()
+        return min(max((value - low) / (high - low), 0.0), 1.0)
+
+    def color(self, value: float, *, grayscale: bool = False) -> str:
+        """The colour for a value, as ``#rrggbb``."""
+        import matplotlib
+
+        fraction = self.fraction(value)
+        if grayscale:
+            # Light to dark, stopping short of white so the lowest value is
+            # still visible on a white page.
+            shade = round(255 * (0.85 - 0.8 * fraction))
+            return f"#{shade:02x}{shade:02x}{shade:02x}"
+        return matplotlib.colors.to_hex(matplotlib.colormaps[self.cmap](fraction))
+
+
+@dataclass(frozen=True)
+class Highlight(Overlay):
+    """Emphasise elements. ``color`` defaults to the style's highlight colour."""
+
+    ids: tuple[str, ...]
+    color: str | None = None
+
+
+@dataclass(frozen=True)
+class Annotation(Overlay):
+    """A short note attached to one element."""
+
+    id: str
+    text: str
+
+
+@dataclass(frozen=True)
+class RegionOverlay(Overlay):
+    """An outline drawn around a group of elements, with a label."""
+
+    ids: tuple[str, ...]
+    label: str | None = None
+
+
+@dataclass(frozen=True)
+class Mark(Overlay):
+    """A symbol flagging an element: ``"fault"`` or ``"outage"``."""
+
+    id: str
+    kind: str
+
+
+# ======================================================
+# Constructors
+# ======================================================
+
+
+def _pairs(data: Any) -> Iterable[tuple[Any, Any]]:
+    if isinstance(data, Mapping):
+        return data.items()
+    if hasattr(data, "items"):  # a pandas Series
+        return data.items()
+    return data
+
+
+def values(
+    data: Any,
+    *,
+    label: str = "",
+    cmap: str = "cividis",
+    vmin: float | None = None,
+    vmax: float | None = None,
+    target: str = "auto",
+) -> ValueOverlay:
+    """Colour elements by a number each.
+
+    Parameters
+    ----------
+    data : Mapping | pandas.Series | Iterable[tuple[object, float]]
+        Values keyed by mRID, or pairs of ``(object, value)`` -- repository
+        objects cannot be dict keys. Missing (``None``, NaN) values are skipped.
+    label : str
+        Names the quantity on the colour bar.
+    cmap : str
+        A matplotlib colormap name; the default, ``cividis``, is perceptually
+        uniform and readable with colour blindness.
+    vmin, vmax : float | None
+        Ends of the colour scale; the range of the data when omitted.
+    target : str
+        ``"node"``, ``"branch"`` or ``"auto"``.
+
+    Raises
+    ------
+    ValueError
+        For no usable values, inverted limits, or an unknown colormap or target.
+    TypeError
+        For a value that is not a number.
+    """
+    import matplotlib
+
+    if target not in _TARGETS:
+        raise ValueError(f"Unknown target {target!r}; use one of {_TARGETS}.")
+    if cmap not in matplotlib.colormaps:
+        raise ValueError(f"Unknown colormap {cmap!r}.")
+    if vmin is not None and vmax is not None and vmin > vmax:
+        raise ValueError(f"vmin ({vmin}) must not exceed vmax ({vmax}).")
+
+    cleaned: dict[str, float] = {}
+    for key, value in _pairs(data):
+        if value is None or (isinstance(value, float) and math.isnan(value)):
+            continue
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                raise TypeError(
+                    f"Value for {key!r} must be a number, got {value!r}."
+                ) from None
+        if math.isnan(value):
+            continue
+        (identifier,) = _identifiers([key])
+        cleaned[identifier] = float(value)
+
+    if not cleaned:
+        raise ValueError("The overlay has no values.")
+    return ValueOverlay(cleaned, label, cmap, vmin, vmax, target)
+
+
+def highlight(*objects: Any, color: str | None = None) -> Highlight:
+    """Emphasise nodes, branches or attachments."""
+    return Highlight(tuple(_identifiers(objects)), color)
+
+
+def annotate(obj: Any, text: str) -> Annotation:
+    """Attach a short note to an element."""
+    if not text:
+        raise ValueError("An annotation needs text.")
+    (identifier,) = _identifiers([obj])
+    return Annotation(identifier, text)
+
+
+def region(*objects: Any, label: str | None = None) -> RegionOverlay:
+    """Outline a group of elements and name the group."""
+    return RegionOverlay(tuple(_identifiers(objects)), label)
+
+
+def mark(obj: Any, kind: str) -> Mark:
+    """Flag an element as faulted or out of service."""
+    if kind not in MARK_KINDS:
+        raise ValueError(f"Unknown mark {kind!r}; use one of {MARK_KINDS}.")
+    (identifier,) = _identifiers([obj])
+    return Mark(identifier, kind)
