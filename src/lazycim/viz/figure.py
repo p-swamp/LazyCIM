@@ -78,6 +78,20 @@ class Figure:
 
         return render_scene(self.scene)
 
+    def to_svg(self) -> str:
+        """The drawing as an ``<svg>`` element, ready to embed in a web page.
+
+        Examples
+        --------
+        >>> from lazycim.demo import load_toy
+        >>> from lazycim.viz import draw_topology
+        >>> draw_topology(load_toy()).to_svg().startswith("<svg")
+        True
+        """
+        from lazycim.viz.render.mpl import svg_markup
+
+        return svg_markup(self.scene)
+
     def _repr_png_(self) -> bytes:
         """What a Jupyter notebook shows."""
         from lazycim.viz.render.mpl import png_bytes

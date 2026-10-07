@@ -146,6 +146,24 @@ def save_scene(
     return target
 
 
+def svg_markup(scene: Scene) -> str:
+    """The scene as an ``<svg>`` element, without prolog or doctype.
+
+    Ready to embed in an HTML page, which is how the documentation shows its
+    figures.
+    """
+    from io import BytesIO
+
+    buffer = BytesIO()
+    figure = render_scene(scene)
+    with matplotlib.rc_context(_RC):
+        figure.savefig(
+            buffer, format="svg", metadata={"Creator": "LazyCIM", "Date": None}
+        )
+    text = buffer.getvalue().decode("utf-8")
+    return text[text.index("<svg") :]
+
+
 def png_bytes(scene: Scene, dpi: int | None = None) -> bytes:
     """The scene as PNG data, for a notebook to show."""
     from io import BytesIO

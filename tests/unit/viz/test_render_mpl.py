@@ -202,3 +202,16 @@ def test_the_figure_gives_back_a_matplotlib_figure(figure):
 def test_the_figure_keeps_what_it_was_made_from(figure, small_grid):
     assert figure.graph is small_grid
     assert figure.layout.positions == POSITIONS | {}
+
+
+def test_to_svg_gives_markup_ready_to_embed_in_a_page(figure):
+    """No XML prolog or doctype, so it can sit inside HTML."""
+    text = figure.to_svg()
+
+    assert text.lstrip().startswith("<svg")
+    assert "<?xml" not in text and "<!DOCTYPE" not in text
+    assert text.rstrip().endswith("</svg>")
+
+
+def test_to_svg_is_reproducible(figure):
+    assert figure.to_svg() == figure.to_svg()
