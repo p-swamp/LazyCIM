@@ -246,3 +246,26 @@ def test_the_html_is_reproducible(scene, small_grid, tmp_path):
         return re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}", "ID", text)
 
     assert strip(first) == strip(second)
+
+
+# ======================================================
+# Single-line diagrams
+# ======================================================
+
+
+def test_each_bar_shows_its_id_name_and_voltage_on_hover(small_grid):
+    from lazycim.viz.sld.builder import build_sld_scene
+
+    positions = {"A": (0, 3), "C": (4, 3), "B": (8, 3), "D": (4, 1.5), "E": (4, 0)}
+    graph = small_grid.subgraph(set(positions))
+    scene = build_sld_scene(
+        graph, Layout(positions), overlays=[overlay.values({"A": 2.5}, label="Angle")]
+    )
+
+    figure = scene_to_plotly(scene, graph)
+
+    bars = trace(figure, "bar hover")
+    text = dict(zip(bars.customdata, bars.hovertext, strict=True))
+    assert set(text) == set(positions)
+    assert "132" in text["D"] and "D" in text["D"]
+    assert "Angle: 2.5" in text["A"]
