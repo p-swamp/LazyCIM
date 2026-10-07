@@ -37,6 +37,13 @@ validation = ["kgverifypy"]
 # Pinned so CI and local runs cannot disagree about what a lint error is.
 lint = ["ruff==0.16.9"]
 
+# Grid drawing (lazycim.viz). Pure Python, no Graphviz or other system binary.
+viz = [
+    "matplotlib>=3.8",
+    "networkx>=3.2",
+    "plotly>=5.18",
+]
+
 docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.27"]
 
 tests = [
@@ -44,6 +51,7 @@ tests = [
     "pytest-cov>=6.0.0",
     "requests-mock>=1.12.0",
     "LazyCIM[graphdb]",
+    "LazyCIM[viz]",
 ]
 
 # Pinned so CI and local runs report the same mutants. mutmut needs fork(), so
@@ -59,6 +67,7 @@ dev = [
     "LazyCIM[validation]",
     "LazyCIM[lint]",
     "LazyCIM[docs]",
+    "LazyCIM[viz]",
 ]
 
 
