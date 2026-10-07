@@ -230,3 +230,19 @@ def test_a_clear_spot_a_little_further_out_beats_a_near_one_on_a_line():
     _, y0, _, y1 = text.bbox()
     assert not any(y0 < y < y1 for _, (_, y) in lines)
     assert result.leaders
+
+
+def test_an_unknown_mode_is_refused():
+    with pytest.raises(ValueError, match="mode"):
+        place_labels([], [], [], BOUNDS, mode="sometimes")
+
+
+def test_an_annotation_looks_further_out_than_a_plain_label_would():
+    """Boxed in close by obstacles, a note still finds room beyond them."""
+    wall = [(75.0, 35.0, 125.0, 85.0)]
+    note = request("note", 100, 60, "N-1", kind="annotation")
+
+    result = place_labels([note], wall, [], BOUNDS, mode="auto")
+
+    assert [t.id for t in result.texts] == ["note"]
+    assert result.leaders
