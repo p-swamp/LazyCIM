@@ -40,6 +40,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "Selection": ("lazycim.viz.select", None),
     "Style": ("lazycim.viz.style", None),
     "ValueOverlay": ("lazycim.viz.overlay", None),
+    "draw_sld": ("lazycim.viz.draw", "viz"),
     "draw_topology": ("lazycim.viz.draw", "viz"),
 }
 
@@ -90,5 +91,6 @@ __all__ = [
     "Selection",
     "Style",
     "ValueOverlay",
+    "draw_sld",
     "draw_topology",
 ]

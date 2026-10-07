@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from os import PathLike
 from typing import Any
 
@@ -21,11 +21,13 @@ from lazycim.viz.layout.dl import dl_layout
 from lazycim.viz.layout.geo import geo_layout
 from lazycim.viz.overlay import Overlay
 from lazycim.viz.results import resolve_overlays
+from lazycim.viz.scene import Scene
 from lazycim.viz.select import Selection
+from lazycim.viz.sld.builder import build_sld_scene
 from lazycim.viz.style import Style
 from lazycim.viz.topology import build_topology_scene
 
-__all__ = ["draw_topology"]
+__all__ = ["draw_sld", "draw_topology"]
 
 
 def draw_topology(
@@ -127,6 +129,125 @@ def draw_topology(
     >>> len(figure.graph.nodes)
     4
     """
+    return _draw(
+        build_topology_scene,
+        source,
+        subset=subset,
+        select=select,
+        level=level,
+        layout=layout,
+        layout_method=layout_method,
+        projection=projection,
+        diagram=diagram,
+        root=root,
+        seed=seed,
+        switches=switches,
+        overlays=overlays,
+        style=style,
+        grayscale=grayscale,
+        labels=labels,
+        title=title,
+        legend=legend,
+        attachments=attachments,
+    )
+
+
+def draw_sld(
+    source: CIMRepository | GridGraph,
+    *,
+    subset: Any = None,
+    select: Selection | None = None,
+    level: str = "auto",
+    layout: Layout | str | PathLike[str] | None = None,
+    layout_method: str = "grid",
+    projection: str = "equirectangular",
+    diagram: str | None = None,
+    root: str | None = None,
+    seed: int = 0,
+    style: Style | str | None = None,
+    grayscale: bool | None = None,
+    overlays: Iterable[Overlay | str] = (),
+    labels: str = "nodes",
+    title: str | None = None,
+    legend: bool = True,
+    attachments: bool | None = None,
+) -> Figure:
+    """Draw the grid as a single-line diagram: buses as bars, orthogonal links.
+
+    Takes the same arguments as :func:`draw_topology`, with these differences:
+    each bus is a thick bar, links run at right angles from ports along the
+    bars, generators, loads and shunts hang on stubs, and transformers sit on
+    their links. Switches are never drawn: this is a bus-level diagram. The
+    default layout is the stress layout snapped to a grid, and every bar is
+    labelled.
+
+    The automatic arrangement is readable, not pretty. The way to a diagram
+    worth printing is to save it, edit the positions and bar lengths, and draw
+    again::
+
+        figure = draw_sld(repo)
+        figure.layout.save("grid.layout.json")   # edit this file
+        draw_sld(repo, layout="grid.layout.json")
+
+    Parameters
+    ----------
+    layout : Layout | path, optional
+        Positions, and optionally ``bars`` giving a node's orientation (``"h"``
+        or ``"v"``) and length in layout units, and waypoints for links.
+
+    Raises
+    ------
+    ValueError
+        For a connectivity-node graph: that needs the substation detail view,
+        not a bus diagram.
+
+    Examples
+    --------
+    >>> from lazycim.demo import load_toy
+    >>> from lazycim.viz import draw_sld
+    >>> figure = draw_sld(load_toy(), level="substation")  # doctest: +SKIP
+    """
+    return _draw(
+        build_sld_scene,
+        source,
+        subset=subset,
+        select=select,
+        level=level,
+        layout=layout,
+        layout_method=layout_method,
+        projection=projection,
+        diagram=diagram,
+        root=root,
+        seed=seed,
+        switches=False,
+        overlays=overlays,
+        style=style,
+        grayscale=grayscale,
+        labels=labels,
+        title=title,
+        legend=legend,
+        attachments=attachments,
+    )
+
+
+def _draw(
+    build: Callable[..., Scene],
+    source: CIMRepository | GridGraph,
+    *,
+    subset: Any,
+    select: Selection | None,
+    level: str,
+    layout: Layout | str | PathLike[str] | None,
+    layout_method: str,
+    projection: str,
+    diagram: str | None,
+    root: str | None,
+    seed: int,
+    switches: bool | None,
+    overlays: Iterable[Overlay | str],
+    **scene_options: Any,
+) -> Figure:
+    """What both drawings share: extract, select, lay out, build the scene."""
     repository = source if isinstance(source, CIMRepository) else None
     if isinstance(source, GridGraph):
         graph = source
@@ -156,16 +277,11 @@ def draw_topology(
     )
     logger.debug("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
 
-    scene = build_topology_scene(
+    scene = build(
         graph,
         positions,
-        style=style,
-        grayscale=grayscale,
         overlays=resolve_overlays(repository, graph, overlays),
-        labels=labels,
-        title=title,
-        legend=legend,
-        attachments=attachments,
+        **scene_options,
     )
     return Figure(scene, graph, positions)
 

@@ -144,7 +144,8 @@ class CIMQuery:
         Parameters
         ----------
         kind : str
-            The kind of drawing. Only ``"topology"`` exists so far.
+            The kind of drawing: ``"topology"`` (the default) or ``"sld"``, a
+            single-line diagram.
         **options
             Passed on: ``style``, ``title``, ``overlays``, ``layout`` and the
             rest of what ``draw_topology`` takes.
@@ -154,14 +155,15 @@ class CIMQuery:
         lazycim.viz.Figure
             Call ``.save("grid.pdf")`` on it.
         """
-        if kind != "topology":
+        if kind not in ("topology", "sld"):
             raise ValueError(
-                f"Unknown kind {kind!r}; the available kind is 'topology'."
+                f"Unknown kind {kind!r}; the available kinds are 'topology' and 'sld'."
             )
 
         from lazycim import viz
 
-        return viz.draw_topology(self.repository, subset=self, **options)
+        draw = viz.draw_topology if kind == "topology" else viz.draw_sld
+        return draw(self.repository, subset=self, **options)
 
     def to_dataframe(self, depth: int = 0, **columns: Path) -> DataFrame:
         """Materialize matching resources as a flattened pandas DataFrame."""
