@@ -23,7 +23,13 @@ from typing import Any
 # backends in ``lazycim`` do. Each entry maps a public name to its module and the
 # extra that provides that module's dependencies; ``None`` marks a name that
 # needs no extra and so is always available.
-_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {}
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "Attachment": ("lazycim.viz.graph", None),
+    "Container": ("lazycim.viz.graph", None),
+    "GridBranch": ("lazycim.viz.graph", None),
+    "GridGraph": ("lazycim.viz.graph", None),
+    "GridNode": ("lazycim.viz.graph", None),
+}
 
 
 def __getattr__(name: str) -> Any:
@@ -55,4 +61,10 @@ def __dir__() -> list[str]:
     return sorted(__all__)
 
 
-__all__: list[str] = []
+__all__ = [
+    "Attachment",
+    "Container",
+    "GridBranch",
+    "GridGraph",
+    "GridNode",
+]
