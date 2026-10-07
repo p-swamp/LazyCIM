@@ -3,19 +3,20 @@
 How `ACLineSegment` becomes a Python class with typed fields, without anyone
 having written that class.
 
-This is the mechanism the rest of the library rests on.
+This is the mechanism the rest of the library rests on. The ontology half of it
+lives in `Ontology` (`_ontology.py`), which the repository holds one of.
 
 ## The flow
 
 ```mermaid
 flowchart TD
     A["A resource arrives<br/>with one or more rdf:type"] --> B{"More than<br/>one type?"}
-    B -->|yes| C["_most_specific_type<br/>pick the one whose chain<br/>contains all the others"]
-    B -->|no| D["_inheritance_chain<br/>walk rdfs:subClassOf upward"]
+    B -->|yes| C["most_specific_type<br/>pick the one whose chain<br/>contains all the others"]
+    B -->|no| D["chain<br/>walk rdfs:subClassOf upward"]
     C --> D
     D --> E{"Ontology<br/>present?"}
 
-    E -->|yes| F["_domain_properties<br/>ONE query for the whole chain:<br/>rdfs:domain + rdfs:range"]
+    E -->|yes| F["domain_properties<br/>ONE query for the whole chain:<br/>rdfs:domain + rdfs:range"]
     F --> G["XSD_TYPE_MAP<br/>range URI → Python type"]
     G --> H["merge leaf-first,<br/>ancestors overwrite"]
 
@@ -33,12 +34,12 @@ A reasoner materialises `rdf:type` for every ancestor, and SPARQL promises no
 row order, so a resource can arrive claiming to be an `ACLineSegment`, a
 `Conductor` and an `IdentifiedObject` all at once.
 
-`_most_specific_type` picks the candidate whose inheritance chain contains all
+`Ontology.most_specific_type` picks the candidate whose inheritance chain contains all
 the others — the leaf. `#Thing` and `#Resource` are dropped first.
 
 ## The inheritance chain
 
-`_inheritance_chain` walks `rdfs:subClassOf` upward. A CGMES leaf sits about
+`Ontology.chain` walks `rdfs:subClassOf` upward. A CGMES leaf sits about
 six levels deep:
 
 ```text

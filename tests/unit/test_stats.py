@@ -50,10 +50,12 @@ def test_recording_queries_and_writes():
 def test_subtraction_yields_the_work_in_between():
     before = QueryStats()
     before.record_query("ontology", 1, 0.5)
+    before.record_write(written=2, removed=1)
 
     after = before.copy()
     after.record_query("instance", 4, 0.25)
     after.record_write(written=3)
+    after.record_write(removed=4)
 
     delta = after - before
 
@@ -61,7 +63,9 @@ def test_subtraction_yields_the_work_in_between():
     assert delta.rows == 4
     assert delta.seconds == pytest.approx(0.25)
     assert delta.by_kind == {"instance": 1}
+    assert delta.write_calls == 2
     assert delta.triples_written == 3
+    assert delta.triples_removed == 4
 
 
 def test_subtraction_rejects_other_types():
@@ -100,15 +104,18 @@ def test_repr_summarizes_the_counters():
     stats = QueryStats()
     stats.record_query("instance", 2, 0.5)
 
-    text = repr(stats)
+    stats.record_query("catalog", 1, 0.25)
+    stats.record_write(written=1)
 
-    assert "queries=1" in text
-    assert "rows=2" in text
-    assert "instance=1" in text
+    assert repr(stats) == (
+        "QueryStats(queries=2, rows=3, seconds=0.750, writes=1, catalog=1, instance=1)"
+    )
 
 
 def test_repr_omits_kinds_when_nothing_was_recorded():
-    assert "instance" not in repr(QueryStats())
+    assert (
+        repr(QueryStats()) == "QueryStats(queries=0, rows=0, seconds=0.000, writes=0)"
+    )
 
 
 # ======================================================

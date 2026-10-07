@@ -49,9 +49,14 @@ def test_booleans_are_not_rendered_as_integers():
     assert literal(0) == "0"
 
 
-@pytest.mark.parametrize("value", [None, [1], {"a": 1}, object()])
-def test_literal_rejects_unsupported_types(value):
-    with pytest.raises(TypeError, match="Unsupported CIM filter literal"):
+@pytest.mark.parametrize(
+    ("value", "type_name"),
+    [(None, "NoneType"), ([1], "list"), ({"a": 1}, "dict"), (object(), "object")],
+)
+def test_literal_rejects_unsupported_types(value, type_name):
+    with pytest.raises(
+        TypeError, match=f"^Unsupported CIM filter literal: {type_name}$"
+    ):
         literal(value)
 
 
@@ -91,9 +96,20 @@ def test_a_literal_cannot_terminate_the_enclosing_string():
     assert rendered.count('"') == 2 + rendered.count('\\"')
 
 
-def test_control_characters_are_rejected():
-    with pytest.raises(ValueError, match="control character"):
-        literal("a\x00b")
+@pytest.mark.parametrize("character", ["\x00", "\x1f", "\x7f"])
+def test_control_characters_are_rejected(character):
+    with pytest.raises(ValueError) as raised:
+        literal(f"a{character}b")
+
+    assert str(raised.value) == (
+        f"{f'a{character}b'!r} contains control character {character!r}, "
+        "which has no SPARQL escape."
+    )
+
+
+@pytest.mark.parametrize("character", [" ", "~", "\x80"])
+def test_the_characters_around_the_control_ranges_are_kept(character):
+    assert literal(f"a{character}b") == f'"a{character}b"'
 
 
 # ======================================================
@@ -114,6 +130,11 @@ def test_iri_wraps_a_valid_reference(value):
     assert iri(value) == f"<{value}>"
 
 
+def test_iri_accepts_the_first_printable_character():
+    """0x21 is the first character IRIREF allows; 0x20 and below are not."""
+    assert iri("http://grid/a!b") == "<http://grid/a!b>"
+
+
 @pytest.mark.parametrize(
     "value",
     [
@@ -131,12 +152,14 @@ def test_iri_wraps_a_valid_reference(value):
 )
 def test_iri_rejects_characters_sparql_forbids(value):
     """Silently emitting a broken IRI would corrupt the query, so it raises."""
-    with pytest.raises(ValueError, match="not a valid IRI"):
+    with pytest.raises(ValueError, match="not a valid IRI") as raised:
         iri(value)
+
+    assert str(raised.value).endswith("which SPARQL does not allow between < and >.")
 
 
 def test_iri_rejects_a_non_string():
-    with pytest.raises(TypeError, match="IRI must be a string"):
+    with pytest.raises(TypeError, match=r"^A SPARQL IRI must be a string, got int$"):
         iri(42)
 
 
@@ -212,7 +235,7 @@ def test_mrid_lookup_binds_the_predicate_when_the_namespace_is_known():
     )
     store = RecordingRDFStore(graph)
     repo = CIMRepository(store, default_namespace=CIM)
-    repo._predicates_for(CIM, "mRID")
+    repo._predicates.named(CIM, "mRID")
     store.reset_counts()
 
     assert repo._uri_from_mrid("LINE-1") == "http://grid/a"

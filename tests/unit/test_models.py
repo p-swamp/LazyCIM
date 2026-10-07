@@ -62,13 +62,50 @@ def test_position_point_aliases(repo, alias):
 
 
 def test_unknown_attribute_raises(repo):
-    with pytest.raises(AttributeError, match="has no attribute 'nonsense'"):
+    with pytest.raises(
+        AttributeError, match=r"^'ACLineSegment' object has no attribute 'nonsense'$"
+    ):
         repo.from_uri(LINE_URI).nonsense
 
 
 def test_private_attribute_raises(repo):
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match="_not_a_field"):
         repo.from_uri(LINE_URI)._not_a_field
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Switches", "switch"),  # asked for the plural of a singular field
+        ("Lines", "line"),
+        ("Terminal", "terminals"),  # asked for the singular of a plural field
+        ("Box", "boxes"),
+    ],
+)
+def test_plural_and_singular_resolve_in_both_directions(name, expected):
+    model = DynamicModelFactory().get_or_create(
+        "Thing", {"Switch": str, "Line": str, "Terminals": str, "Boxes": str}
+    )
+    thing = model.model_validate(
+        {"Switch": "switch", "Line": "line", "Terminals": "terminals", "Boxes": "boxes"}
+    )
+
+    assert getattr(thing, name) == expected
+
+
+@pytest.mark.parametrize(
+    ("field", "alias"),
+    [
+        ("xposition", "x"),
+        ("PositionPoint", "points"),
+        ("positionPoint", "position"),
+        ("positionpoints", "positions"),
+    ],
+)
+def test_aliases_ignore_the_case_and_number_of_the_field(field, alias):
+    model = DynamicModelFactory().get_or_create("Holder", {field: str})
+
+    assert getattr(model.model_validate({field: "value"}), alias) == "value"
 
 
 def test_tracking_attributes_default_to_none():
@@ -107,6 +144,15 @@ def test_detached_object_has_no_uri_or_repo():
     assert obj.repo is None
 
 
+def test_a_validated_object_has_no_uri_or_repo_either():
+    """model_validate builds the object without calling __init__."""
+    obj = DynamicModelFactory().get_or_create("Analog", {}).model_validate({})
+
+    assert obj.uri is None
+    assert obj.repo is None
+    assert obj._rdf_type is None
+
+
 def test_repr_prefers_mrid_then_name_then_uri():
     assert repr(DynamicCIMObject(mRID="M1")) == "DynamicCIMObject(mRID='M1')"
 
@@ -115,9 +161,33 @@ def test_repr_prefers_mrid_then_name_then_uri():
 
     assert repr(DynamicCIMObject()) == "DynamicCIMObject(mRID=None)"
 
+    located = DynamicCIMObject()
+    located._uri = "http://grid/x"
+    assert repr(located) == "DynamicCIMObject(mRID='http://grid/x')"
+
 
 def test_objects_compare_by_uri(repo):
     assert repo.from_uri(LINE_URI) == repo.from_uri(LINE_URI)
+
+
+def _identified(mrid: str | None, uri: str | None) -> DynamicCIMObject:
+    obj = DynamicCIMObject(mRID=mrid)
+    obj._uri = uri
+    return obj
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "equal"),
+    [
+        (("A", "http://grid/1"), ("B", "http://grid/1"), True),
+        (("A", "http://grid/1"), ("A", "http://grid/2"), False),
+        (("A", "http://grid/1"), ("A", None), True),
+        ((None, "http://grid/1"), ("A", "http://grid/1"), True),
+    ],
+    ids=["same-uri", "different-uri", "one-uri-same-mrid", "one-mrid-same-uri"],
+)
+def test_a_uri_on_both_sides_decides_equality_before_the_mrid(left, right, equal):
+    assert (_identified(*left) == _identified(*right)) is equal
 
 
 def test_objects_compare_by_mrid_when_uris_are_absent():
@@ -166,6 +236,24 @@ def test_refresh_returns_the_object_by_uri_when_there_is_no_mrid(repo):
     assert point.refresh() is point
 
 
+def test_refresh_reloads_a_detached_copy_by_mrid(repo):
+    copy = DynamicCIMObject(mRID="LINE-NIDAROS-STJORDAL")
+    copy._repo = repo
+
+    refreshed = copy.refresh()
+
+    assert refreshed is repo.from_uri(LINE_URI)
+    assert refreshed is not copy
+
+
+def test_refresh_reloads_a_detached_copy_by_uri(repo):
+    copy = DynamicCIMObject()
+    copy._repo = repo
+    copy._uri = POINT_1_URI
+
+    assert copy.refresh() is repo.from_uri(POINT_1_URI)
+
+
 def test_refresh_is_a_no_op_when_detached():
     obj = DynamicCIMObject(mRID="M1")
 
@@ -193,5 +281,5 @@ def test_delete_marks_the_object_on_its_repository(repo):
 
 
 def test_delete_requires_a_repository():
-    with pytest.raises(ValueError, match="not attached to a repository"):
+    with pytest.raises(ValueError, match=r"^Object is not attached to a repository\.$"):
         DynamicCIMObject(mRID="M1").delete()

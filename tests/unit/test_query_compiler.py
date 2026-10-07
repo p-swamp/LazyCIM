@@ -5,10 +5,16 @@ import pytest
 
 from lazycim import CIMRepository, F, L
 from lazycim.expressions import Expression, Path
+from lazycim.lazy import LazyList, LazyObject
 from lazycim.query import CIMQuery, _SparqlCompiler
 
 from ..conftest import RecordingRDFStore
-from ..fixtures.graphs import CIM, sample_cim_graph, topology_graph
+from ..fixtures.graphs import (
+    CIM,
+    graph_from_triples,
+    sample_cim_graph,
+    topology_graph,
+)
 
 LINE_URI = "http://grid/Line_1"
 
@@ -29,13 +35,19 @@ def compiler(repo) -> _SparqlCompiler:
 
 
 def test_traversal_rejects_private_names(repo):
-    with pytest.raises(AttributeError):
+    with pytest.raises(AttributeError, match=r"^_private$"):
         repo.query(L.ConnectivityNodes)._private
 
 
 def test_where_requires_an_expression(repo):
-    with pytest.raises(TypeError, match="expects a CIM filter expression"):
+    with pytest.raises(
+        TypeError, match=r"^where\(\) expects a CIM filter expression built from F\.$"
+    ):
         repo.query(L.ConnectivityNodes).where("name == 'A'")
+
+
+def test_an_expression_of_no_known_kind_has_no_indexed_path():
+    assert CIMQuery._has_indexed_path(Expression()) is False
 
 
 def test_where_rejects_indexed_paths(repo):
@@ -54,11 +66,15 @@ def test_where_rejects_indexed_paths(repo):
         F.Terminals.any(F.Nested[0].name == "A"),
         ~(F.Terminals[0].name == "A"),
         (F.name == "A") & (F.Terminals[0].name == "B"),
+        (F.Terminals[0].name == "B") & (F.name == "A"),
         (F.name == "A") | (F.Terminals[0].name == "B"),
     ],
 )
 def test_indexed_paths_are_detected_through_every_expression_kind(repo, expression):
-    with pytest.raises(ValueError, match="Indexed CIM paths"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Indexed CIM paths are supported only in dataframe projections\.$",
+    ):
         repo.query(L.ConnectivityNodes).where(expression)
 
 
@@ -126,6 +142,16 @@ def test_scope_index_resolution(repo):
     assert query._resolve_scope_index(Path(root=-1), 2) == 1
     assert query._resolve_scope_index(Path(root=-2), 2) == 0
     assert query._resolve_scope_index(Path(root=0), 2) == 0
+    assert query._resolve_scope_index(Path(root=1), 3) == 1
+
+
+def test_a_scope_index_equal_to_the_scope_count_is_outside(repo):
+    query = repo.query(L.ConnectivityNodes).Terminals
+
+    with pytest.raises(
+        ValueError, match=r"^Path index 2 is outside the query path with 2 objects\.$"
+    ):
+        query._resolve_scope_index(Path(root=2), 2)
 
 
 # ======================================================
@@ -185,9 +211,21 @@ def test_class_projection_falls_back_to_the_default_namespace():
     assert query._resolve_cim_class(line, "uri") == f"{CIM}ACLineSegment"
 
 
-def test_object_identifier_falls_back_to_the_uri(repo):
-    assert CIMQuery._object_identifier(None, "http://grid/a") == "http://grid/a"
-    assert CIMQuery._object_identifier(None) is None
+def test_related_objects_flatten_to_their_mrid_or_else_their_uri(repo):
+    """Whether held directly, behind a proxy, or in a collection."""
+    node = repo.from_mRID("CN-ARENDAL")
+    unnamed = repo.from_mRID("TERM-A2")
+    object.__setattr__(unnamed, "mRID", None)
+    query = repo.query(L.ConnectivityNodes)
+
+    assert query._flatten_value(node) == "CN-ARENDAL"
+    assert query._flatten_value(unnamed) == unnamed.uri
+    assert query._flatten_value(LazyObject(repo, node.uri)) == "CN-ARENDAL"
+    assert query._flatten_value(LazyList(repo, [node.uri, unnamed.uri])) == [
+        "CN-ARENDAL",
+        unnamed.uri,
+    ]
+    assert query._flatten_value([node, "plain"]) == ["CN-ARENDAL", "plain"]
 
 
 # ======================================================
@@ -222,6 +260,35 @@ def test_automatic_prefix_uses_root_for_the_first_scope(repo):
     assert query._automatic_prefix(0, 1) == "root."
 
 
+def test_automatic_prefix_names_an_intermediate_scope_by_its_segment(repo):
+    query = repo.query(L.ConnectivityNodes).Terminals.ConductingEquipment
+
+    assert query._automatic_prefix(1, 2) == "Terminals."
+
+
+def test_automatic_projection_reaches_past_a_missing_scope(repo):
+    query = repo.query(L.ConnectivityNodes).Terminals.ConductingEquipment
+    node = repo.from_mRID("CN-ARENDAL")
+    line = repo.from_mRID("LINE-1")
+
+    record = query._automatic_projection({0: node, 2: line}, 2)
+
+    assert record["mRID"] == "LINE-1"
+    assert record["root.mRID"] == "CN-ARENDAL"
+
+
+def test_automatic_projection_lists_set_fields_and_extras_only(repo):
+    node = repo.from_mRID("CN-ARENDAL")
+    node.__pydantic_extra__["note"] = "kept"
+    node.__pydantic_extra__["blank"] = None
+
+    record = repo.query(L.ConnectivityNodes)._automatic_projection({0: node}, 0)
+
+    assert record["note"] == "kept"
+    assert "blank" not in record
+    assert record["Terminals"] == ["TERM-A1", "TERM-A2"]
+
+
 # ======================================================
 # SPARQL compilation
 # ======================================================
@@ -231,12 +298,14 @@ def test_compiler_rejects_an_unknown_expression(compiler):
     class _Unsupported(Expression):
         pass
 
-    with pytest.raises(TypeError, match="Unsupported CIM filter expression"):
+    with pytest.raises(
+        TypeError, match=r"^Unsupported CIM filter expression: _Unsupported$"
+    ):
         compiler.expression(_Unsupported(), "?root")
 
 
 def test_compiler_rejects_an_empty_property_path(compiler):
-    with pytest.raises(ValueError, match="cannot be empty"):
+    with pytest.raises(ValueError, match=r"^A CIM property path cannot be empty\.$"):
         compiler._property(Path(), "?root")
 
 
@@ -369,3 +438,56 @@ def test_dataframe_returns_a_pandas_frame(repo):
         "KRISTIANSAND CN 003",
         "OSLO CN 001",
     ]
+
+
+# ======================================================
+# Result helpers
+# ======================================================
+
+
+@pytest.mark.parametrize("method", ["first", "exists"])
+def test_first_and_exists_ask_for_one_row(repo, method):
+    store = repo.db
+
+    getattr(repo.query(L.ConnectivityNodes), method)()
+
+    (plan,) = [query for query in store.queries if "AS ?resource" in query]
+    assert " ".join(plan.split()).endswith("LIMIT 1")
+
+
+def test_count_is_zero_when_nothing_matches(repo):
+    assert repo.query(L.ConnectivityNodes).where(F.name == "NONE").count() == 0
+
+
+def test_a_negative_depth_is_refused_with_its_reason(repo):
+    with pytest.raises(ValueError, match=r"^depth must be a non-negative integer\.$"):
+        repo.query(L.ConnectivityNodes).to_dataframe(depth=-1)
+
+
+def test_a_projection_costs_one_plan_query(repo):
+    with repo.measure() as work:
+        repo.query(L.ConnectivityNodes).to_dataframe(name=F.name)
+
+    assert work.by_kind["plan"] == 1
+
+
+def test_an_indexed_projection_loads_only_the_indexed_element(repo):
+    frame = (
+        repo.query(L.ConnectivityNodes)
+        .where(F.name == "ARENDAL CN 002")
+        .to_dataframe(first=F.Terminals[0].mRID)
+    )
+
+    # Arendal has two terminals, in no promised order; only one is read.
+    terminals = {"http://grid/terminal-a1", "http://grid/terminal-a2"}
+    (loaded,) = terminals & set(repo.object_cache)
+    assert list(frame["first"]) == [repo.object_cache[loaded].mRID]
+
+
+def test_an_untyped_resource_projects_its_python_class_without_a_namespace():
+    graph = graph_from_triples([("http://grid/orphan", f"{CIM}Thing.name", "O")])
+    repo = CIMRepository(RecordingRDFStore(graph))
+    orphan = repo.from_uri("http://grid/orphan")
+
+    query = repo.query(L.Things)
+    assert query._resolve_cim_class(orphan, "uri") == "DynamicCIMObject"

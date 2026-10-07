@@ -7,9 +7,10 @@ from lazycim.constants import (
     RDFS_SUBCLASS_OF,
     XSD_TYPE_MAP,
 )
+from lazycim.debug import debug_object
 from lazycim.lazy import LazyList, LazyObject
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
-from lazycim.repository import CIMRepository, debug_object
+from lazycim.repository import CIMRepository
 
 __all__ = [  # noqa: RUF022
     "CIMRepository",

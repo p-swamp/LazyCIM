@@ -125,6 +125,7 @@ nav:
       - Lazy navigation: guide/navigation.md
       - DataFrames: guide/dataframes.md
       - Creating and editing: guide/writing.md
+      - Data outside the graph: guide/extending.md
       - CGMES profiles: guide/profiles.md
       - Transactions: guide/transactions.md
       - Exporting: guide/exporting.md
@@ -145,6 +146,7 @@ nav:
       - Query: api/query.md
       - Filters: api/expressions.md
       - Objects and collections: api/lazy.md
+      - Collection methods: api/extensions.md
       - Models: api/models.md
       - Backends: api/backends.md
       - Demo data: api/demo.md

@@ -4,4 +4,4 @@
 
 ## debug_object
 
-::: lazycim.repository.debug_object
+::: lazycim.debug.debug_object

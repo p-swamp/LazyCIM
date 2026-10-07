@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -51,29 +52,38 @@ class _CompiledPlan:
 
 
 @dataclass(frozen=True)
+class _CollectionOrigin:
+    """The owned collection a query was filtered from, e.g. ``analog.AnalogValues``.
+
+    The query itself runs over the collection's element URIs; this is kept only
+    so that methods users attached with `repo.extend` still resolve on it.
+    """
+
+    owner_uri: str
+    field_name: str
+    owner_class: str | None
+
+
+@dataclass(frozen=True)
 class CIMQuery:
     """An immutable query rooted in CIM resource URIs or an RDF class type."""
 
     repository: CIMRepository
-    uris: tuple[str, ...]
+    uris: tuple[str, ...] = ()
     traversal: tuple[str, ...] = ()
     expressions: tuple[_ScopedExpression, ...] = ()
     root_class: str | None = None
     root_namespace: str | None = None
+    _origin: _CollectionOrigin | None = None
 
-    def __getattr__(self, name: str) -> CIMQuery:
+    def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        traversal = (*self.traversal, name)
-        logger.trace("Extended CIM query traversal: {}", traversal)
-        return CIMQuery(
-            self.repository,
-            self.uris,
-            traversal,
-            self.expressions,
-            self.root_class,
-            self.root_namespace,
-        )
+        if name in self.repository._extensions.names:
+            from lazycim.extensions import bind_query
+
+            return bind_query(self, name)
+        return replace(self, traversal=(*self.traversal, name))
 
     def where(self, expression: Expression) -> CIMQuery:
         """Return a query with an additional filter without executing it."""
@@ -83,40 +93,14 @@ class CIMQuery:
             raise ValueError(
                 "Indexed CIM paths are supported only in dataframe projections."
             )
-        logger.trace(
-            "Added CIM query filter at traversal {}: {}", self.traversal, expression
-        )
-        return CIMQuery(
-            self.repository,
-            self.uris,
-            self.traversal,
-            (*self.expressions, _ScopedExpression(self.traversal, expression)),
-            self.root_class,
-            self.root_namespace,
-        )
+        scoped = _ScopedExpression(self.traversal, expression)
+        return replace(self, expressions=(*self.expressions, scoped))
 
-    @classmethod
-    def _has_indexed_path(cls, expression: Expression) -> bool:
-        if isinstance(expression, ComparisonExpression):
-            path = (
-                expression.path.path
-                if isinstance(expression.path, CollectionCount)
-                else expression.path
-            )
-            return any(index is not None for index in path.indices)
-        if isinstance(expression, (StringExpression, ExistsExpression)):
-            return any(index is not None for index in expression.path.indices)
-        if isinstance(expression, AnyExpression):
-            return any(
-                index is not None for index in expression.path.indices
-            ) or cls._has_indexed_path(expression.expression)
-        if isinstance(expression, NotExpression):
-            return cls._has_indexed_path(expression.expression)
-        if isinstance(expression, LogicalExpression):
-            return cls._has_indexed_path(expression.left) or cls._has_indexed_path(
-                expression.right
-            )
-        return False
+    @staticmethod
+    def _has_indexed_path(expression: Expression) -> bool:
+        return any(
+            index is not None for path in _paths(expression) for index in path.indices
+        )
 
     def all(self) -> list[DynamicCIMObject]:
         """Materialize all matching resources through the repository cache.
@@ -143,7 +127,8 @@ class CIMQuery:
             """,
             kind="plan",
         )
-        return int(rows[0]["count"]) if rows else 0
+        # COUNT without GROUP BY always yields exactly one row.
+        return int(rows[0]["count"])
 
     def exists(self) -> bool:
         """Return whether at least one matching resource exists."""
@@ -232,30 +217,26 @@ class CIMQuery:
             ]
             frontiers.append((path, [root for root in roots if root is not None]))
 
-        longest = max((len(path.segments) for path in columns.values()), default=0)
+        longest = max(len(path.segments) for path in columns.values())
 
-        # One level past the last segment: flattening a leaf loads it to read
-        # its mRID, and a class projection loads it to read its rdf:type.
-        #
         # Each level runs in two phases. Everything the level needs is collected
         # and fetched first, and only then expanded -- expanding a collection
         # iterates it, which would otherwise resolve its members one at a time
-        # and put the per-row cost straight back.
-        for level in range(longest + 1):
+        # and put the per-row cost straight back. A leaf is fetched at the level
+        # that reads it, so flattening it afterwards costs nothing more.
+        for level in range(longest):
+            # A path that has run out of segments has nothing left to fetch.
+            frontiers = [
+                (path, values)
+                for path, values in frontiers
+                if level < len(path.segments)
+            ]
             pending: list[str] = []
             stepped: list[tuple[Path, list[Any]]] = []
 
             for path, values in frontiers:
-                if level >= len(path.segments):
-                    if level == len(path.segments):
-                        self._collect_uris(values, pending)
-                    stepped.append((path, []))
-                    continue
-
                 containers = self._step_frontier(values, path, level)
-                self._collect_uris(
-                    containers, pending, index=self._index_at(path, level)
-                )
+                self._collect_uris(containers, pending, index=path.indices[level])
                 stepped.append((path, containers))
 
             if pending:
@@ -265,11 +246,6 @@ class CIMQuery:
                 (path, self._expand_frontier(containers, path, level))
                 for path, containers in stepped
             ]
-
-    @staticmethod
-    def _index_at(path: Path, level: int) -> int | None:
-        indices = path.indices or (None,) * len(path.segments)
-        return indices[level]
 
     @staticmethod
     def _step_frontier(values: list[Any], path: Path, level: int) -> list[Any]:
@@ -284,9 +260,7 @@ class CIMQuery:
                 # This walk is a performance hint, so a segment that does not
                 # resolve here simply is not prefetched; evaluation will report
                 # it properly. Nothing is swallowed that a caller would see.
-                logger.trace(
-                    "Not prefetching {segment!r}: {error}", segment=segment, error=error
-                )
+                logger.trace("Not prefetching {!r}: {}", segment, error)
 
         return containers
 
@@ -294,19 +268,16 @@ class CIMQuery:
         self, containers: list[Any], path: Path, level: int
     ) -> list[Any]:
         """Apply any index, then flatten to the values the next segment steps from."""
-        if level >= len(path.segments):
-            return []
-
-        index = self._index_at(path, level)
+        index = path.indices[level]
         expanded: list[Any] = []
 
         for container in containers:
             if index is not None:
-                if not isinstance(container, (LazyList, list)):
+                if not isinstance(container, LazyList):
                     continue
                 try:
                     container = container[index]
-                except (IndexError, TypeError):
+                except IndexError:
                     continue
             expanded.extend(self._members(container))
 
@@ -325,9 +296,11 @@ class CIMQuery:
         pending: list[str] = []
 
         for scope_row in scope_rows:
-            current = max(scope_row, default=0)
-            for index in range(current, max(0, current - depth) - 1, -1):
-                obj = repository.object_cache.get(scope_row.get(index, ""))
+            current = max(scope_row)
+            lowest = max(0, current - depth)
+            # A bound one lower only visits index -1, which no row has.
+            for index in range(current, lowest - 1, -1):  # pragma: no mutate
+                obj = repository.object_cache.get(scope_row.get(index))
                 if obj is None:
                     continue
                 for value in self._object_fields(obj).values():
@@ -342,7 +315,8 @@ class CIMQuery:
     ) -> None:
         """Record the URIs of any lazy containers among `values`.
 
-        With `index`, only the element a path selects is recorded, so
+        `values` are attribute values, so proxies, objects or scalars -- never
+        a plain list. With `index`, only the element a path selects is recorded, so
         `F.Terminals[0]` does not drag in the rest of the collection.
         """
         for value in values:
@@ -352,8 +326,8 @@ class CIMQuery:
             elif isinstance(value, LazyList):
                 if index is None:
                     pending.extend(
-                        uri
-                        for uri, cached in zip(value._uris, value._cached, strict=True)
+                        value._uris[position]
+                        for position, cached in enumerate(value._cached)
                         if cached is None
                     )
                 else:
@@ -362,22 +336,15 @@ class CIMQuery:
                             pending.append(value._uris[index])
                     except IndexError:
                         continue
-            elif isinstance(value, list):
-                CIMQuery._collect_uris(value, pending, index)
 
     @staticmethod
     def _members(value: Any) -> list[Any]:
         """Flatten a value into the items a further segment would step through."""
         if isinstance(value, LazyList):
             return list(value)
-        if isinstance(value, list):
-            members: list[Any] = []
-            for item in value:
-                members.extend(CIMQuery._members(item))
-            return members
-        if value is None:
-            return []
-        return [value]
+        # Stepping from a None member only fails and is skipped, so keeping
+        # one costs a log line, never a query or a value.
+        return [] if value is None else [value]  # pragma: no mutate
 
     def _scope_rows(self, plan: _CompiledPlan) -> list[dict[int, str]]:
         select_variables = " ".join(
@@ -441,8 +408,7 @@ class CIMQuery:
                 return value
 
             segment = path.segments[segment_index]
-            indices = path.indices or (None,) * len(path.segments)
-            index = indices[segment_index]
+            index = path.indices[segment_index]
             try:
                 next_value = getattr(value, segment)
             except AttributeError:
@@ -467,9 +433,8 @@ class CIMQuery:
         if value is None:
             return None
         if projection == "uri":
-            rdf_type = getattr(value, "_rdf_type", None)
-            if rdf_type:
-                return rdf_type
+            if value._rdf_type:
+                return value._rdf_type
             namespace = self.repository.default_namespace or ""
             return f"{namespace}{type(value).__name__}"
         return type(value).__name__
@@ -502,36 +467,29 @@ class CIMQuery:
 
     @staticmethod
     def _object_fields(obj: DynamicCIMObject) -> dict[str, Any]:
-        fields = obj.model_dump()
-        if getattr(obj, "__pydantic_extra__", None):
-            fields.update(obj.__pydantic_extra__ or {})
+        """Every field that holds a value, declared or extra."""
         return {
             key: value
-            for key, value in fields.items()
-            if not key.startswith("_") and value is not None
+            for key, value in obj._field_values().items()
+            if value is not None
         }
 
     def _flatten_value(self, value: Any) -> Any:
+        """Reduce related objects to identifiers, however they are held."""
         if isinstance(value, LazyObject):
-            return self._object_identifier(value.load(), value._target_uri)
+            return self._identifier(value.load())
         if isinstance(value, DynamicCIMObject):
-            return self._object_identifier(value, getattr(value, "_uri", None))
+            return self._identifier(value)
         if isinstance(value, LazyList):
-            return [
-                self._object_identifier(item, uri)
-                for item, uri in zip(value.load(), value._uris, strict=True)
-            ]
+            return [self._identifier(item) for item in value.load()]
         if isinstance(value, list):
             return [self._flatten_value(item) for item in value]
         return value
 
     @staticmethod
-    def _object_identifier(
-        obj: DynamicCIMObject | None, fallback_uri: str | None = None
-    ) -> str | None:
-        if obj is None:
-            return fallback_uri
-        return getattr(obj, "mRID", None) or fallback_uri or getattr(obj, "_uri", None)
+    def _identifier(obj: DynamicCIMObject) -> str | None:
+        """An object's mRID, or its URI when it has none."""
+        return obj.mRID or obj.uri
 
     def _matching_uris(self, limit: int | None = None) -> list[str]:
         if not self.uris and self.root_class is None:
@@ -551,14 +509,6 @@ class CIMQuery:
         return [row["resource"] for row in rows if "resource" in row]
 
     def _compile_plan(self) -> _CompiledPlan:
-        logger.trace(
-            "Compiling CIM query: root_class={}, namespace={}, uris={}, traversal={}, filters={}",
-            self.root_class,
-            self.root_namespace,
-            len(self.uris),
-            self.traversal,
-            len(self.expressions),
-        )
         compiler = _SparqlCompiler(
             self.repository, self.root_namespace, self.root_class
         )
@@ -581,11 +531,6 @@ class CIMQuery:
             )
 
         plan = "\n".join(patterns)
-        logger.trace(
-            "Compiled CIM query plan with result variable {}:\n{}",
-            current_variable,
-            plan,
-        )
         return _CompiledPlan(plan, current_variable, tuple(scope_variables))
 
     def _root_pattern(self, root_variable: str, compiler: _SparqlCompiler) -> str:
@@ -604,6 +549,27 @@ class CIMQuery:
                 || STRENDS(STR({type_variable}), {compiler._literal(f"/{self.root_class}")})
             )
         """
+
+
+def _paths(expression: Expression) -> Iterator[Path]:
+    """Every property path an expression reads, however deeply nested."""
+    if isinstance(expression, ComparisonExpression):
+        path = expression.path
+        # A Path's .path is another Path with the same indices, so reading
+        # it for a plain path would find the same indices.
+        if isinstance(path, CollectionCount):  # pragma: no mutate
+            path = path.path
+        yield path
+    elif isinstance(expression, (StringExpression, ExistsExpression)):
+        yield expression.path
+    elif isinstance(expression, AnyExpression):
+        yield expression.path
+        yield from _paths(expression.expression)
+    elif isinstance(expression, NotExpression):
+        yield from _paths(expression.expression)
+    elif isinstance(expression, LogicalExpression):
+        yield from _paths(expression.left)
+        yield from _paths(expression.right)
 
 
 class _SparqlCompiler:
@@ -666,55 +632,64 @@ class _SparqlCompiler:
     def traverse(
         self, base_variable: str, segments: tuple[str, ...]
     ) -> tuple[str, str]:
+        """Walk `segments` from `base_variable`; return the patterns and the end."""
         patterns: list[str] = []
         current_variable = base_variable
         for segment in segments:
             next_variable = self._variable("node")
             predicate_variable = self._variable("predicate")
             if self._is_collection(segment):
-                source_class = self._singular(segment)
-                type_variable = self._variable("type")
-                predicates = self._collection_predicates_for(
-                    source_class, self._root_class
-                )
-                if self._namespace is not None and predicates:
-                    patterns.append(
-                        f"""
-                        {next_variable} a <{self._namespace}{source_class}> .
-                        {self._predicate_pattern(next_variable, predicate_variable, current_variable, predicates)}
-                        """
-                    )
-                    current_variable = next_variable
-                    continue
-                patterns.append(
-                    f"""
-                    {next_variable} a {type_variable} .
-                    {next_variable} {predicate_variable} {current_variable} .
-                    FILTER(STRENDS(STR({type_variable}), {self._literal(source_class)}))
-                    FILTER(CONTAINS(STR({predicate_variable}), {self._literal(f"{source_class}.")}))
-                    """
+                pattern = self._collection_hop(
+                    current_variable, predicate_variable, next_variable, segment
                 )
             else:
-                predicates = self._predicates_for(segment)
-                if self._namespace is not None and predicates:
-                    patterns.append(
-                        self._predicate_pattern(
-                            current_variable,
-                            predicate_variable,
-                            next_variable,
-                            predicates,
-                        )
-                    )
-                    current_variable = next_variable
-                    continue
-                patterns.append(
-                    f"""
-                    {current_variable} {predicate_variable} {next_variable} .
-                    FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{segment}")}))
-                    """
+                pattern = self._property_pattern(
+                    current_variable, predicate_variable, next_variable, segment
                 )
+            patterns.append(pattern)
             current_variable = next_variable
         return "\n".join(patterns), current_variable
+
+    def _collection_hop(
+        self, owner: str, predicate_variable: str, member: str, segment: str
+    ) -> str:
+        """Bind `member` to each resource of the collection `segment` on `owner`.
+
+        A collection is the reverse of a link: its members point at the owner.
+        """
+        source_class = self._singular(segment)
+        type_variable = self._variable("type")
+        predicates = self._collection_predicates_for(source_class, self._root_class)
+        if predicates:
+            # Asked for the links of one class to one other, the catalog has at
+            # most `Owner.Target`: a single predicate, bound directly.
+            (predicate,) = predicates
+            return (
+                f"{member} a <{self._namespace}{source_class}> .\n"
+                f"{member} <{predicate}> {owner} ."
+            )
+        return f"""
+            {member} a {type_variable} .
+            {member} {predicate_variable} {owner} .
+            FILTER(STRENDS(STR({type_variable}), {self._literal(source_class)}))
+            FILTER(CONTAINS(STR({predicate_variable}), {self._literal(f"{source_class}.")}))
+        """
+
+    def _property_pattern(
+        self, owner: str, predicate_variable: str, value: str, name: str
+    ) -> str:
+        """Bind `value` to the property `name` of `owner`.
+
+        Through the predicates the namespace catalog knows for it, or else any
+        predicate whose local name ends in it.
+        """
+        predicates = self._predicates_for(name)
+        if predicates:
+            return self._predicate_pattern(owner, predicate_variable, value, predicates)
+        return f"""
+            {owner} {predicate_variable} {value} .
+            FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{name}")}))
+        """
 
     def _scalar(
         self, path: Path, operator: str, value: object, base_variable: str
@@ -738,17 +713,9 @@ class _SparqlCompiler:
         )
         predicate_variable = self._variable("property")
         value_variable = self._variable("value")
-        property_name = path.segments[-1]
-        predicates = self._predicates_for(property_name)
-        if self._namespace is not None and predicates:
-            pattern = self._predicate_pattern(
-                owner_variable, predicate_variable, value_variable, predicates
-            )
-            return f"{traversal_patterns}\n{pattern}", value_variable
-        pattern = f"""
-            {owner_variable} {predicate_variable} {value_variable} .
-            FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{property_name}")}))
-        """
+        pattern = self._property_pattern(
+            owner_variable, predicate_variable, value_variable, path.segments[-1]
+        )
         return f"{traversal_patterns}\n{pattern}", value_variable
 
     def _collection_count(
@@ -774,14 +741,14 @@ class _SparqlCompiler:
     def _predicates_for(self, property_name: str) -> tuple[str, ...]:
         if self._namespace is None:
             return ()
-        return self._repository._predicates_for(self._namespace, property_name)
+        return self._repository._predicates.named(self._namespace, property_name)
 
     def _collection_predicates_for(
         self, source_class: str, target_class: str | None
     ) -> tuple[str, ...]:
         if self._namespace is None:
             return ()
-        return self._repository._collection_predicates_for(
+        return self._repository._predicates.owned_by(
             self._namespace, source_class, target_class
         )
 

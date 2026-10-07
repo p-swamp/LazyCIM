@@ -1,0 +1,175 @@
+name: Mutation
+
+# Report only: surviving mutants never fail the job. A pull request mutates the
+# modules it changes; the weekly and manual runs mutate everything.
+
+on:
+  pull_request:
+    paths:
+      - "src/lazycim/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/mutation.yml"
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "0"
+
+jobs:
+  mutmut:
+    name: Mutation testing
+    # A release-please pull request only bumps the version in pyproject.toml,
+    # which would otherwise trigger a full run over code already reported on.
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+    runs-on: ubuntu-latest
+    # A full run is about 20,000 test-seconds (the repository internals are
+    # reached by nearly every test), so on a 4-CPU runner it takes 1.5-2 hours.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      # The same extras as the unit job: the mutants are judged by that tier.
+      - name: Install
+        run: uv sync --extra tests --extra kgraphpy --extra mutation
+
+      # Outputs `mode` (full, subset or skip) and `globs`, one mutmut pattern
+      # per changed module. The trailing `.x` keeps `lazycim.backend` from
+      # also matching `lazycim.backends.*`. Changing the workflow or the mutmut
+      # config reruns everything, so such a PR checks itself.
+      - name: Choose the mutants
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only --diff-filter=d "$BASE" HEAD)
+          if grep -qxE 'pyproject\.toml|\.github/workflows/mutation\.yml' <<< "$changed"; then
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          excluded=$(uv run --no-sync python -c 'import tomllib; print("\n".join(tomllib.load(open("pyproject.toml", "rb"))["tool"]["mutmut"]["do_not_mutate"]))')
+          globs=$(grep -xE 'src/lazycim/[A-Za-z0-9_/]+\.py' <<< "$changed" \
+            | grep -vxF -f <(echo "$excluded") \
+            | sed -E 's#^src/##; s#\.py$##; s#/__init__$##; s#/#.#g; s#$#.x*#' \
+            | tr '\n' ' ' || true)
+          if [ -z "$globs" ]; then
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=subset" >> "$GITHUB_OUTPUT"
+            echo "globs=$globs" >> "$GITHUB_OUTPUT"
+          fi
+
+      # `set -f` so the shell passes the patterns to mutmut rather than
+      # expanding them against the working tree.
+      - name: Run mutmut
+        id: run
+        if: steps.scope.outputs.mode != 'skip'
+        env:
+          GLOBS: ${{ steps.scope.outputs.globs }}
+        run: |
+          set -f
+          uv run --no-sync mutmut run $GLOBS
+
+      - name: Write the report
+        id: report
+        if: always() && steps.scope.outcome == 'success'
+        env:
+          MODE: ${{ steps.scope.outputs.mode }}
+          GLOBS: ${{ steps.scope.outputs.globs }}
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p report
+          if [ "$MODE" != skip ] && [ "$RUN_OUTCOME" = success ]; then
+            uv run --no-sync mutmut export-cicd-stats
+            cp mutants/mutmut-cicd-stats.json report/
+            uv run --no-sync mutmut results | grep -v ': not checked$' > report/survivors.txt || true
+          fi
+          uv run --no-sync python - <<'EOF' > report/report.md
+          import json, os
+          from pathlib import Path
+
+          mode, run_url = os.environ["MODE"], os.environ["RUN_URL"]
+          print("<!-- mutmut-report -->")
+          print("## Mutation testing\n")
+          if mode == "skip":
+              print("No mutated module changed in this pull request, so no mutants were run.")
+              raise SystemExit
+          scope = "every module" if mode == "full" else ", ".join(
+              f"`{glob}`" for glob in os.environ["GLOBS"].split()
+          )
+          print(f"Scope: {scope}.\n")
+          if os.environ["RUN_OUTCOME"] != "success":
+              print(f"mutmut did not finish; see [the run]({run_url}).")
+              raise SystemExit
+
+          stats = json.loads(Path("report/mutmut-cicd-stats.json").read_text())
+          checked = {k: v for k, v in stats.items() if k != "total" and v}
+          caught = stats["killed"] + stats["timeout"]
+          tested = sum(checked.values()) - stats["skipped"]
+          if tested:
+              print(f"**Score: {caught / tested:.1%}** ({caught} of {tested} mutants caught)\n")
+          print("| Outcome | Mutants |\n| --- | ---: |")
+          for outcome, count in checked.items():
+              print(f"| {outcome.replace('_', ' ')} | {count} |")
+
+          lines = Path("report/survivors.txt").read_text().splitlines()
+          lines = [line.strip() for line in lines if line.strip()]
+          if lines:
+              count, survivors = len(lines), "\n".join(lines)
+              # GitHub rejects comments over 65,536 characters.
+              if len(survivors) > 60_000:
+                  survivors = survivors[:60_000].rsplit("\n", 1)[0]
+                  survivors += "\n... truncated; the full list is in the run's artifact"
+              print(f"\n<details><summary>Not killed ({count})</summary>\n")
+              print(f"```\n{survivors}\n```\n</details>")
+          print(f"\nInspect one locally with `mutmut show <name>`. [Run]({run_url})")
+          EOF
+          cat report/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always() && steps.report.outcome == 'success'
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: mutation-report
+          path: report/
+
+      # One comment per pull request, edited on every push. Pull requests from
+      # forks get a read-only token, so they keep the summary and artifact only.
+      - name: Comment on the pull request
+        if: >-
+          always() && steps.report.outcome == 'success'
+          && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- mutmut-report -->")) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@report/report.md
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@report/report.md
+          fi

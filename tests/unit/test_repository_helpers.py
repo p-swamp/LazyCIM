@@ -1,15 +1,17 @@
 """Unit tests for CIMRepository's helpers, error paths and result handling."""
 
+import warnings
 from typing import Any
 
 import pytest
 
 from lazycim import CIMRepository, L
+from lazycim._ontology import python_type
 from lazycim.constants import RDF_TYPE
 from lazycim.lazy import LazyList, LazyObject
 from lazycim.models import DynamicCIMObject
 
-from ..conftest import RecordingRDFStore
+from ..conftest import RecordingRDFStore, reported_outside_lazycim
 from ..fixtures.graphs import (
     CIM,
     XSD_FLOAT,
@@ -29,7 +31,7 @@ def repo() -> CIMRepository:
 
 
 # ======================================================
-# Namespace and name helpers
+# Namespace helpers
 # ======================================================
 
 
@@ -47,89 +49,11 @@ def test_normalize_namespace(namespace, expected):
     assert CIMRepository._normalize_namespace(namespace) == expected
 
 
-@pytest.mark.parametrize(
-    ("uri", "expected"),
-    [
-        (f"{CIM}IdentifiedObject.mRID", "mRID"),
-        (f"{CIM}Terminal", "Terminal"),
-        ("http://example.org/cim/Conductor.r", "r"),
-        ("http://example.org/cim/Conductor", "Conductor"),
-    ],
-)
-def test_cim_property_name(uri, expected):
-    assert CIMRepository._cim_property_name(uri) == expected
-
-
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [
-        ("Terminal", "Terminals"),
-        ("Bus", "Buses"),
-        ("Box", "Boxes"),
-        ("Branch", "Branches"),
-        ("Bush", "Bushes"),
-        ("Battery", "Batteries"),
-        ("Day", "Days"),
-        ("Key", "Keys"),
-        ("Toy", "Toys"),
-        ("Buy", "Buys"),
-    ],
-)
-def test_pluralize(name, expected):
-    assert CIMRepository._pluralize(name) == expected
-
-
-# ======================================================
-# Value coercion
-# ======================================================
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("http://grid/a", True),
-        ("https://grid/a", True),
-        ("urn:uuid:1234", True),
-        ("file:///models/grid.xml", True),
-        ("ftp://grid/a", True),
-        ("plain text", False),
-        ("not:a:scheme", False),
-        (42, False),
-        (None, False),
-    ],
-)
-def test_looks_like_uri(value, expected):
-    """Any RFC 3986 scheme counts, not just http, so file:// backends work."""
-    assert CIMRepository._looks_like_uri(value) is expected
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("true", True),
-        ("TRUE", True),
-        ("false", False),
-        ("False", False),
-        ("42", 42),
-        ("-7", -7),
-        ("3.5", 3.5),
-        ("1e5", 100000.0),
-        ("1E5", 100000.0),
-        ("not a number", "not a number"),
-        ("", ""),
-        (42, 42),
-        (None, None),
-    ],
-)
-def test_coerce_literal(value, expected):
-    assert CIMRepository._coerce_literal(value) == expected
-
-
-def test_python_type_maps_xsd_datatypes(repo):
-    assert repo._python_type(XSD_FLOAT) is float
-    assert repo._python_type("http://www.w3.org/2001/XMLSchema#string") is str
-    assert repo._python_type("http://grid/unknown") is Any
-    assert repo._python_type(None) is Any
+def test_python_type_maps_xsd_datatypes():
+    assert python_type(XSD_FLOAT) is float
+    assert python_type("http://www.w3.org/2001/XMLSchema#string") is str
+    assert python_type("http://grid/unknown") is Any
+    assert python_type(None) is Any
 
 
 @pytest.mark.parametrize(
@@ -219,8 +143,70 @@ def test_query_handles_a_payload_without_results():
 
 
 def test_from_mrid_raises_when_nothing_matches(repo):
-    with pytest.raises(ValueError, match="Could not find object with mRID=NOPE"):
+    with pytest.raises(ValueError, match=r"^Could not find object with mRID=NOPE$"):
         repo.from_mRID("NOPE")
+
+
+def _mrid_store() -> RecordingRDFStore:
+    """One plain mRID, one typed mRID, and a name that looks like an mRID."""
+    from rdflib import Literal, URIRef
+
+    graph = graph_from_triples(
+        [
+            ("http://grid/plain", f"{CIM}IdentifiedObject.mRID", "PLAIN-1"),
+            ("http://grid/named", f"{CIM}IdentifiedObject.name", "SHARED"),
+        ]
+    )
+    graph.add(
+        (
+            URIRef("http://grid/typed"),
+            URIRef(f"{CIM}IdentifiedObject.mRID"),
+            Literal(12345),
+        )
+    )
+    return RecordingRDFStore(graph)
+
+
+@pytest.mark.parametrize(
+    ("mrid", "expected", "lookups"),
+    [
+        ("PLAIN-1", "http://grid/plain", 1),
+        ("12345", "http://grid/typed", 2),
+        ("MISSING", None, 2),
+    ],
+    ids=["plain-literal", "typed-literal", "missing"],
+)
+def test_an_mrid_lookup_tries_the_indexable_match_first(mrid, expected, lookups):
+    """A plain literal is one lookup; only a miss pays for the STR() comparison."""
+    repo = CIMRepository(_mrid_store(), default_namespace=CIM)
+    repo._predicates.named(CIM, "mRID")
+
+    with repo.measure() as work:
+        assert repo._uri_from_mrid(mrid) == expected
+
+    assert work.by_kind == {"lookup": lookups}
+
+
+def test_a_known_namespace_matches_only_its_mrid_predicates():
+    repo = CIMRepository(_mrid_store(), default_namespace=CIM)
+
+    assert repo._uri_from_mrid("SHARED") is None
+
+
+def test_without_a_namespace_any_predicate_can_carry_the_mrid():
+    """The documented cost of an ontology-less store: a scan over every triple."""
+    repo = CIMRepository(_mrid_store())
+
+    assert repo._uri_from_mrid("SHARED") == "http://grid/named"
+
+
+def test_a_namespace_declaring_no_mrid_predicate_falls_back_to_any_predicate():
+    graph = graph_from_triples(
+        [("http://grid/named", f"{CIM}IdentifiedObject.name", "SHARED")]
+    )
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    assert repo._uri_from_mrid("SHARED") == "http://grid/named"
 
 
 def test_from_mrid_uses_the_cache_on_the_second_call(
@@ -266,7 +252,7 @@ def test_most_specific_type_falls_back_when_no_candidate_dominates(repo):
     """Unrelated types share no chain, so the first candidate is kept."""
     candidates = [f"{CIM}Terminal", f"{CIM}Location"]
 
-    assert repo._most_specific_type(candidates) == f"{CIM}Terminal"
+    assert repo._ontology.most_specific_type(candidates) == f"{CIM}Terminal"
 
 
 def test_generic_owl_types_are_ignored_when_a_cim_type_exists():
@@ -288,12 +274,40 @@ def test_generic_owl_types_are_ignored_when_a_cim_type_exists():
 
 
 def test_query_requires_a_class_token(repo):
-    with pytest.raises(TypeError, match="expects a CIM class token"):
+    with pytest.raises(
+        TypeError, match=r"^query\(\) expects a CIM class token from L\.$"
+    ):
         repo.query("ACLineSegment")
 
 
 def test_query_accepts_a_class_token(repo):
     assert repo.query(L.ACLineSegments).root_class == "ACLineSegment"
+
+
+def test_a_query_is_rooted_in_the_default_namespace_unless_given_one():
+    repo = CIMRepository(RecordingRDFStore(sample_cim_graph()), default_namespace=CIM)
+
+    assert repo.query(L.ACLineSegments).root_namespace == CIM
+    assert (
+        repo.query(L.ACLineSegments, namespace="http://other/ns").root_namespace
+        == "http://other/ns#"
+    )
+
+
+def test_a_batch_size_of_one_is_the_smallest_accepted():
+    store = RecordingRDFStore(sample_cim_graph())
+
+    assert CIMRepository(store, batch_size=1).batch_size == 1
+    with pytest.raises(ValueError, match=r"^batch_size must be at least 1, got 0$"):
+        CIMRepository(store, batch_size=0)
+
+
+def test_query_time_is_measured_not_accumulated(repo):
+    """The elapsed time of each query, never a timestamp."""
+    with repo.measure() as work:
+        repo.from_uri(LINE_URI)
+
+    assert 0 <= work.seconds < 60
 
 
 def test_add_requires_a_uri(repo):
@@ -324,22 +338,50 @@ def test_create_object_requires_a_namespace(repo):
 def test_resolve_child_predicate_requires_a_namespace(repo):
     line = repo.from_uri(LINE_URI)
 
-    with pytest.raises(ValueError, match="no default_namespace to resolve"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Repository has no default_namespace to resolve relationships\.$",
+    ):
         repo._resolve_child_predicate("Terminal", "Terminals", line)
 
 
-def test_warns_when_ontology_is_present_but_no_default_namespace(recwarn):
-    """Ontology is loaded and resolvable, but nothing tells the repo its namespace."""
+@pytest.mark.parametrize(
+    "load",
+    [
+        lambda repo: repo.from_uri(LINE_URI),
+        lambda repo: repo.from_uris([LINE_URI]),
+        lambda repo: list(repo.from_uri(LINE_URI).Terminals),
+    ],
+    ids=["from_uri", "prefetch", "lazy-list"],
+)
+def test_warns_once_at_the_caller_when_no_default_namespace_is_set(load):
+    """Ontology is loaded and resolvable, but nothing tells the repo its namespace.
+
+    However deep in the library the object is built, the warning must point
+    at the code that asked for it, and be given once per repository. Recorded
+    with "always" explicitly: under mutmut every call warns from the same
+    trampoline line, which a once-per-location filter would merge.
+    """
     graph = sample_cim_graph()
     add_sample_ontology(graph)
     repo = CIMRepository(RecordingRDFStore(graph))
 
-    repo.from_uri(LINE_URI)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        load(repo)
+        repo.invalidate_caches(ontology=False)
+        repo.from_uri(LINE_URI)
 
-    assert any(
-        issubclass(w.category, UserWarning) and "default_namespace" in str(w.message)
-        for w in recwarn.list
+    assert len(caught) == 1
+    warning = caught[0]
+    assert warning.category is UserWarning
+    assert str(warning.message) == (
+        "Ontology definitions were found for 'ACLineSegment' but this "
+        "CIMRepository has no default_namespace set; debug_object() "
+        "provenance and strict field validation will be unavailable. "
+        "Pass default_namespace=<namespace> to CIMRepository to enable them."
     )
+    assert reported_outside_lazycim(warning)
 
 
 def test_no_warning_when_default_namespace_is_set(recwarn):
@@ -381,16 +423,12 @@ def test_resolve_child_predicate_rejects_an_ambiguous_relationship():
         repo._resolve_child_predicate("Analog", "Analogs", node, "ConnectivityNode")
 
 
-def test_resolve_empty_collection_returns_none_for_private_names(repo):
-    assert repo._resolve_empty_collection("Terminal", LINE_URI, "_private") is None
-
-
 def test_resolve_empty_collection_returns_none_without_a_namespace(repo):
     assert repo._resolve_empty_collection("Terminal", LINE_URI, "Analogs") is None
 
 
 def test_range_matches_is_false_for_an_undeclared_range(repo):
-    assert repo._range_matches(None, f"{CIM}Terminal") is False
+    assert repo._ontology.range_matches(None, f"{CIM}Terminal") is False
 
 
 # ======================================================

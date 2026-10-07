@@ -1,6 +1,7 @@
 # Testing
 
-Four tiers, two of which are deselected by default.
+Five tiers. Two are deselected from the default pytest run; the mutation tier
+runs separately.
 
 ```bash
 uv sync --extra tests --extra kgraphpy --extra validation --extra docs
@@ -12,6 +13,7 @@ uv sync --extra tests --extra kgraphpy --extra validation --extra docs
 | performance | included above | Query-count slopes. |
 | integration | `uv run pytest -m integration` | Real Nordic44 and CGMES corpora, plus SHACL. |
 | docs | `uv run pytest -m docs` | Every example in `docs/` and `README.md`. |
+| mutation | `uv run mutmut run` | Whether the unit tier notices when the code is wrong. |
 
 The default run is `-m 'not integration and not docs'`, so it stays hermetic
 and fast. The other two need corpora and a network on a cold cache.
@@ -25,6 +27,22 @@ lookalike.
 
 Counting in the test double rather than in the library keeps the performance
 assertions independent of the library's own instrumentation.
+
+A test belongs here whenever it can build its graph in memory, even if it
+reads like an end-to-end scenario: the filtering, write and loader tests do,
+and live here for that reason. Only what needs a real corpus goes in the
+integration tier, which the mutation tier never runs.
+
+Assert the whole of what a function promises, not a fragment of it:
+
+- **Messages:** match errors and warnings in full, `match=r"^...$"`.
+- **Logs:** the `captured_logs` fixture records loguru output from TRACE up;
+  assert the messages a function logs, as any other result.
+- **Generated text:** compare SPARQL whole. `tests/unit/test_query_plans.py`
+  pins every compiled plan shape, and the GraphDB tests decode each update
+  body before comparing it.
+- **Warnings:** check where one points with `reported_outside_lazycim`, not
+  against the test's own file, which mutmut's trampoline sits in front of.
 
 ## The performance tier
 
@@ -84,6 +102,53 @@ was written rather than taken off the shelf because the usual libraries compare
 a fence's whole info string to `python`, so adding a title silently drops the
 block — producing a page that looks tested and is not.
 
+## The mutation tier
+
+Coverage says which lines ran; mutation testing says whether the tests would
+notice if those lines were wrong. [mutmut](https://github.com/boxed/mutmut)
+makes thousands of small edits to `src/lazycim` — `<` for `<=`, `and` for `or`,
+a dropped argument — and runs, for each, the unit and performance tests that
+reach the edited function. A mutant the tests still pass on has *survived*,
+which points at an assertion that is missing.
+
+mutmut needs `fork()`, so it runs on Linux, macOS and WSL:
+
+```bash
+uv sync --extra tests --extra kgraphpy --extra mutation
+uv run mutmut run                        # every mutant
+uv run mutmut run "lazycim.query.x*"     # one module
+uv run mutmut results                    # what was not killed
+uv run mutmut show <mutant>              # the diff of one
+uv run mutmut browse                     # all of the above, interactively
+```
+
+On Windows, `scripts/mutmut.ps1` runs the same commands in a container, with
+Docker or, failing that, Podman (either must be running), taking the same
+arguments:
+
+```powershell
+.\scripts\mutmut.ps1 run "lazycim.query.x*"
+.\scripts\mutmut.ps1 browse
+```
+
+Results are kept in `mutants/`, which is gitignored; a rerun only retests what
+changed. Delete it to start over.
+
+Three modules are not mutated, as listed under `[tool.mutmut]` in
+`pyproject.toml`: `demo.py` and `_corpora.py` are exercised by the docs and
+integration tiers rather than the unit tier, and `utils.py` names its caller
+through the calling frame, which mutmut's instrumentation replaces.
+
+The tier **reports; it does not gate.** Some mutants are equivalent — no test
+could tell them apart from the original — so a fixed threshold would end up
+tuned by hand. Kill a survivor with a test that fails on it, test first.
+
+An equivalent mutant usually points at code that does not need to exist: a
+guard nothing can reach, a default never used, a value computed twice. Remove
+that first. Mark a survivor `# pragma: no mutate` only when the code is right
+as written and no simpler form exists — a pragma hides the line from every
+future run.
+
 ## Coverage
 
 ```bash
@@ -111,6 +176,14 @@ is.
 integration, the docs examples, then the combined coverage gate.
 `.github/workflows/docs.yml` builds and publishes the site — see
 [Deploying the docs](deploying-docs.md).
+
+`.github/workflows/mutation.yml` runs the mutation tier. On a pull request it
+mutates only the modules the pull request changes, or everything when it
+touches `pyproject.toml` or the workflow itself, and posts the score and the
+surviving mutants as a single comment that each push updates. Release-please's
+pull requests are skipped, since they only bump the version. Every Monday and
+on demand it mutates everything. Either way the report is also in the job
+summary and the `mutation-report` artifact, and survivors never fail the job.
 
 The corpora are cached by `actions/cache`, keyed on the module holding the
 pins, so the key changes exactly when the pinned revisions do.

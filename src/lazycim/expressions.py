@@ -30,11 +30,15 @@ class Path:
     indices: tuple[int | None, ...] = ()
     class_projection: str | None = None
 
+    def __post_init__(self) -> None:
+        # One index per segment, so nothing that reads a path has to pad them.
+        if not self.indices:
+            object.__setattr__(self, "indices", (None,) * len(self.segments))
+
     def __getattr__(self, name: str) -> Path:
         if name.startswith("_"):
             raise AttributeError(name)
-        indices = self.indices or (None,) * len(self.segments)
-        return Path((*self.segments, name), self.root, (*indices, None))
+        return Path((*self.segments, name), self.root, (*self.indices, None))
 
     def __getitem__(self, index: int) -> Path:
         if not isinstance(index, int) or isinstance(index, bool):
@@ -42,9 +46,7 @@ class Path:
         if not self.segments:
             raise ValueError("A CIM relationship index requires a preceding field.")
 
-        indices = list(self.indices or (None,) * len(self.segments))
-        indices[-1] = index
-        return Path(self.segments, self.root, tuple(indices))
+        return Path(self.segments, self.root, (*self.indices[:-1], index))
 
     def __eq__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
         return ComparisonExpression(self, "=", value)
@@ -168,7 +170,7 @@ class FieldBuilder:
             return Path(root=0, class_projection="uri")
         if name.startswith("_"):
             raise AttributeError(name)
-        return Path((name,), indices=(None,))
+        return Path((name,))
 
     def Path(self, index: int) -> Path:
         if not isinstance(index, int):

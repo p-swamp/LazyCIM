@@ -236,6 +236,21 @@ def test_format_is_inferred_from_the_suffix_when_unset(tmp_path):
     assert (URIRef("urn:cim#_a"), URIRef("urn:p"), Literal("v")) in graph
 
 
+def test_an_explicit_format_overrides_the_suffix(tmp_path):
+    """rdflib reads an unknown suffix as Turtle, so RDF/XML needs its format."""
+    xml = tmp_path / "extra.txt"
+    xml.write_text(
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        'xmlns:p="urn:p#"><rdf:Description rdf:about="urn:cim#_a">'
+        "<p:v>v</p:v></rdf:Description></rdf:RDF>",
+        encoding="utf-8",
+    )
+
+    graph = parse_into(Graph(), [str(xml)], format="xml")
+
+    assert (URIRef("urn:cim#_a"), URIRef("urn:p#v"), Literal("v")) in graph
+
+
 def test_parsing_accumulates_across_calls(split_profiles):
     graph = Graph()
 
