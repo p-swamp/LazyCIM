@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
 from loguru import logger
@@ -23,6 +23,8 @@ from lazycim.viz.graph import Attachment, GridBranch, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import (
     Annotation,
+    Brace,
+    Callout,
     FlowArrows,
     Highlight,
     Mark,
@@ -234,6 +236,8 @@ class _Builder:
         self.regions = [o for o in overlays if isinstance(o, RegionOverlay)]
         self.marks = [o for o in overlays if isinstance(o, Mark)]
         self.outlines = [o for o in overlays if isinstance(o, Outline)]
+        self.callouts = [o for o in overlays if isinstance(o, Callout)]
+        self.braces = [o for o in overlays if isinstance(o, Brace)]
         self.flows: dict[str, float] = {}
         for item in overlays:
             if isinstance(item, FlowArrows):
@@ -303,6 +307,7 @@ class _Builder:
         self._highlights()
         self._marks()
         self._regions()
+        self._braces()
         self._labels()
         self._legend(legend_items)
         self._colorbars()
@@ -331,7 +336,8 @@ class _Builder:
         )
         label_x = 0.09 * width if self.label_mode != "none" else 0.0
         label_y = style.font_size * 1.6 if self.label_mode != "none" else 0.0
-        inset_x, inset_y = reserve + label_x, reserve + label_y
+        brace_room = style.node_size * 7 if self.braces else 0.0
+        inset_x, inset_y = reserve + label_x, reserve + label_y + brace_room
 
         coordinates = [self.layout[n] for n in self.graph.nodes]
         coordinates += [
@@ -811,6 +817,71 @@ class _Builder:
             )
             self._reserve(point, size)
 
+    def _node_extent(self, node_id: str) -> tuple[float, float, float, float]:
+        """The box a node covers on the page."""
+        x, y = self.pos[node_id]
+        half = self.style.node_size / 2
+        return (x - half, y - half, x + half, y + half)
+
+    def _braces(self) -> None:
+        style = self.style
+        height = style.node_size * 1.2
+        gap = style.node_size * (5.0 if self.show_attachments else 2.5)
+        for brace in self.braces:
+            found: set[str] = set()
+            for identifier in brace.ids:
+                if identifier in self.graph.branches:
+                    found.update(self.graph.branches[identifier].nodes)
+                else:
+                    found |= self.graph.resolve(identifier)
+            boxes = [self._node_extent(n) for n in sorted(found) if n in self.pos]
+            if not boxes:
+                continue
+            x0 = min(b[0] for b in boxes)
+            x1 = max(b[2] for b in boxes)
+            below = brace.side == "below"
+            if below:
+                base = min(b[1] for b in boxes) - gap
+            else:
+                base = max(b[3] for b in boxes) + gap
+            sign = 1.0 if below else -1.0  # the ends curl towards the group
+            middle = (x0 + x1) / 2
+            reach = min(height * 1.2, (x1 - x0) / 4)
+            points = (
+                (x0, base + sign * height),
+                (x0 + reach, base),
+                (middle - reach, base),
+                (middle, base - sign * height),
+                (middle + reach, base),
+                (x1 - reach, base),
+                (x1, base + sign * height),
+            )
+            self.primitives.append(
+                Polyline(
+                    points,
+                    "#262626",
+                    style.line_width,
+                    z=_Z_SYMBOL,
+                    id=brace.label,
+                    kind="brace",
+                )
+            )
+            ys = [p[1] for p in points]
+            self.obstacles.append((x0, min(ys), x1, max(ys)))
+            if brace.label:
+                label = Text(
+                    (middle, base - sign * height - sign * 1.5),
+                    brace.label,
+                    style.font_size,
+                    "#262626",
+                    va="top" if below else "bottom",
+                    bold=True,
+                    kind="brace_label",
+                    id=brace.label,
+                )
+                self.primitives.append(label)
+                self.obstacles.append(label.bbox())
+
     def _outlines(self) -> None:
         for outline in self.outlines:
             pad = (
@@ -958,6 +1029,26 @@ class _Builder:
                     True,
                 )
             )
+        callouts = []
+        for index, callout in enumerate(self.callouts):
+            point = self._element_point(callout.near)
+            if point is None:
+                continue
+            callouts.append((f"callout:{index}", callout))
+            requests.append(
+                LabelRequest(
+                    f"callout:{index}",
+                    callout.text,
+                    point,
+                    self.style.node_size * 0.9,
+                    self.style.font_size * 0.95,
+                    900.0,
+                    "annotation",
+                    "#000000",
+                    False,
+                    True,
+                )
+            )
         if not requests:
             return
 
@@ -974,12 +1065,57 @@ class _Builder:
             bounds,
             mode="all" if self.label_mode == "all" else "auto",
         )
-        self.primitives.extend(placement.texts)
+        placed = {t.id: t for t in placement.texts}
+        for text in placement.texts:
+            if str(text.id).startswith("callout:"):
+                text = replace(text, kind="callout")
+            self.primitives.append(text)
         self.primitives.extend(placement.leaders)
+        for key, callout in callouts:
+            if callout.to is not None and key in placed:
+                self._callout_link(placed[key], callout)
         self.meta["dropped_labels"] = list(placement.dropped)
         if placement.dropped:
             logger.info(
                 "{} labels did not fit and were left out", len(placement.dropped)
+            )
+
+    def _callout_link(self, box: Text, callout: Callout) -> None:
+        """A dotted line from the edge of a callout box to the element it points at."""
+        target = self._element_point(callout.to)
+        if target is None:
+            return
+        x0, y0, x1, y1 = box.bbox()
+        start = (min(max(target[0], x0), x1), min(max(target[1], y0), y1))
+        if start == target:
+            return
+        self.primitives.append(
+            Polyline(
+                (start, target),
+                "#444444",
+                self.style.line_width * 0.8,
+                (1.5, 2.0),
+                z=2.0,
+                id=box.id,
+                kind="callout_link",
+            )
+        )
+        if callout.arrow:
+            size = self.style.node_size * 1.2
+            angle = math.degrees(math.atan2(target[1] - start[1], target[0] - start[0]))
+            self.primitives.append(
+                SymbolRef(
+                    "arrow",
+                    target,
+                    size,
+                    angle,
+                    "#444444",
+                    "#444444",
+                    self.style.line_width * 0.6,
+                    z=_Z_SYMBOL,
+                    id=box.id,
+                    kind="callout_arrow",
+                )
             )
 
     # ------------------------------------------------------
