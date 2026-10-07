@@ -31,6 +31,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "GridNode": ("lazycim.viz.graph", None),
     "Layout": ("lazycim.viz.layout", None),
     "Selection": ("lazycim.viz.select", None),
+    "Style": ("lazycim.viz.style", None),
 }
 
 
@@ -71,4 +72,5 @@ __all__ = [
     "GridNode",
     "Layout",
     "Selection",
+    "Style",
 ]
