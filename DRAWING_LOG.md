@@ -59,3 +59,39 @@ unequal segments; docs build exposed that bus-level graphs got no diagram positi
 Caveats: loading is read at the first terminal with a result and the voltage of the
 first node, so a transformer's loading may be on the wrong side; 1.6 p.u. appears
 on some Nordic44 branches. Not checked against a reference power flow.
+
+## Phase 3 design (decided by three Opus 5.5 reviewers, majority)
+
+Question put to three independent agents: how to build the single-line diagram
+(IEEE 39-bus / Kundur two-area look). Unanimous or 2-of-3 decisions:
+
+1. **Bus level.** One topological node is one bar. Node-breaker detail (bays,
+   breakers, disconnectors) is Phase 4. An SLD at connectivity-node level is refused
+   with a clear error (3/3).
+2. **Bars.** `Layout.bars = {node_id: (orientation, length)}`, optional, round-tripped
+   through the sidecar and filled from CIM diagram busbar extents. Without it,
+   `length = max(min, (ports + 1) * pitch)` with evenly spaced ports. Port order:
+   by the far end's coordinate along the bar axis, ties by id; links above/below by
+   where the far end is; attachments on the side with fewer links (3/3).
+3. **Routing.** Deterministic channel routing, no grid A*: port, stub, one horizontal
+   jog (Z), vertical into the other port; left-edge track assignment in a channel;
+   same-row links as a U over the row; layout waypoints win, with one elbow inserted
+   between non-axis-aligned points (3/3).
+4. **Automatic layout.** Stress layout snapped to a grid, not voltage rows (2/3: IEEE 39
+   is almost all 345 kV so rows give one huge row). Layered stays an option. The
+   automatic result is "readable, not pretty"; the real workflow is auto -> save
+   sidecar -> hand-edit -> reload (2/3 stressed this).
+5. **Equipment.** Attachments on perpendicular stubs at their own ports; inline
+   two-winding transformer / series compensator at the middle of the longest
+   segment of the routed link, rotated to it; three-winding at the junction; no
+   switches at bus level (3/3).
+6. **Callouts and area braces.** Reviewers split (build, defer, put in sidecar).
+   Decision: build the core first, then add them as overlays that reference
+   element ids (`overlay.callout`, `overlay.brace`), because the user's examples
+   need them.
+7. **Testing.** Assert on Scene primitives (orthogonal segments, ends on ports, unique
+   ports, symbols on their link, no overlapping tracks); one or two golden dumps.
+
+Noted for Phase 4: topology processing regenerates TopologicalNode mRIDs when switch
+states change, so a sidecar keyed by them can silently stop matching. Key bars by
+BusbarSection or ConnectivityNode there.
