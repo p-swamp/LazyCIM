@@ -1,5 +1,6 @@
 {
     "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+    "signoff": "lf-jobbuilder <45698689+lf-jobbuilder@users.noreply.github.com>",
     "bootstrap-sha": "2e3cf0c9e43d8ae16c80e2236345dba7b77a46ee",
     "include-v-in-tag": true,
     "packages": {
