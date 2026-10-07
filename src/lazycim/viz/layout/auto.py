@@ -14,6 +14,11 @@ the seed only breaks ties between nodes that would otherwise coincide.
     One row per voltage, highest on top, ordered to keep crossings down. For
     meshed transmission grids with a clear voltage hierarchy.
 
+``"grid"``
+    The stress layout, spread a little and snapped to whole cells, with nodes
+    that land on the same cell moved to the nearest free one. Bars then line up
+    in rows and columns, which is what a single-line diagram's router needs.
+
 ``"auto"`` picks ``"radial"`` for a forest of at least four nodes and ``"stress"``
 otherwise.
 """
@@ -35,7 +40,14 @@ from lazycim.viz.layout.core import Layout, Point
 
 __all__ = ["METHODS", "auto_layout", "choose_method", "complete_layout"]
 
-METHODS: tuple[str, ...] = ("auto", "stress", "kamada_kawai", "radial", "layered")
+METHODS: tuple[str, ...] = (
+    "auto",
+    "stress",
+    "kamada_kawai",
+    "radial",
+    "layered",
+    "grid",
+)
 
 #: Smallest forest worth a radial layout; a short chain reads better as a line.
 _RADIAL_MINIMUM = 4
@@ -95,6 +107,10 @@ def auto_layout(
 
     root_nodes = _root_candidates(graph, simple, root)
     rng = np.random.default_rng(seed)
+
+    if method == "grid":
+        spread = _pack(simple, lambda component: _stress(component, rng))
+        return Layout(_snap(spread))
 
     def place(component: nx.Graph) -> dict[str, Point]:
         if method == "radial":
@@ -243,6 +259,42 @@ def _choose_root(component: nx.Graph, candidates: set[str] | None) -> str:
         return (-(kv if kv is not None else -1.0), -component.degree(node), node)
 
     return min(pool, key=key)
+
+
+# ======================================================
+# Grid
+# ======================================================
+
+#: How much the stress layout is spread before snapping, so that neighbours
+#: rarely land on one cell.
+_GRID_SPREAD = 1.6
+
+
+def _snap(positions: dict[str, Point]) -> dict[str, Point]:
+    """Snap positions to whole cells; a taken cell sends a node to the nearest free one."""
+    taken: set[tuple[int, int]] = set()
+    snapped: dict[str, Point] = {}
+    for node_id in sorted(positions):
+        x, y = positions[node_id]
+        cell = (round(x * _GRID_SPREAD), round(y * _GRID_SPREAD))
+        radius = 0
+        while True:
+            options = sorted(
+                (
+                    (cell[0] + dx, cell[1] + dy)
+                    for dx in range(-radius, radius + 1)
+                    for dy in range(-radius, radius + 1)
+                    if max(abs(dx), abs(dy)) == radius
+                ),
+                key=lambda c: (abs(c[0] - cell[0]) + abs(c[1] - cell[1]), c),
+            )
+            free = next((c for c in options if c not in taken), None)
+            if free is not None:
+                break
+            radius += 1
+        taken.add(free)
+        snapped[node_id] = (float(free[0]), float(free[1]))
+    return snapped
 
 
 # ======================================================
