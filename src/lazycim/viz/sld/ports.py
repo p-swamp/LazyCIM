@@ -111,7 +111,13 @@ def plan_bar(
     ordered: dict[str, list[str]] = {
         side: [key for _, key in on_side[side]] for side in on_side
     }
-    ordered[quiet].extend(sorted(attachments))
+    hanging = sorted(attachments)
+    if orientation == "h":
+        ordered[quiet].extend(hanging)
+    else:
+        # On a vertical bar they take the lower ports, so equipment hangs below
+        # the line on its side rather than between the line and the bar end.
+        ordered[quiet][:0] = hanging
 
     busiest = max(len(keys) for keys in ordered.values())
     size = length if length is not None else max(min_length, (busiest + 1) * pitch)

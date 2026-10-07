@@ -195,3 +195,21 @@ def test_attachments_count_towards_the_length():
     plan = horizontal([], ["att:a", "att:b", "att:c"])
 
     assert plan.length == (3 + 1) * PITCH
+
+
+def test_on_a_vertical_bar_attachments_take_the_lower_ports():
+    """A load hangs below the line on its side, not between the line and the end."""
+    plan = plan_bar(
+        "bus",
+        (50.0, 50.0),
+        "v",
+        links=[("east", (100.0, 50.0)), ("west", (0.0, 50.0))],
+        attachments=["att:load"],
+        pitch=PITCH,
+        min_length=MINIMUM,
+        length=None,
+    )
+
+    load, west = plan.ports["att:load"], plan.ports["west"]
+    assert load.side == west.side == "left"
+    assert load.point[1] < west.point[1]
