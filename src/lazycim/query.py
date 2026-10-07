@@ -134,6 +134,35 @@ class CIMQuery:
         """Return whether at least one matching resource exists."""
         return bool(self._matching_uris(limit=1))
 
+    def draw(self, kind: str = "topology", **options: Any) -> Any:
+        """Draw the grid around the objects this query matches.
+
+        A shortcut for :func:`lazycim.viz.draw_topology` with ``subset=self``:
+        the matching objects, and whatever connects them. Needs the ``viz``
+        extra (``pip install 'LazyCIM[viz]'``).
+
+        Parameters
+        ----------
+        kind : str
+            The kind of drawing. Only ``"topology"`` exists so far.
+        **options
+            Passed on: ``style``, ``title``, ``overlays``, ``layout`` and the
+            rest of what ``draw_topology`` takes.
+
+        Returns
+        -------
+        lazycim.viz.Figure
+            Call ``.save("grid.pdf")`` on it.
+        """
+        if kind != "topology":
+            raise ValueError(
+                f"Unknown kind {kind!r}; the available kind is 'topology'."
+            )
+
+        from lazycim import viz
+
+        return viz.draw_topology(self.repository, subset=self, **options)
+
     def to_dataframe(self, depth: int = 0, **columns: Path) -> DataFrame:
         """Materialize matching resources as a flattened pandas DataFrame."""
         import pandas as pd

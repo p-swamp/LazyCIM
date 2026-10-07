@@ -1,0 +1,155 @@
+"""The public drawing functions."""
+
+# SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from os import PathLike
+from typing import Any
+
+from loguru import logger
+
+from lazycim.repository import CIMRepository
+from lazycim.viz import select as selection_module
+from lazycim.viz.figure import Figure
+from lazycim.viz.graph import GridGraph
+from lazycim.viz.layout import Layout
+from lazycim.viz.layout.auto import auto_layout, complete_layout
+from lazycim.viz.overlay import Overlay
+from lazycim.viz.select import Selection
+from lazycim.viz.style import Style
+from lazycim.viz.topology import build_topology_scene
+
+__all__ = ["draw_topology"]
+
+
+def draw_topology(
+    source: CIMRepository | GridGraph,
+    *,
+    subset: Any = None,
+    select: Selection | None = None,
+    level: str = "auto",
+    layout: Layout | str | PathLike[str] | None = None,
+    layout_method: str = "auto",
+    root: str | None = None,
+    seed: int = 0,
+    style: Style | str | None = None,
+    grayscale: bool | None = None,
+    overlays: Iterable[Overlay] = (),
+    labels: str = "auto",
+    title: str | None = None,
+    legend: bool = True,
+    switches: bool | None = None,
+    attachments: bool | None = None,
+) -> Figure:
+    """Draw the grid as a topology graph: nodes joined by lines.
+
+    Parameters
+    ----------
+    source : CIMRepository | GridGraph
+        The model to draw, or a graph already extracted from one.
+    subset : CIMQuery | iterable of objects, optional
+        Draw only these objects and whatever connects them.
+    select : Selection, optional
+        Restrict the drawing: by container, neighbourhood or voltage, see
+        :mod:`lazycim.viz.select`. Combined with ``subset`` by intersection.
+    level : str
+        What a node stands for: ``"topological_node"``, ``"connectivity_node"``,
+        ``"substation"`` or ``"auto"`` (the finest the model has).
+    layout : Layout | path, optional
+        Positions to use, or a JSON sidecar written by :meth:`Layout.save`. Nodes
+        it lacks are placed automatically, around the ones it has.
+    layout_method : str
+        ``"auto"``, ``"stress"``, ``"radial"`` or ``"layered"``.
+    root : str, optional
+        For the radial layout: the node or container at the centre.
+    seed : int
+        Makes automatic layouts reproducible.
+    style : Style | str, optional
+        A preset such as ``"ieee_1col"`` or ``"elsevier_2col"``, or a
+        :class:`~lazycim.viz.style.Style`.
+    grayscale : bool, optional
+        Force grayscale on or off.
+    overlays : iterable of overlays
+        Values, highlights, notes, regions and marks; see
+        :mod:`lazycim.viz.overlay`.
+    labels : str
+        ``"auto"`` (one per station, dropping those that do not fit), ``"all"``,
+        ``"nodes"`` or ``"none"``.
+    title : str, optional
+        A title above the drawing.
+    legend : bool
+        Add a legend of voltages and equipment.
+    switches : bool, optional
+        Draw switches. ``None`` draws them only at connectivity-node level,
+        where they are the point; elsewhere they are left out, along with any
+        node only a switch reached, so open disconnectors do not pull the
+        layout about.
+    attachments : bool, optional
+        Draw loads, generators and shunts. ``None`` draws them unless the figure
+        is crowded; see :data:`lazycim.viz.topology.CROWDED_NODES_PER_INCH`.
+
+    Returns
+    -------
+    Figure
+        Call ``.save("grid.pdf")``, or let a notebook show it.
+
+    Raises
+    ------
+    TypeError
+        When ``source`` is neither a repository nor a graph.
+    ValueError
+        When nothing is left to draw after selection.
+
+    Examples
+    --------
+    >>> from lazycim.demo import load_toy
+    >>> from lazycim.viz import draw_topology
+    >>> figure = draw_topology(load_toy(), style="ieee_1col", title="Toy grid")
+    >>> len(figure.graph.nodes)
+    4
+    """
+    if isinstance(source, GridGraph):
+        graph = source
+    elif isinstance(source, CIMRepository):
+        graph = GridGraph.from_repository(source, level)
+    else:
+        raise TypeError(
+            f"Expected a repository or a GridGraph, got {type(source).__name__}."
+        )
+
+    if switches is None:
+        switches = graph.level == "connectivity_node"
+    if not switches:
+        graph = graph.without_switches()
+
+    chosen = select
+    if subset is not None:
+        joined = selection_module.from_query(subset)
+        chosen = joined if chosen is None else joined & chosen
+    if chosen is not None:
+        graph = chosen.apply(graph)
+    if not graph.nodes:
+        raise ValueError("The selection is empty: there is nothing to draw.")
+
+    if layout is None:
+        positions = auto_layout(graph, layout_method, root=root, seed=seed)
+    else:
+        given = layout if isinstance(layout, Layout) else Layout.load(layout)
+        positions = complete_layout(graph, given, method=layout_method, seed=seed)
+    logger.debug("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
+
+    scene = build_topology_scene(
+        graph,
+        positions,
+        style=style,
+        grayscale=grayscale,
+        overlays=overlays,
+        labels=labels,
+        title=title,
+        legend=legend,
+        attachments=attachments,
+    )
+    return Figure(scene, graph, positions)
