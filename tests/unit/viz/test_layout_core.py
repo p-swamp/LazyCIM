@@ -1,0 +1,163 @@
+"""The Layout container and its JSON sidecar."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from lazycim.viz.layout import Layout
+
+# ======================================================
+# The container
+# ======================================================
+
+
+def test_a_layout_maps_ids_to_positions():
+    layout = Layout({"a": (0.0, 1.0), "b": (2.0, 3.0)})
+
+    assert layout["a"] == (0.0, 1.0)
+    assert "b" in layout
+    assert "c" not in layout
+    assert len(layout) == 2
+
+
+def test_an_unknown_id_is_a_key_error():
+    with pytest.raises(KeyError):
+        Layout()["nope"]
+
+
+def test_update_moves_and_adds_nodes_in_place():
+    layout = Layout({"a": (0, 0)})
+
+    returned = layout.update({"a": (5, 5), "b": (1, 1)})
+
+    assert returned is layout
+    assert layout["a"] == (5.0, 5.0)
+    assert layout["b"] == (1.0, 1.0)
+
+
+def test_positions_are_stored_as_float_pairs():
+    layout = Layout({"a": [1, 2]})
+
+    assert layout["a"] == (1.0, 2.0)
+    assert isinstance(layout["a"], tuple)
+
+
+def test_a_malformed_position_is_refused():
+    with pytest.raises(ValueError, match="position"):
+        Layout({"a": (1, 2, 3)})
+
+
+def test_bounds_cover_positions_and_waypoints():
+    layout = Layout({"a": (0, 0), "b": (4, 2)}, waypoints={"e": [(-1, 5)]})
+
+    assert layout.bounds() == (-1.0, 0.0, 4.0, 5.0)
+
+
+def test_the_bounds_of_an_empty_layout_are_refused():
+    with pytest.raises(ValueError, match="empty"):
+        Layout().bounds()
+
+
+def test_restricting_keeps_only_the_requested_ids():
+    layout = Layout(
+        {"a": (0, 0), "b": (1, 1)},
+        waypoints={"e1": [(0, 1)], "e2": [(1, 0)]},
+        coordinate_system="geographic",
+    )
+
+    kept = layout.restricted(["a"], waypoints=["e1"])
+
+    assert set(kept.positions) == {"a"}
+    assert set(kept.waypoints) == {"e1"}
+    assert kept.coordinate_system == "geographic"
+    assert len(layout) == 2
+
+
+def test_missing_lists_the_ids_without_a_position():
+    layout = Layout({"a": (0, 0)})
+
+    assert layout.missing(["a", "b", "c"]) == ["b", "c"]
+
+
+def test_copying_does_not_share_the_dictionaries():
+    layout = Layout({"a": (0, 0)})
+    clone = layout.copy()
+
+    clone.update({"a": (9, 9)})
+
+    assert layout["a"] == (0.0, 0.0)
+
+
+# ======================================================
+# The sidecar file
+# ======================================================
+
+
+def test_a_layout_survives_a_round_trip(tmp_path):
+    layout = Layout(
+        {"a": (0.5, -1.25), "b": (3, 4)},
+        waypoints={"e": [(1, 1), (2, 3)]},
+        coordinate_system="geographic",
+    )
+
+    layout.save(tmp_path / "grid.layout.json")
+    loaded = Layout.load(tmp_path / "grid.layout.json")
+
+    assert loaded.positions == layout.positions
+    assert loaded.waypoints == layout.waypoints
+    assert loaded.coordinate_system == "geographic"
+
+
+def test_the_sidecar_is_readable_json_keyed_by_id(tmp_path):
+    Layout({"a": (1, 2)}).save(tmp_path / "x.json")
+
+    document = json.loads((tmp_path / "x.json").read_text(encoding="utf-8"))
+
+    assert document["format"] == "lazycim-layout"
+    assert document["version"] == 1
+    assert document["positions"] == {"a": [1.0, 2.0]}
+
+
+def test_the_sidecar_is_stable_so_it_diffs_cleanly(tmp_path):
+    first = tmp_path / "a.json"
+    second = tmp_path / "b.json"
+    Layout({"b": (1, 1), "a": (0, 0)}).save(first)
+    Layout({"a": (0, 0), "b": (1, 1)}).save(second)
+
+    assert first.read_bytes() == second.read_bytes()
+    assert first.read_bytes().endswith(b"\n")
+    assert b"\r" not in first.read_bytes()
+
+
+def test_loading_something_that_is_not_a_layout_is_refused(tmp_path):
+    path = tmp_path / "other.json"
+    path.write_text('{"hello": 1}', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="not a LazyCIM layout"):
+        Layout.load(path)
+
+
+def test_a_newer_sidecar_version_is_refused(tmp_path):
+    path = tmp_path / "future.json"
+    path.write_text(
+        '{"format": "lazycim-layout", "version": 99, "positions": {}}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="version 99"):
+        Layout.load(path)
+
+
+def test_a_sidecar_with_no_waypoints_or_system_loads_with_defaults(tmp_path):
+    path = tmp_path / "min.json"
+    path.write_text(
+        '{"format": "lazycim-layout", "version": 1, "positions": {"a": [1, 2]}}',
+        encoding="utf-8",
+    )
+
+    loaded = Layout.load(path)
+
+    assert loaded.waypoints == {}
+    assert loaded.coordinate_system == "abstract"
