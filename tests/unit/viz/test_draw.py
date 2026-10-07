@@ -1,0 +1,224 @@
+"""The public entry points: draw_topology and CIMQuery.draw."""
+
+from __future__ import annotations
+
+import pytest
+
+from lazycim import F, L
+from lazycim.demo import load_toy
+from lazycim.viz import draw_topology, overlay, select
+from lazycim.viz.figure import Figure
+from lazycim.viz.graph import GridGraph
+from lazycim.viz.layout import Layout
+from lazycim.viz.scene import Marker, Polyline
+
+# ======================================================
+# draw_topology
+# ======================================================
+
+
+def test_a_repository_is_drawn_end_to_end(mini_repository):
+    figure = draw_topology(mini_repository)
+
+    assert isinstance(figure, Figure)
+    assert len(figure.scene.of_kind("node")) == 4
+    assert figure.graph.level == "topological_node"
+
+
+def test_a_ready_graph_can_be_drawn_without_a_repository(small_grid):
+    figure = draw_topology(small_grid)
+
+    assert len(figure.scene.of_kind("node")) == 5  # F hangs off an open breaker
+
+
+def test_the_level_is_passed_to_the_extraction(mini_repository):
+    figure = draw_topology(mini_repository, level="substation")
+
+    assert {m.id for m in figure.scene.of_type(Marker) if m.kind == "node"} == {
+        "S1",
+        "S2",
+        "S3",
+    }
+
+
+def test_a_selection_restricts_the_drawing(small_grid):
+    figure = draw_topology(small_grid, select=select.containers("r2"))
+
+    assert {m.id for m in figure.scene.of_type(Marker) if m.kind == "node"} == {
+        "C",
+        "D",
+        "E",
+    }
+
+
+def test_a_voltage_selection_lifts_the_equipment_it_removes(small_grid):
+    figure = draw_topology(small_grid, select=select.voltage(min_kv=300))
+
+    assert len(figure.scene.of_kind("attachment")) >= 2
+
+
+def test_a_query_can_be_given_as_the_subset(mini_repository):
+    lines = mini_repository.query(L.ACLineSegments).where(F.name == "Line 12")
+
+    figure = draw_topology(mini_repository, subset=lines)
+
+    assert {m.id for m in figure.scene.of_type(Marker) if m.kind == "node"} == {
+        "TN1",
+        "TN2",
+    }
+
+
+def test_a_subset_and_a_selection_combine(small_grid):
+    figure = draw_topology(
+        small_grid, subset=["A", "D"], select=select.voltage(min_kv=300)
+    )
+
+    assert {m.id for m in figure.scene.of_type(Marker) if m.kind == "node"} == {
+        "A",
+        "C",
+    }
+
+
+def test_an_empty_selection_is_an_error(small_grid):
+    with pytest.raises(ValueError, match="selection is empty"):
+        draw_topology(small_grid, select=select.containers("nowhere"))
+
+
+def test_the_layout_method_and_seed_are_used(small_grid):
+    first = draw_topology(small_grid, layout_method="stress", seed=1).layout
+    second = draw_topology(small_grid, layout_method="stress", seed=1).layout
+    layered = draw_topology(small_grid, layout_method="layered").layout
+
+    assert first.positions == second.positions
+    assert layered.positions != first.positions
+
+
+def test_a_saved_layout_is_reused_and_the_rest_filled_in(small_grid, tmp_path):
+    saved = Layout({"A": (0, 0), "B": (4, 0), "C": (2, 3)})
+    sidecar = tmp_path / "grid.layout.json"
+    saved.save(sidecar)
+
+    figure = draw_topology(small_grid, layout=sidecar)
+
+    assert figure.layout["A"] == (0.0, 0.0)
+    assert figure.layout["C"] == (2.0, 3.0)
+    assert set(figure.layout.positions) == set(figure.graph.nodes)
+
+
+def test_a_layout_object_can_be_given_directly(small_grid):
+    figure = draw_topology(small_grid, layout=Layout({"A": (0, 0)}))
+
+    assert figure.layout["A"] == (0.0, 0.0)
+
+
+def test_the_layout_used_can_be_saved_and_tweaked(small_grid, tmp_path):
+    figure = draw_topology(small_grid)
+    figure.layout.update({"A": (10, 10)}).save(tmp_path / "mine.json")
+
+    again = draw_topology(small_grid, layout=tmp_path / "mine.json")
+
+    assert again.layout["A"] == (10.0, 10.0)
+
+
+def test_style_title_labels_and_overlays_are_applied(small_grid):
+    figure = draw_topology(
+        small_grid,
+        style="ieee_2col",
+        grayscale=True,
+        title="Hello",
+        labels="none",
+        overlays=[overlay.highlight("AB")],
+    )
+
+    assert figure.scene.width == pytest.approx(181.9 / 25.4 * 72)
+    assert figure.scene.style.grayscale is True
+    assert [t.text for t in figure.scene.of_kind("title")] == ["Hello"]
+    assert figure.scene.of_kind("label") == []
+    assert any(isinstance(p, Polyline) for p in figure.scene.of_kind("highlight"))
+
+
+def test_the_extracted_graph_is_kept_for_inspection(mini_repository):
+    figure = draw_topology(mini_repository)
+
+    assert isinstance(figure.graph, GridGraph)
+    assert "L12" in figure.graph.branches
+
+
+def test_the_toy_model_is_drawable():
+    figure = draw_topology(load_toy())
+
+    assert len(figure.scene.of_kind("node")) == 4
+    assert len(figure.scene.of_type(Polyline)) >= 3
+
+
+def test_something_that_is_not_a_grid_is_refused():
+    with pytest.raises(TypeError, match="repository"):
+        draw_topology("grid.xml")
+
+
+# ======================================================
+# CIMQuery.draw
+# ======================================================
+
+
+def test_a_query_draws_the_grid_around_its_results(mini_repository):
+    lines = mini_repository.query(L.ACLineSegments).where(F.name == "Line 12")
+
+    figure = lines.draw()
+
+    assert {m.id for m in figure.scene.of_type(Marker) if m.kind == "node"} == {
+        "TN1",
+        "TN2",
+    }
+
+
+def test_the_shortcut_forwards_its_options(mini_repository):
+    figure = mini_repository.query(L.ACLineSegments).draw(
+        title="Lines", style="ieee_2col"
+    )
+
+    assert [t.text for t in figure.scene.of_kind("title")] == ["Lines"]
+    assert figure.scene.style.name == "ieee_2col"
+
+
+def test_the_shortcut_names_the_kind_of_drawing(mini_repository):
+    with pytest.raises(ValueError, match="topology"):
+        mini_repository.query(L.ACLineSegments).draw("hologram")
+
+
+# ======================================================
+# Switches
+# ======================================================
+
+
+def test_switches_are_hidden_by_default_at_the_topological_level(small_grid):
+    figure = draw_topology(small_grid)
+
+    assert "BF" not in figure.graph.branches
+    assert "F" not in figure.graph.nodes
+
+
+def test_switches_can_be_shown(small_grid):
+    figure = draw_topology(small_grid, switches=True)
+
+    assert "BF" in figure.graph.branches
+
+
+def test_switches_are_shown_by_default_at_the_connectivity_level(mini_repository):
+    figure = draw_topology(mini_repository, level="connectivity_node")
+
+    assert "BRK1" in figure.graph.branches
+
+
+def test_switches_can_be_hidden_at_the_connectivity_level(mini_repository):
+    figure = draw_topology(mini_repository, level="connectivity_node", switches=False)
+
+    assert "BRK1" not in figure.graph.branches
+    assert "DIS2" not in figure.graph.branches
+
+
+def test_open_switches_do_not_pull_on_the_layout(small_grid):
+    hidden = draw_topology(small_grid, seed=1)
+    shown = draw_topology(small_grid, seed=1, switches=True)
+
+    assert set(hidden.layout.positions) < set(shown.layout.positions)

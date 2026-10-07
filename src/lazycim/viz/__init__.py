@@ -27,6 +27,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "Annotation": ("lazycim.viz.overlay", None),
     "Attachment": ("lazycim.viz.graph", None),
     "Container": ("lazycim.viz.graph", None),
+    "Figure": ("lazycim.viz.figure", None),
     "GridBranch": ("lazycim.viz.graph", None),
     "GridGraph": ("lazycim.viz.graph", None),
     "GridNode": ("lazycim.viz.graph", None),
@@ -37,6 +38,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "Selection": ("lazycim.viz.select", None),
     "Style": ("lazycim.viz.style", None),
     "ValueOverlay": ("lazycim.viz.overlay", None),
+    "draw_topology": ("lazycim.viz.draw", "viz"),
 }
 
 
@@ -73,6 +75,7 @@ __all__ = [
     "Annotation",
     "Attachment",
     "Container",
+    "Figure",
     "GridBranch",
     "GridGraph",
     "GridNode",
@@ -83,4 +86,5 @@ __all__ = [
     "Selection",
     "Style",
     "ValueOverlay",
+    "draw_topology",
 ]
