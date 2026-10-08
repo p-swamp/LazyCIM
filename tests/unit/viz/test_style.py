@@ -221,3 +221,37 @@ def test_an_unknown_voltage_is_still_drawable_in_grayscale():
 
     assert sample.color.startswith("#")
     assert sample.marker
+
+
+# ======================================================
+# Unknown and out-of-range voltages
+# ======================================================
+
+
+def test_an_unknown_voltage_is_a_plain_gray_in_colour():
+    sample = Style().voltage_style(None)
+
+    assert (sample.color, sample.dashes, sample.marker, sample.width_scale) == (
+        "#7f7f7f",
+        None,
+        "o",
+        1.0,
+    )
+
+
+def test_an_unknown_voltage_is_a_short_dashed_gray_in_grayscale():
+    sample = Style(grayscale=True).voltage_style(None)
+
+    assert (sample.color, sample.dashes, sample.marker, sample.width_scale) == (
+        "#7f7f7f",
+        (2.0, 2.0),
+        "o",
+        1.0,
+    )
+
+
+def test_a_voltage_below_every_band_takes_the_lowest_band():
+    lowest = VOLTAGE_BANDS[-1]
+
+    assert Style().voltage_style(-5.0).color == lowest.color
+    assert Style(grayscale=True).voltage_style(-5.0).dashes == lowest.dashes
