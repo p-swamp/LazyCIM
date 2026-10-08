@@ -44,3 +44,21 @@ without looking at pixels, and any renderer only has to place each one.
 ::: lazycim.viz.render.mpl
     options:
       show_root_heading: false
+
+## Single-line diagrams
+
+The scene builder, and the pure geometry under it: where links leave a bar, and
+how they are routed. Both work on plain tuples in page coordinates and know
+nothing about styles or renderers.
+
+::: lazycim.viz.sld.builder
+    options:
+      show_root_heading: false
+
+::: lazycim.viz.sld.ports
+    options:
+      show_root_heading: false
+
+::: lazycim.viz.sld.router
+    options:
+      show_root_heading: false
