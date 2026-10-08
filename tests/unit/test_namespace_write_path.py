@@ -89,6 +89,17 @@ def test_a_name_two_namespaces_declare_is_created_in_the_default_one_with_a_warn
     assert reported_outside_lazycim(caught[0])
 
 
+def test_a_default_namespace_that_sorts_last_is_still_the_pick():
+    # The pick is the default, not whichever candidate sorts first.
+    repo, store = make(default_namespace=CU)
+
+    with pytest.warns(AmbiguousNameWarning):
+        equipment = repo.L.Equipment(name="E")
+    repo.commit()
+
+    assert objects(store, equipment.uri, RDF_TYPE) == {URIRef(f"{CU}Equipment")}
+
+
 def test_the_warning_is_given_once_for_a_name():
     repo, _ = make()
 
@@ -303,6 +314,22 @@ def test_a_field_of_another_namespace_is_written_by_its_short_name_without_a_wor
         Literal("10X-TEST")
     }
     assert repo.from_uri(LINE).energyIdentCodeEic == "10X-TEST"
+
+
+def test_an_edit_follows_the_class_of_the_object_not_its_local_name():
+    # cu:Equipment shares its local name with the default namespace's Equipment.
+    repo, store = make()
+
+    equipment = repo.from_uri(CU_EQUIPMENT)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        equipment.name = "renamed"
+    repo.commit()
+
+    assert objects(store, CU_EQUIPMENT, f"{CU}IdentifiedObject.name") == {
+        Literal("renamed")
+    }
+    assert objects(store, CU_EQUIPMENT, f"{CIM}IdentifiedObject.name") == set()
 
 
 def test_a_repository_without_a_default_edits_what_it_loaded():

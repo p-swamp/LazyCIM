@@ -611,6 +611,17 @@ def test_order_without_an_order_keeps_the_legacy_pick_silently(store):
         assert registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY) == LEGACY
 
 
+@pytest.mark.parametrize("ambiguity", ["warn", "order"])
+def test_the_legacy_pick_wins_over_sort_order_when_it_sorts_last(store, ambiguity):
+    registry = registry_with(store, ambiguity=ambiguity)
+    legacy = f"{CU}Equipment"
+    assert legacy != min(CANDIDATES)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert registry.choose("Equipment", CANDIDATES, legacy_pick=legacy) == legacy
+
+
 def test_order_without_a_legacy_pick_takes_the_first_sorted(store):
     registry = registry_with(store, ambiguity="order")
 
