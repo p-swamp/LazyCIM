@@ -118,3 +118,16 @@ def test_a_string_field_with_a_number_like_value_survives_a_second_load():
     repo.invalidate_caches()
 
     assert repo.from_uri(LINE).name == "007"
+
+
+def test_a_number_is_restored_from_the_term_that_read_as_it_not_one_that_merely_equals_it():
+    """``True == 1``: a value read from "true" is not the text "1" beside it."""
+    from lazycim._rdf import Term
+
+    repo, _ = repository()
+    repo.from_uri(LINE)  # reads the ontology, and so the range of the name
+    values = {"name": True}
+
+    repo._keep_strings(values, {NAME: (Term("1"), Term("true"))})
+
+    assert values == {"name": "true"}

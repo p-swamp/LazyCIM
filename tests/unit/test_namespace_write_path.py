@@ -535,3 +535,36 @@ def test_a_query_over_resources_has_no_class():
 
     assert CIMQuery(repo, (LINE,))._root_class_iri() is None
     assert CIMQuery(repo, (LINE,))._root_class_namespace() is None
+
+
+def test_the_resolution_of_a_collection_is_remembered_per_class_not_per_local_name():
+    repo, _ = make()
+    cu_equipment = repo.L.Equipment(namespace=CU, name="cu")
+    cim_equipment = repo.L.Equipment(namespace=CIM, name="cim")
+
+    assert isinstance(cu_equipment.ContingencyEquipments, LazyList)
+    with pytest.raises(AttributeError):
+        cim_equipment.ContingencyEquipments
+
+    assert set(repo._empty_collection_cache) == {
+        (f"{CU}Equipment", "ContingencyEquipments"),
+        (f"{CIM}Equipment", "ContingencyEquipments"),
+    }
+
+
+def test_a_mrid_is_not_the_link_to_an_owner_even_when_it_ranges_over_one():
+    graph = bound_multi_namespace_graph()
+    graph.set(
+        (
+            URIRef(f"{CU}IdentifiedObject.mRID"),
+            URIRef("http://www.w3.org/2000/01/rdf-schema#range"),
+            URIRef(f"{CU}Equipment"),
+        )
+    )
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    predicate = repo._resolve_collection_predicate(
+        f"{CU}Equipment", "ContingencyEquipments"
+    )
+
+    assert predicate == f"{CU}ContingencyEquipment.Equipment"
