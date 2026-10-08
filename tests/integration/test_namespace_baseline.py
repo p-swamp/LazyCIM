@@ -142,11 +142,6 @@ def test_nordic44_conducting_equipment_counts_its_subclasses(nordic44_repository
     assert repo.query(L.ConductingEquipments).count() > 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR B: an edit writes a typed literal where the file had a "
-    "plain one, so the store ends up holding it with a different term",
-)
 def test_editing_a_nordic44_resistance_leaves_one_plain_literal(nordic44_repository):
     repo, store = nordic44_repository
     line = repo.query(L.ACLineSegments).first()

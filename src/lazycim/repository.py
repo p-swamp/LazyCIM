@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from loguru import logger
+from rdflib import URIRef
 
 from lazycim._catalog import PredicateCatalog
 from lazycim._names import local_name
 from lazycim._ontology import Ontology
-from lazycim._rdf import Term
+from lazycim._rdf import Term, decode, encode, lexical_form, to_term
 from lazycim._rows import (
     forward_fields,
     looks_like_uri,
@@ -977,6 +978,8 @@ class CIMRepository:
             else:
                 self._remove_triples(triples)
 
+        self._refresh_terms(operations)
+
         # Created objects are in the store now, so from here on they age like
         # anything loaded from it.
         for obj in self._created.values():
@@ -1262,18 +1265,58 @@ class CIMRepository:
             return value.uri
         return value
 
-    @staticmethod
-    def _untyped_form(value: Any) -> str | None:
-        """Return the plain-literal spelling of a coerced value, if it has one.
+    def _term_for(
+        self, value: Any, predicate: str, existing: Term | None = None
+    ) -> Any:
+        """The RDF term that stores `value` under `predicate`.
 
-        Strings and references already are their own plain form, so they have
-        no distinct spelling to remove.
+        A reference is written as an IRI. Anything else is spelled by
+        :func:`lazycim._rdf.encode` from what the store held, the ontology's
+        range for the field, and whether the ontology calls it an attribute.
         """
-        if isinstance(value, (str, DynamicCIMObject, LazyObject)):
-            return None
-        if isinstance(value, bool):
-            return "true" if value else "false"
-        return str(value)
+        if isinstance(value, (DynamicCIMObject, LazyObject)):
+            return URIRef(value.uri)
+        return encode(
+            value,
+            existing,
+            self._ontology.declared_range(predicate),
+            self._ontology.is_attribute(predicate),
+        )
+
+    @staticmethod
+    def _stored_terms_of(stored: Sequence[Term], value: Any) -> list[Term]:
+        """The stored terms that read as `value`."""
+        if isinstance(value, (DynamicCIMObject, LazyObject)):
+            return [t for t in stored if t.is_reference and t.value == value.uri]
+        return [
+            t
+            for t in stored
+            if (t.value == value if t.is_reference else decode(t) == value)
+        ]
+
+    def _refresh_terms(self, operations: list[tuple[str, tuple]]) -> None:
+        """Bring each object's `_terms` in line with what a commit just wrote.
+
+        Removals that name no subject, predicate or object (deleting a whole
+        resource) are skipped: the object they concern is gone.
+        """
+        for kind, (subject, predicate, value) in operations:
+            obj = self.object_cache.get(subject) if subject else None
+            if obj is None or predicate is None or predicate == RDF_TYPE:
+                continue
+            if value is None:
+                continue
+            term = Term.from_rdflib(to_term(value))
+            current = obj._terms.get(predicate, ())
+            if kind == "add":
+                if term not in current:
+                    obj._terms[predicate] = (*current, term)
+                continue
+            remaining = tuple(t for t in current if t != term)
+            if remaining:
+                obj._terms[predicate] = remaining
+            else:
+                obj._terms.pop(predicate, None)
 
     def _created_operations(
         self, uri: str, obj: DynamicCIMObject
@@ -1307,7 +1350,9 @@ class CIMRepository:
                 # guard every unset collection would be written to the graph as
                 # the literal "<LazyList count=0>".
                 continue
-            operations.append(("add", (uri, predicate, self._triple_value(value))))
+            operations.append(
+                ("add", (uri, predicate, self._term_for(value, predicate)))
+            )
 
         self._cache(obj)
         return operations
@@ -1326,20 +1371,33 @@ class CIMRepository:
             return []
         _field_type, predicate = ontology[field_name]
 
+        # What the object holds is the coerced Python value, while the store
+        # holds a term -- "0.050"^^xsd:double, or a plain "true" -- that never
+        # matches it. Remove the terms that were read, exactly; only when the
+        # object was not read from the store is there nothing to go by.
+        stored = obj._terms.get(predicate, ())
+        removed = (
+            self._stored_terms_of(stored, old_value) if old_value is not None else []
+        )
+
         operations: list[tuple[str, tuple]] = []
-        if old_value is not None:
+        for term in removed:
+            operations.append(("remove", (uri, predicate, term.to_rdflib())))
+        if old_value is not None and not removed:
             operations.append(
                 ("remove", (uri, predicate, self._triple_value(old_value)))
             )
-            # What the object holds is the coerced Python value, while the store
-            # may hold the untyped literal CIM/XML was parsed into ("true", not
-            # True), and the two never match as terms. Remove that form too, but
-            # still only this value: another value of the predicate is not ours.
-            untyped = self._untyped_form(old_value)
-            if untyped is not None:
-                operations.append(("remove", (uri, predicate, untyped)))
+            # Still only this value: another value of the predicate is not ours.
+            if not isinstance(old_value, (str, DynamicCIMObject, LazyObject)):
+                operations.append(("remove", (uri, predicate, lexical_form(old_value))))
         if new_value is not None:
-            operations.append(("add", (uri, predicate, self._triple_value(new_value))))
+            existing = removed[0] if removed else (stored[0] if stored else None)
+            operations.append(
+                (
+                    "add",
+                    (uri, predicate, self._term_for(new_value, predicate, existing)),
+                )
+            )
         return operations
 
     def _deletion_operations(self, obj: DynamicCIMObject) -> list[tuple[str, tuple]]:

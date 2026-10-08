@@ -256,7 +256,8 @@ def test_an_object_created_in_the_default_namespace_writes_exact_triples(mixed):
         (RDF_TYPE, URIRef(f"{CIM}ACLineSegment")),
         (f"{CIM}IdentifiedObject.mRID", Literal("NEW-1")),
         (f"{CIM}IdentifiedObject.name", Literal("New")),
-        (f"{CIM}Conductor.r", Literal(0.1)),
+        # A cims:dataType attribute is plain in CIM/XML, so it is written plain.
+        (f"{CIM}Conductor.r", Literal("0.1")),
     }
 
 
@@ -416,22 +417,12 @@ def test_an_edit_removes_a_value_whose_literal_matches_the_python_one(
     ],
     ids=["plain-noncanonical", "float", "double-noncanonical", "decimal"],
 )
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR B: an edit removes the Python value's own spelling "
-    "(typed double, or str()), so a stored term spelled any other way stays",
-)
 def test_an_edit_removes_the_exact_term_that_was_stored(lexical, datatype, normalize):
     repo = store_with_resistance(lexical, datatype, normalize=normalize)
 
     assert len(edit_resistance(repo)) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR B: a cims:dataType attribute is plain in CIM/XML, but "
-    "an edit writes it as a typed xsd:double",
-)
 def test_an_edited_unit_attribute_stays_a_plain_literal(mixed):
     repo, store = mixed
 
@@ -464,10 +455,6 @@ def test_a_url_literal_reads_back_as_a_string(mixed):
     assert repo.from_uri(LOCATION).description == URL
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR B: a URL written to a literal attribute becomes an IRI",
-)
 def test_a_url_written_to_a_literal_attribute_stays_a_literal(mixed):
     repo, store = mixed
 
