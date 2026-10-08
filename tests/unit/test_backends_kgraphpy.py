@@ -8,6 +8,7 @@ import hashlib
 import uuid
 
 import pytest
+from loguru import logger
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.compare import isomorphic
 
@@ -19,7 +20,8 @@ kgraphpy = pytest.importorskip(
 
 from kgraphpy.utilities import load_cimxml_graph
 
-from lazycim.backends.kgraphpy import KGraphPyBackend
+from lazycim.backends import kgraphpy as kgraphpy_module
+from lazycim.backends.kgraphpy import KGraphPyBackend, _qualifier
 
 from ..fixtures.cgmes_mini import (
     EQ_FILE,
@@ -253,6 +255,126 @@ def test_a_file_that_does_not_parse_is_skipped(tmp_path):
     backend = mini_backend(files=[broken, SSH_FILE], ontology=[])
 
     assert [source.path.name for source in backend.sources] == ["mini_SSH.xml"]
+
+
+def _subjects(*identifiers):
+    return "".join(f'<cim:Terminal rdf:about="{i}"/>\n' for i in identifiers)
+
+
+HEADER_SUBJECT = "urn:uuid:0a000000-0000-4000-8000-000000000000"
+
+
+@pytest.mark.parametrize(
+    ("identifiers", "expected"),
+    [
+        ((), "underscore"),
+        ((HEADER_SUBJECT,), "underscore"),
+        (("urn:uuid:1",), "urn"),
+        (("_a",), "underscore"),
+        (("urn:uuid:1", "urn:uuid:2", "_a"), "urn"),
+        (("urn:uuid:1", "_a"), "underscore"),
+        (("urn:uuid:1", "urn:uuid:2", "_a", "_b", "_c"), "underscore"),
+        (("urn:uuid:1", "urn:uuid:2", "#_a", "#_b", "#_c"), "underscore"),
+        (("urn:uuid:1", "urn:uuid:2", "#_a"), "urn"),
+        (("urn:uuid:1", "urn:uuid:2", "_a", "other"), "urn"),
+    ],
+)
+def test_the_identifier_style_is_the_majority_outside_the_header(identifiers, expected):
+    text = _subjects(HEADER_SUBJECT, *identifiers)
+
+    assert _qualifier(text, URIRef(HEADER_SUBJECT)) == expected
+
+
+def test_a_header_with_no_objects_leaves_the_default_identifier_style(tmp_path):
+    path = tmp_path / "header_only_EQ.xml"
+    path.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:md="{MD}">
+    <md:FullModel rdf:about="{HEADER_SUBJECT}">
+        <md:Model.profile>{EQ_PROFILE}</md:Model.profile>
+    </md:FullModel>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
+
+    backend = KGraphPyBackend("header", files=[str(path)])
+
+    assert [source.qualifier for source in backend.sources] == ["underscore"]
+
+
+def test_a_file_is_parsed_under_the_fixed_base(monkeypatch, cimxml_file):
+    seen = []
+
+    class Spy(kgraphpy_module.CIMGraph):
+        def parse(self, *args, **kwargs):
+            seen.append(kwargs.get("publicID"))
+            return super().parse(*args, **kwargs)
+
+    monkeypatch.setattr(kgraphpy_module, "CIMGraph", Spy)
+
+    KGraphPyBackend("spy", files=[str(cimxml_file)])
+
+    assert seen == [kgraphpy_module._CIMXML_BASE]
+
+
+def test_a_skipped_file_is_reported_with_its_path_and_the_reason(tmp_path):
+    broken = tmp_path / "broken_EQ.xml"
+    broken.write_text("<rdf:RDF this is not xml", encoding="utf-8")
+    messages = []
+    sink = logger.add(lambda message: messages.append(message.record["message"]))
+    try:
+        KGraphPyBackend("broken", files=[str(broken)])
+    finally:
+        logger.remove(sink)
+
+    assert len(messages) == 1
+    prefix = f"{broken} could not be parsed and is skipped: "
+    assert messages[0].startswith(prefix)
+    assert messages[0][len(prefix) :].strip() not in ("", "None")
+
+
+def test_vocabulary_prefixes_are_bound_in_the_merged_graph(tmp_path):
+    path = tmp_path / "Extension-RDFS.txt"
+    path.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+         xmlns:ext="http://example.org/ext#">
+    <rdfs:Class rdf:about="http://example.org/ext#Thing"/>
+</rdf:RDF>
+""",
+        encoding="utf-8",
+    )
+
+    backend = KGraphPyBackend("vocab", ontology=[str(path)])
+
+    assert dict(backend.graph.namespaces())["ext"] == URIRef("http://example.org/ext#")
+
+
+def test_an_instance_file_binds_its_prefixes_in_the_merged_graph(cimxml_file):
+    backend = KGraphPyBackend("grid", files=[str(cimxml_file)])
+
+    assert dict(backend.graph.namespaces())["cim"] == URIRef(CIM)
+
+
+@pytest.mark.parametrize(
+    ("rdf_type", "profiles", "expected"),
+    [
+        (
+            "https://cim.ucaiug.io/ns#EnergyConsumer",
+            ["http://iec.ch/TC57/ns/CIM/Dynamics-EU/1.0"],
+            "about",
+        ),
+        (
+            URIRef(f"{CIM}ACLineSegment"),
+            ["http://iec.ch/TC57/ns/CIM/Dynamics-EU/1.0"],
+            "ID",
+        ),
+        (f"{CIM}ACLineSegment", [], "about"),
+    ],
+)
+def test_the_id_attribute_follows_kgraphpys_profile_rules(rdf_type, profiles, expected):
+    assert KGraphPyBackend.rdf_id_attr(rdf_type, profiles) == expected
 
 
 # ======================================================
@@ -576,3 +698,33 @@ def test_to_cimgraph_backend_wraps_the_graph(cimgraph_stub):
 
     assert isinstance(connection, cimgraph_stub)
     assert connection.connection_obj is backend.graph
+
+
+def test_a_file_is_written_in_underscore_style_unless_told_otherwise(tmp_path):
+    backend = mini_backend()
+    source = _eq_source(backend)
+    created = URIRef("urn:uuid:2a000000-0000-4000-8000-000000000009")
+    triples = Graph()
+    triples.add((created, URIRef(f"{RDF_NS}type"), URIRef(f"{CIM}Terminal")))
+    target = tmp_path / "EQ.xml"
+
+    backend.write_cimxml(target, triples, source.header)
+
+    body = target.read_text(encoding="utf-8").split("</md:FullModel>", 1)[1]
+    assert "_2a000000-0000-4000-8000-000000000009" in body
+    assert "urn:uuid:2a000000" not in body
+
+
+def test_a_header_built_without_prefixes_is_still_written_with_md_and_rdf(tmp_path):
+    backend = mini_backend()
+    subject = URIRef(HEADER_SUBJECT)
+    header = Graph(bind_namespaces="none")
+    header.add((subject, URIRef(f"{RDF_NS}type"), URIRef(f"{MD}FullModel")))
+    header.add((subject, URIRef(f"{MD}Model.version"), Literal("1")))
+    target = tmp_path / "EQ.xml"
+
+    backend.write_cimxml(target, Graph(), header)
+
+    text = target.read_text(encoding="utf-8")
+    assert f'<md:FullModel rdf:about="{HEADER_SUBJECT}">' in text
+    assert "<md:Model.version>1</md:Model.version>" in text
