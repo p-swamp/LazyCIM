@@ -143,3 +143,47 @@ def test_a_hand_tuned_layout_survives_a_round_trip_through_the_sidecar(
     again = draw_topology(repo, layout=tmp_path / "n44.layout.json")
 
     assert again.layout[node] == (99.0, 99.0)
+
+
+# ======================================================
+# Single-line diagrams
+# ======================================================
+
+
+def test_the_grid_draws_as_a_single_line_diagram(nordic44_repository, tmp_path):
+    from lazycim.viz import draw_sld
+
+    repo, _ = nordic44_repository
+
+    figure = draw_sld(repo, style="ieee_2col", title="Nordic44")
+
+    assert len(figure.scene.of_kind("bar")) == 45
+    for name in ("sld.pdf", "sld.svg", "sld.tex", "sld.html"):
+        assert figure.save(tmp_path / name).stat().st_size > 0
+
+
+def test_the_models_own_diagram_places_the_substations_as_bars(nordic44_repository):
+    from lazycim.viz import draw_sld
+
+    repo, _ = nordic44_repository
+
+    figure = draw_sld(
+        repo, level="substation", layout_method="diagram", style="ieee_2col"
+    )
+
+    assert len(figure.scene.of_kind("bar")) == 44
+    assert figure.layout.coordinate_system == "diagram"
+    assert figure.scene.meta["bar_overlaps"] == 0
+
+
+def test_a_substation_diagram_gives_the_bus_bars_their_lengths(nordic44_repository):
+    from lazycim.viz.graph import GridGraph
+    from lazycim.viz.layout.dl import dl_layout
+
+    repo, _ = nordic44_repository
+    graph = GridGraph.from_repository(repo, level="connectivity_node")
+
+    layout = dl_layout(repo, graph, "Arendal Substation")
+
+    assert layout.bars
+    assert all(orientation in ("h", "v") for orientation, _ in layout.bars.values())
