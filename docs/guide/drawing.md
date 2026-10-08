@@ -318,6 +318,131 @@ Two defaults keep a bus-branch figure readable:
   unless the figure is crowded: more than ten nodes per inch of width. Pass
   `attachments=True` to draw them anyway.
 
+## Single-line diagrams
+
+`draw_sld` draws the grid the way a protection or planning engineer sketches it:
+each bus is a **thick bar**, links leave a bar at right angles from **ports** along
+it and run in right angles to the next bar, generators, loads and shunts hang from
+the bars on short stubs, and transformers sit on their links. It takes the same
+arguments as `draw_topology`, and `query.draw("sld")` is the shortcut.
+
+It draws at **bus level**: one topological node is one bar, and switches are not
+drawn. The inside of a substation, with its breakers and disconnectors, is a
+different picture.
+
+### A hand-arranged diagram
+
+Positions come from a layout, which can also say which nodes are bars, which way
+they run and how long they are. Here is the two-area four-machine system, a
+standard benchmark, built in a few lines and arranged by hand. The topology could
+as well come from a model; only the arrangement is by hand.
+
+```python exec="on" source="above" html="1" session="sld"
+from lazycim.viz import GridBranch, GridGraph, GridNode, Layout, draw_sld, overlay
+from lazycim.viz.graph import Attachment
+
+kv = {1: 20, 2: 20, 3: 20, 4: 20, 5: 230, 6: 230, 7: 230, 8: 230, 9: 230, 10: 230, 11: 230}
+nodes = {str(b): GridNode(str(b), str(b), "topological_node", float(v)) for b, v in kv.items()}
+
+links = [("T1", "transformer", 1, 5), ("T2", "transformer", 2, 6),
+         ("T3", "transformer", 3, 11), ("T4", "transformer", 4, 10),
+         ("L5-6", "line", 5, 6), ("L6-7", "line", 6, 7),
+         ("L7-8a", "line", 7, 8), ("L7-8b", "line", 7, 8),
+         ("L8-9a", "line", 8, 9), ("L8-9b", "line", 8, 9),
+         ("L9-10", "line", 9, 10), ("L10-11", "line", 10, 11)]
+branches = {
+    key: GridBranch(key, key, kind, "ACLineSegment", (str(a), str(b)), 230.0)
+    for key, kind, a, b in links
+}
+
+attachments = {
+    f"G{n}": Attachment(f"G{n}", f"G{n}", "generator", "SynchronousMachine", str(n))
+    for n in (1, 2, 3, 4)
+}
+attachments |= {
+    "L7": Attachment("L7", "L7", "load", "ConformLoad", "7"),
+    "L9": Attachment("L9", "L9", "load", "ConformLoad", "9"),
+    "C7": Attachment("C7", "C7", "shunt", "LinearShuntCompensator", "7"),
+    "C9": Attachment("C9", "C9", "shunt", "LinearShuntCompensator", "9"),
+}
+grid = GridGraph("topological_node", nodes, branches, attachments)
+
+layout = Layout(
+    {"1": (0, 4), "5": (2.5, 4), "6": (5, 4), "7": (8, 4), "8": (11, 4), "9": (14, 4),
+     "10": (17, 4), "11": (19.5, 4), "3": (22, 4), "2": (5, 1.5), "4": (17, 1.5)},
+    bars={"1": ("v", 1.2), "3": ("v", 1.2), "5": ("v", 1.2), "6": ("v", 1.2),
+          "10": ("v", 1.2), "11": ("v", 1.2),
+          "7": ("v", 2.6), "8": ("v", 2.6), "9": ("v", 2.6),
+          "2": ("h", 1.2), "4": ("h", 1.2)},
+)
+
+diagram = draw_sld(
+    grid,
+    layout=layout,
+    style="ieee_2col",
+    title="Two-area system",
+    overlays=[
+        overlay.callout("TCSC", near="L8-9a"),
+        overlay.callout("P-POD", near="9", to="L9-10"),
+        overlay.brace("1", "2", "5", "6", label="Area 1"),
+        overlay.brace("3", "4", "10", "11", label="Area 2"),
+    ],
+)
+
+assert diagram.scene.meta["bar_overlaps"] == 0
+assert len(diagram.scene.of_kind("bar")) == 11
+
+print(diagram.to_svg())
+```
+
+*The two-area four-machine benchmark, drawn by `draw_sld`.* Bars 7, 8 and 9 run
+vertically, the rest horizontally or vertically as given; the parallel circuits
+get separate ports and run side by side; a link to the bar directly in line leaves
+from the end of the bar and runs straight.
+
+### How it decides
+
+- **Bars.** A node is a bar, horizontal unless `layout.bars` says otherwise. A bar
+  not given a length is sized to its busier side, one pitch per port plus one.
+- **Ports.** Links leave from the side their far end lies on, in the order of that
+  far end along the bar, so links that go off in opposite directions never cross at
+  the bar. A bar directly in line, beyond an end, is joined from that end. Loads,
+  generators and shunts take the quieter side, and on a vertical bar the lower
+  ports.
+- **Links.** Between facing ports a link goes out, makes one jog across the channel
+  between the bars, and goes in. Links sharing a channel get separate tracks, ordered
+  so they do not cross unless they have to; ports on one side get a U round the
+  outside, short ones inside long ones. Waypoints in the layout are kept, with a
+  corner wherever two are not aligned.
+- **Equipment.** A transformer or series compensator sits in the middle of the
+  longest straight run of its link, facing along it, and each half of a transformer
+  link takes the colour of its own voltage.
+
+### From automatic to hand-made
+
+The automatic arrangement (`layout_method="grid"`: the stress layout snapped to a
+grid) is readable, not pretty. The way to a diagram worth printing is a round trip:
+draw it, save the layout, edit the positions and bar lengths in the JSON file, and
+draw again.
+
+```python
+with tempfile.TemporaryDirectory() as directory:
+    sidecar = Path(directory) / "twoarea.layout.json"
+    diagram.layout.save(sidecar)
+
+    text = sidecar.read_text(encoding="utf-8")
+    assert '"bars"' in text
+
+    again = draw_sld(grid, layout=sidecar, style="ieee_2col")
+
+assert again.layout.bars == diagram.layout.bars
+assert again.layout["7"] == diagram.layout["7"]
+```
+
+A CIM diagram layout can supply the arrangement too. `layout_method="diagram"` takes
+positions from a diagram in the model, and a node drawn there as a busbar line
+brings its length and direction with it.
+
 ## Testing what you drew
 
 The figure is built from plain data, so you can check it without looking at
@@ -552,6 +677,28 @@ with tempfile.TemporaryDirectory() as directory:
   \caption{The Nordic44 test grid.}
 \end{figure}
 ```
+
+### As a single-line diagram
+
+```python exec="on" source="above" html="1" session="drawing"
+from lazycim.viz import draw_sld
+
+substations = draw_sld(
+    nordic44,
+    level="substation",
+    layout_method="diagram",
+    style="ieee_2col",
+    title="Nordic44 as a single-line diagram",
+)
+
+assert len(substations.scene.of_kind("bar")) == 44
+
+show(substations, "<b>One bar per substation</b>, on the model's own diagram layout.")
+```
+
+The automatic result is what it is on a grid this size: many circuits between few
+substations. Save the layout and tidy it, or draw a part of the grid
+(`select.around(...)`, `select.voltage(...)`) where a diagram has room.
 
 !!! note "Nordic44 is licensed CC BY-NC-SA 4.0"
 
