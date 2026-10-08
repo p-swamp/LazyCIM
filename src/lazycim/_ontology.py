@@ -14,7 +14,14 @@ from typing import Any
 from loguru import logger
 
 from lazycim._names import property_name
-from lazycim.constants import RDFS_DOMAIN, RDFS_RANGE, RDFS_SUBCLASS_OF, XSD_TYPE_MAP
+from lazycim._rdf import is_xsd
+from lazycim.constants import (
+    CIMS_DATATYPE,
+    RDFS_DOMAIN,
+    RDFS_RANGE,
+    RDFS_SUBCLASS_OF,
+    XSD_TYPE_MAP,
+)
 from lazycim.sparql import iri, values_block
 
 #: Runs one SPARQL query and returns its rows, counting it under ``kind``.
@@ -40,6 +47,10 @@ class Ontology:
         self._chains: dict[str, tuple[str, ...]] = {}
         self._ranges: dict[str, str | None] = {}
         self._domains: dict[str, list[tuple[str, str | None]]] = {}
+        #: Properties that declare a ``cims:dataType``: attributes, not links.
+        self._datatypes: set[str] = set()
+        #: The range each property declared, as read with its class's domain.
+        self._declared_ranges: dict[str, str | None] = {}
 
     def clear(self) -> None:
         """Forget everything, so the next lookup re-reads the ontology."""
@@ -48,6 +59,8 @@ class Ontology:
         self._chains.clear()
         self._ranges.clear()
         self._domains.clear()
+        self._datatypes.clear()
+        self._declared_ranges.clear()
 
     # ======================================================
     # Types
@@ -150,26 +163,33 @@ class Ontology:
         if unknown:
             rows = self._query(
                 f"""
-                SELECT ?cls ?property ?range
+                SELECT ?cls ?property ?range ?dataType
                 WHERE {{
                     {values_block("?cls", unknown)}
                     ?property <{RDFS_DOMAIN}> ?cls .
                     OPTIONAL {{ ?property <{RDFS_RANGE}> ?range . }}
+                    OPTIONAL {{ ?property <{CIMS_DATATYPE}> ?dataType . }}
                 }}
                 """,
                 kind="ontology",
             )
 
-            discovered: dict[str, list[tuple[str, str | None]]] = {
-                cls: [] for cls in unknown
+            discovered: dict[str, set[tuple[str, str | None]]] = {
+                cls: set() for cls in unknown
             }
             for row in rows:
-                discovered[row["cls"]].append((row["property"], row.get("range")))
+                # A property with several datatypes would otherwise repeat.
+                discovered[row["cls"]].add((row["property"], row.get("range")))
+                self._declared_ranges.setdefault(row["property"], row.get("range"))
+                if row.get("dataType"):
+                    self._datatypes.add(row["property"])
 
             for cls, properties in discovered.items():
                 # Sorted so a colliding local name resolves the same way on
                 # every run; SPARQL does not promise an order.
-                self._domains[cls] = sorted(properties)
+                self._domains[cls] = sorted(
+                    properties, key=lambda item: (item[0], item[1] or "")
+                )
 
         return {cls: self._domains[cls] for cls in classes}
 
@@ -194,6 +214,21 @@ class Ontology:
         declared = rows[0]["range"] if rows else None
         self._ranges[predicate_uri] = declared
         return declared
+
+    def is_attribute(self, predicate_uri: str) -> bool:
+        """Say whether ``predicate_uri`` is a literal attribute rather than a link.
+
+        An attribute declares a ``cims:dataType``, or a range in XML Schema. It
+        answers from what the domain queries already read, so it never costs a
+        query, and is False for a predicate whose class has not been read.
+        """
+        return predicate_uri in self._datatypes or is_xsd(
+            self._declared_ranges.get(predicate_uri)
+        )
+
+    def declared_range(self, predicate_uri: str) -> str | None:
+        """The range read with ``predicate_uri``'s class, without a query of its own."""
+        return self._declared_ranges.get(predicate_uri)
 
     def range_matches(self, range_uri: str | None, concrete_rdf_type: str) -> bool:
         """Return True if `concrete_rdf_type` is (or is a subclass of) `range_uri`.

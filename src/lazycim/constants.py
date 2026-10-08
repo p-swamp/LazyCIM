@@ -25,6 +25,11 @@ DCAT_KEYWORD: Final[str] = "http://www.w3.org/ns/dcat#keyword"
 CIMS_STEREOTYPE: Final[str] = (
     "http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#stereotype"
 )
+# An attribute names the datatype class that carries its unit or primitive; an
+# association has none. This is how the RDFS tells a literal field from a link.
+CIMS_DATATYPE: Final[str] = (
+    "http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#dataType"
+)
 UML_CONCRETE: Final[str] = "http://iec.ch/TC57/NonStandard/UML#concrete"
 
 # The IEC 61970-552 model header every CIM/XML exchange file opens with.
