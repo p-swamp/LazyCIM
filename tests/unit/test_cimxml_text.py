@@ -6,13 +6,13 @@ right by comparing its statements with kgraphpy's parse of the same file.
 """
 
 import pytest
-from rdflib import Graph
+from rdflib import Graph, URIRef
 
 pytest.importorskip("kgraphpy", reason="the scan is checked against kgraphpy's parse")
 
 from kgraphpy.utilities import load_cimxml_graph
 
-from lazycim.cimxml_text import Unpatchable, scan, verify
+from lazycim.cimxml_text import Unpatchable, _identifier, scan, verify
 
 from ..fixtures.cgmes_mini import (
     CIM,
@@ -223,3 +223,179 @@ def test_an_escaped_literal_reads_as_its_text():
 def test_the_scanner_refuses_what_it_cannot_patch_safely(text, reason):
     with pytest.raises(Unpatchable, match=reason):
         scan(text).triples()
+
+
+# ======================================================
+# Exactly what the scanner says when it refuses a file
+# ======================================================
+
+BLOCK_ID = "_3a000000-0000-4000-8000-000000000001"
+LONG_ROOT = (
+    f'<rdf:RDF xml:base="urn:x" xmlns:rdf="{RDF}" xmlns:cim="{CIM}" '
+    'xmlns:long="http://example.org/a/very/long/namespace/that/runs/past/eighty/chars#">\n'
+    "</rdf:RDF>\n"
+)
+LANGUAGE_TAGGED = (
+    '<cim:IdentifiedObject.name xml:lang="en">A &amp; B &lt;1&gt;'
+    "</cim:IdentifiedObject.name>"
+)
+
+
+def refusal(text: str) -> str:
+    with pytest.raises(Unpatchable) as raised:
+        scan(text).triples()
+    return str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (
+            "<cim:Thing/>\n",
+            "line 1: expected the rdf:RDF root element: '<cim:Thing/>'",
+        ),
+        (
+            LONG_ROOT,
+            "line 1: xml:base changes what identifiers resolve to: "
+            + repr(LONG_ROOT.splitlines()[0].strip()[:80]),
+        ),
+        (
+            f'<rdf:RDF\n  xmlns:rdf="{RDF}"\n',
+            "line 3: the root element never closes: 'end of file'",
+        ),
+        (
+            ONE_LINE_ROOT.replace("  </cim:ConnectivityNode>", "  </cim:Terminal>"),
+            "line 5: expected </cim:ConnectivityNode>: '</cim:Terminal>'",
+        ),
+        (
+            ONE_LINE_ROOT.replace("</rdf:RDF>\n", ""),
+            "the file ends inside an element",
+        ),
+        (
+            ONE_LINE_ROOT + "<cim:After/>\n",
+            "line 7: content after </rdf:RDF>: '<cim:After/>'",
+        ),
+        (
+            ONE_LINE_ROOT.replace("cim:ConnectivityNode", "rdf:Description"),
+            f"line 3: an untyped subject: '<rdf:Description rdf:ID=\"{BLOCK_ID}\">'",
+        ),
+        (
+            ONE_LINE_ROOT.replace(
+                "</rdf:RDF>", '  <cim:Breaker rdf:about="#_x"/>\n</rdf:RDF>'
+            ),
+            "line 6: expected a subject block: '<cim:Breaker rdf:about=\"#_x\"/>'",
+        ),
+        (
+            ONE_LINE_ROOT.replace(
+                "    <cim:IdentifiedObject.name>",
+                '    <cim:IdentifiedObject.name xml:lang="en">',
+            ),
+            "line 4: expected a property on one line: " + repr(LANGUAGE_TAGGED[:80]),
+        ),
+        (
+            ONE_LINE_ROOT.replace("cim:IdentifiedObject.name", "x:name"),
+            "prefix 'x' is not declared",
+        ),
+        (
+            ONE_LINE_ROOT.replace(BLOCK_ID, "_n1"),
+            "line 3: '_n1' is a relative identifier without a UUID",
+        ),
+        (
+            ONE_LINE_ROOT.replace(
+                "  </cim:ConnectivityNode>",
+                '    <cim:Terminal.ConductingEquipment rdf:resource="#_n1"/>\n'
+                "  </cim:ConnectivityNode>",
+            ),
+            "line 5: '#_n1' is a relative identifier without a UUID",
+        ),
+    ],
+    ids=[
+        "no root",
+        "xml:base (line cut at eighty characters)",
+        "unclosed root tag",
+        "mismatched close",
+        "truncated",
+        "trailing content",
+        "untyped subject",
+        "self-closing subject",
+        "attributed literal",
+        "undeclared prefix",
+        "relative subject",
+        "relative reference",
+    ],
+)
+def test_the_scanner_names_the_line_and_the_reason(text, message):
+    assert refusal(text) == message
+
+
+def test_a_prefix_undeclared_only_in_the_header_is_refused():
+    text = (
+        f'<rdf:RDF xmlns:rdf="{RDF}">\n'
+        '  <md:FullModel rdf:about="urn:uuid:0a000000-0000-4000-8000-000000000001">\n'
+        "    <md:Model.version>1</md:Model.version>\n"
+        "  </md:FullModel>\n"
+        "</rdf:RDF>\n"
+    )
+
+    with pytest.raises(Unpatchable, match=r"^prefix 'md' is not declared$"):
+        scan(text)
+
+
+@pytest.mark.parametrize("value", ["_n:1", "#a:b", "plain", "#_n1", "_n1"])
+def test_a_relative_identifier_without_a_uuid_is_refused(value):
+    with pytest.raises(Unpatchable, match="relative identifier"):
+        _identifier(value, 0)
+
+
+def test_an_absolute_identifier_without_a_uuid_is_kept_as_it_is():
+    assert _identifier("http://example.org/x", 0) == URIRef("http://example.org/x")
+
+
+# ======================================================
+# What counts as the root, the header and the blocks
+# ======================================================
+
+
+def test_a_root_tag_on_the_first_line_is_found():
+    scanned = scan(ONE_LINE_ROOT.split("\n", 1)[1])
+
+    assert scanned.root_open_end == 0
+    assert len(scanned.blocks) == 1
+
+
+def test_blank_lines_and_comments_may_come_before_the_root():
+    scanned = scan("\n<!-- a comment -->\n  \n" + ONE_LINE_ROOT)
+
+    assert scanned.root_open_end == 4
+    assert len(scanned.blocks) == 1
+
+
+def test_the_root_open_line_is_recorded():
+    assert scan(ONE_LINE_ROOT).root_open_end == 1
+
+
+MODEL_BLOCK = (
+    '  <md:FullModel rdf:about="urn:uuid:0a000000-0000-4000-8000-00000000000{n}">\n'
+    "    <md:Model.version>1</md:Model.version>\n"
+    "  </md:FullModel>\n"
+)
+
+
+def with_models(count: int) -> str:
+    models = "".join(MODEL_BLOCK.format(n=n) for n in range(1, count + 1))
+    return f'<rdf:RDF xmlns:rdf="{RDF}" xmlns:md="{MD}">\n{models}</rdf:RDF>\n'
+
+
+def test_a_file_without_a_model_block_has_no_header():
+    scanned = scan(ONE_LINE_ROOT)
+
+    assert scanned.header is None
+    assert len(scanned.blocks) == 1
+
+
+def test_only_the_first_model_block_is_the_header():
+    scanned = scan(with_models(2))
+
+    assert scanned.header is not None
+    assert scanned.header.identifier.endswith("1")
+    assert [block.identifier[-1] for block in scanned.blocks] == ["2"]
