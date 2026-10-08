@@ -71,6 +71,29 @@ class GraphDBBackend(GraphBackendModel):
 
         return response.json()
 
+    def namespaces(self) -> dict[str, str]:
+        """The prefixes the repository binds, as ``{prefix: namespace IRI}``.
+
+        Read from ``GET <repository>/namespaces``. A repository that cannot
+        answer -- an error status, no connection, an unexpected body -- has no
+        prefixes as far as LazyCIM is concerned: they only label namespaces
+        that the ontology already names.
+        """
+        try:
+            response = self.session.get(
+                f"{self.repository_url}/namespaces",
+                headers=_ACCEPT_SPARQL_JSON,
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            bindings = response.json()["results"]["bindings"]
+            return {
+                binding["prefix"]["value"]: binding["namespace"]["value"]
+                for binding in bindings
+            }
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return {}
+
     # ------------------------------------------------------------------
     # Triple operations
     # ------------------------------------------------------------------

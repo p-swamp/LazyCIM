@@ -98,6 +98,14 @@ class GraphBackendModel(Protocol):
         for subject, predicate, obj in patterns:
             self.remove_triple(subject, predicate, obj)
 
+    def namespaces(self) -> dict[str, str]:
+        """The prefixes the store binds, as ``{prefix: namespace IRI}``.
+
+        Optional: a repository probes for this method, so a backend that has
+        no notion of prefixes may leave it out. The default knows none.
+        """
+        return {}
+
     env_settings: ClassVar[tuple[EnvSetting, ...]] = ()
 
     @classmethod

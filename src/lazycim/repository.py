@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import groupby
 from operator import itemgetter
@@ -17,6 +17,7 @@ from rdflib import URIRef
 
 from lazycim._catalog import PredicateCatalog
 from lazycim._names import local_name
+from lazycim._namespaces import NamespaceRegistry
 from lazycim._ontology import Ontology
 from lazycim._rdf import Term, decode, encode, lexical_form, to_term
 from lazycim._rows import (
@@ -49,6 +50,7 @@ from lazycim.lazy import (
     _RepoBoundClasses,
 )
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
+from lazycim.namespaces import NamespaceView
 from lazycim.probe import ChangeToken, probe_query
 from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
@@ -88,6 +90,34 @@ class CIMRepository:
     clock : Callable[[], float]
         Where expiry reads the time, in seconds; :func:`time.monotonic` unless
         a test drives time by hand.
+    namespaces : Mapping[str, str] | None
+        ``{prefix: namespace IRI}`` for namespaces to know by name, such as
+        ``{"cim": CIM, "eu": EU}``. Prefixes are labels: prefer naming them
+        here on a store that holds several CIM versions, where the labels a
+        store binds depend on load order.
+    search_order : Sequence[str] | None
+        Prefixes (or namespace IRIs), most preferred first. Used to settle a
+        short name that more than one namespace declares.
+    namespace_mode : {"auto", "explicit", "discover"}
+        Where namespaces come from. ``"auto"`` (the default) combines
+        `namespaces` with those the store's RDFS declares and its backend
+        binds, an explicit prefix winning a clash. ``"explicit"`` uses only
+        `namespaces` and `default_namespace`, and reads nothing from the store.
+        ``"discover"`` uses only what the store declares.
+    ambiguity : {"warn", "order", "strict"}
+        What a short name declared in several namespaces does. ``"warn"`` (the
+        default) uses the first in `search_order`, else the `default_namespace`
+        one, and warns with :class:`~lazycim.namespaces.AmbiguousNameWarning`.
+        ``"order"`` does the same silently. ``"strict"`` raises
+        :class:`~lazycim.namespaces.AmbiguousNameError`. A qualified name such
+        as ``eu:BoundaryPoint`` is never ambiguous.
+    namespace_aliases : {"apply", "suggest", "off"}
+        What to do with two namespace IRIs found to name the same things.
+
+    Raises
+    ------
+    ValueError
+        For `batch_size` below 1, or a namespace option outside its choices.
     """
 
     def __init__(
@@ -98,6 +128,11 @@ class CIMRepository:
         *,
         cache_policy: CachePolicy | None = None,
         clock: Clock = monotonic,
+        namespaces: Mapping[str, str] | None = None,
+        search_order: Sequence[str] | None = None,
+        namespace_mode: str = "auto",
+        ambiguity: str = "warn",
+        namespace_aliases: str = "apply",
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
@@ -114,6 +149,16 @@ class CIMRepository:
         self.object_cache: dict[str, DynamicCIMObject] = {}
         self._predicates = PredicateCatalog(self._query)
         self.default_namespace = self._normalize_namespace(default_namespace)
+        self._registry = NamespaceRegistry(
+            self._query,
+            cim_db,
+            namespaces=namespaces,
+            default_namespace=self.default_namespace,
+            search_order=search_order,
+            mode=namespace_mode,
+            ambiguity=ambiguity,
+            aliases=namespace_aliases,
+        )
         # Only ever read for its truth, so False and None are the same here.
         self._namespace_warning_emitted = False  # pragma: no mutate
         self._empty_collection_cache: dict[tuple[str, str], str | None] = {}
@@ -141,6 +186,21 @@ class CIMRepository:
                 f"cache_policy must be a CachePolicy, got {type(policy).__name__}"
             )
         self._expiry.policy = policy
+
+    @property
+    def namespaces(self) -> NamespaceView:
+        """The namespaces this repository knows, as a read-only mapping.
+
+        Reading it runs namespace discovery if nothing has yet: one query on a
+        store that declares an ontology.
+
+        Examples
+        --------
+        >>> from lazycim.demo import load_toy
+        >>> "cim" in load_toy().namespaces
+        True
+        """
+        return self._registry.view()
 
     @property
     def schema_cache(self) -> dict[str, dict[str, type]]:
@@ -179,6 +239,7 @@ class CIMRepository:
         """
         if ontology:
             self._ontology.clear()
+            self._registry.invalidate()
             self._empty_collection_cache.clear()
             self._predicates.clear()
             self._extensions.clear_cache()
