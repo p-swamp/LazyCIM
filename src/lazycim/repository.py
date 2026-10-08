@@ -642,6 +642,19 @@ class CIMRepository:
             return value.uri
         return value
 
+    @staticmethod
+    def _untyped_form(value: Any) -> str | None:
+        """Return the plain-literal spelling of a coerced value, if it has one.
+
+        Strings and references already are their own plain form, so they have
+        no distinct spelling to remove.
+        """
+        if isinstance(value, (str, DynamicCIMObject, LazyObject)):
+            return None
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return str(value)
+
     def _created_operations(
         self, uri: str, obj: DynamicCIMObject
     ) -> list[tuple[str, tuple]]:
@@ -688,6 +701,13 @@ class CIMRepository:
             operations.append(
                 ("remove", (uri, predicate, self._triple_value(old_value)))
             )
+            # What the object holds is the coerced Python value, while the store
+            # may hold the untyped literal CIM/XML was parsed into ("true", not
+            # True), and the two never match as terms. Remove that form too, but
+            # still only this value: another value of the predicate is not ours.
+            untyped = self._untyped_form(old_value)
+            if untyped is not None:
+                operations.append(("remove", (uri, predicate, untyped)))
         if new_value is not None:
             operations.append(("add", (uri, predicate, self._triple_value(new_value))))
         return operations

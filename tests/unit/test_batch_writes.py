@@ -151,6 +151,39 @@ def test_a_modification_removes_only_the_old_value(write_repo):
     assert names == {"Alias", "RENAMED"}
 
 
+def test_a_modification_replaces_an_untyped_literal():
+    # CIM/XML carries no datatypes, so a loaded value is stored as the plain
+    # literal "true" while the repository only ever sees the coerced True.
+    graph = write_ontology_graph()
+    add_write_instances(graph)
+    open_predicate = URIRef(f"{CIM}Breaker.open")
+    graph.set((URIRef(BREAKER_URI), open_predicate, Literal("true")))
+    store = RecordingRDFStore(graph)
+    repo = CIMRepository(store, default_namespace=CIM)
+    breaker = repo.from_mRID("BRK-1")
+    assert breaker.open is True
+
+    breaker.open = False
+    repo.commit()
+
+    values = list(store.graph.objects(URIRef(breaker.uri), open_predicate))
+    assert [str(value) for value in values] == ["false"]
+
+
+def test_a_modification_replaces_an_untyped_false(write_repo):
+    repo, store = write_repo
+    open_predicate = URIRef(f"{CIM}Breaker.open")
+    store.graph.set((URIRef(BREAKER_URI), open_predicate, Literal("false")))
+    breaker = repo.from_mRID("BRK-1")
+    assert breaker.open is False
+
+    breaker.open = True
+    repo.commit()
+
+    values = list(store.graph.objects(URIRef(breaker.uri), open_predicate))
+    assert [str(value) for value in values] == ["true"]
+
+
 def test_a_delete_still_cascades_to_references(write_repo):
     repo, store = write_repo
     node = repo.from_mRID("CN-1")
