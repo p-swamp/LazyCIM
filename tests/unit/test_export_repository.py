@@ -13,6 +13,7 @@ from kgraphpy.utilities import load_cimxml_graph
 
 from lazycim import CIMRepository
 from lazycim.export import (
+    DEFAULT_PRECEDENCE,
     ExportReport,
     PendingChangesError,
     SourceChangedError,
@@ -74,7 +75,11 @@ def test_export_refuses_uncommitted_changes(exchange):
     repo, target = exchange
     repo.from_uri(LINE).r = 0.123
 
-    with pytest.raises(PendingChangesError, match="commit"):
+    with pytest.raises(
+        PendingChangesError,
+        match=r"^There are uncommitted changes; commit\(\) or rollback\(\) them "
+        r"before exporting\.$",
+    ):
         repo.export(target, mode="rewrite")
 
 
@@ -341,3 +346,64 @@ def test_rewrite_mode_rewrites_every_file(exchange):
     report = repo.export(target, mode="rewrite")
 
     assert all(file.rewritten for file in report.files.values())
+
+
+def test_export_hands_every_option_to_the_exporter(exchange, monkeypatch):
+    repo, target = exchange
+    seen = {}
+
+    def record(backend, target_dir, **options):
+        seen.update(backend=backend, target_dir=target_dir, **options)
+        return "report"
+
+    monkeypatch.setattr("lazycim.repository.export_files", record)
+    route = object()
+    clock = object()
+
+    report = repo.export(
+        target,
+        mode="rewrite",
+        strict=True,
+        bump_header=True,
+        precedence=("SSH", "EQ"),
+        route=route,
+        overwrite=True,
+        clock=clock,
+        create_missing_profiles=True,
+    )
+
+    assert report == "report"
+    assert seen == {
+        "backend": repo.db,
+        "target_dir": target,
+        "mode": "rewrite",
+        "strict": True,
+        "bump_header": True,
+        "precedence": ("SSH", "EQ"),
+        "route": route,
+        "overwrite": True,
+        "clock": clock,
+        "create_missing_profiles": True,
+    }
+
+
+def test_export_defaults_are_the_conservative_ones(exchange, monkeypatch):
+    repo, target = exchange
+    seen = {}
+    monkeypatch.setattr(
+        "lazycim.repository.export_files",
+        lambda backend, target_dir, **options: seen.update(options),
+    )
+
+    repo.export(target)
+
+    assert seen == {
+        "mode": "patch",
+        "strict": False,
+        "bump_header": False,
+        "precedence": DEFAULT_PRECEDENCE,
+        "route": None,
+        "overwrite": False,
+        "clock": None,
+        "create_missing_profiles": False,
+    }
