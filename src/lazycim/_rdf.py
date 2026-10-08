@@ -14,6 +14,7 @@ do on its own.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from rdflib import BNode, Graph, Literal, URIRef
@@ -36,6 +37,110 @@ DEFAULT_PUBLIC_ID = "urn:cim"
 #: URI schemes that mark a string as a reference rather than a literal.
 _URI_PREFIXES = ("http://", "https://", "urn:")
 
+#: The XML Schema datatype namespace, which is where a literal's range lives.
+XSD_NS = "http://www.w3.org/2001/XMLSchema#"
+_XSD_STRING = f"{XSD_NS}string"
+_XSD_BOOLEAN = f"{XSD_NS}boolean"
+_XSD_INTEGERS = frozenset(
+    f"{XSD_NS}{name}"
+    for name in (
+        "integer",
+        "int",
+        "long",
+        "short",
+        "byte",
+        "nonNegativeInteger",
+        "positiveInteger",
+        "nonPositiveInteger",
+        "negativeInteger",
+        "unsignedLong",
+        "unsignedInt",
+        "unsignedShort",
+        "unsignedByte",
+    )
+)
+_XSD_REALS = frozenset(f"{XSD_NS}{name}" for name in ("float", "double", "decimal"))
+
+
+@dataclass(frozen=True)
+class Term:
+    """One RDF term as a store holds it: its lexical value and what kind it is.
+
+    The Python value an object exposes (``0.05``) is not the term the store
+    holds (``"0.050"^^xsd:double``, or a plain ``"0.05"``), and removing a value
+    means removing *that* term. This is the shared record of it, so the reading
+    side can keep what it saw and the writing side can hand it back.
+
+    Attributes
+    ----------
+    value : str
+        The IRI, blank-node label or lexical form.
+    kind : str | None
+        ``"uri"``, ``"literal"`` or ``"bnode"``; ``None`` when the source does
+        not say, as for a backend that returns bare strings. Callers then fall
+        back to guessing from the value.
+    datatype : str | None
+        The literal's datatype IRI; ``None`` for a plain or language literal.
+    lang : str | None
+        The literal's language tag.
+    """
+
+    value: str
+    kind: str | None = None
+    datatype: str | None = None
+    lang: str | None = None
+
+    @property
+    def is_reference(self) -> bool:
+        """True for an IRI or blank node, False for a literal."""
+        return self.kind in ("uri", "bnode")
+
+    @classmethod
+    def from_binding(cls, binding: Any) -> Term:
+        """Build a term from a SPARQL-JSON binding, or from a bare value."""
+        if isinstance(binding, Term):
+            return binding
+        if isinstance(binding, dict) and "value" in binding:
+            kind = binding.get("type")
+            return cls(
+                str(binding["value"]),
+                "literal" if kind == "typed-literal" else kind,
+                binding.get("datatype"),
+                binding.get("xml:lang"),
+            )
+        return cls(str(binding))
+
+    @classmethod
+    def from_rdflib(cls, term: Any) -> Term:
+        """Build a term from an rdflib term."""
+        if isinstance(term, URIRef):
+            return cls(str(term), "uri")
+        if isinstance(term, BNode):
+            return cls(str(term), "bnode")
+        if isinstance(term, Literal):
+            datatype = None if term.datatype is None else str(term.datatype)
+            return cls(str(term), "literal", datatype, term.language)
+        return cls(str(term))
+
+    def to_rdflib(self) -> URIRef | Literal | BNode:
+        """The rdflib term this stands for, spelled exactly as it was stored.
+
+        A literal is built without normalising, so ``"0.050"^^xsd:double`` stays
+        ``0.050`` and removing it removes what the store actually holds.
+        """
+        if self.kind == "uri":
+            return URIRef(self.value)
+        if self.kind == "bnode":
+            return BNode(self.value)
+        if self.kind == "literal":
+            return Literal(
+                self.value,
+                lang=self.lang,
+                datatype=None if self.datatype is None else URIRef(self.datatype),
+                normalize=False,
+            )
+        return to_term(self.value)
+
 
 def to_term(value: Any) -> URIRef | Literal | BNode:
     """Convert a Python value into the rdflib term a CIM graph stores for it.
@@ -57,6 +162,8 @@ def to_term(value: Any) -> URIRef | Literal | BNode:
     a value that round trips through the store has to be classified identically
     on both sides.
     """
+    if isinstance(value, Term):
+        return value.to_rdflib()
     if isinstance(value, (URIRef, Literal, BNode)):
         return value
     if isinstance(value, str) and value.startswith(_URI_PREFIXES):
@@ -65,12 +172,172 @@ def to_term(value: Any) -> URIRef | Literal | BNode:
 
 
 def to_binding(term: Any) -> SparqlValue:
-    """Render one rdflib term as a SPARQL-JSON binding value."""
+    """Render one rdflib term as a SPARQL-JSON binding value.
+
+    A typed literal carries its ``datatype`` and a language-tagged one its
+    ``xml:lang``, as the SPARQL results format specifies. A plain literal has
+    neither, which is how a reader tells it from an ``xsd:string`` one.
+    """
     if isinstance(term, URIRef):
         return {"type": "uri", "value": str(term)}
     if isinstance(term, BNode):
         return {"type": "bnode", "value": str(term)}
-    return {"type": "literal", "value": str(term)}
+    binding: SparqlValue = {"type": "literal", "value": str(term)}
+    if isinstance(term, Literal):
+        if term.datatype is not None:
+            binding["datatype"] = str(term.datatype)
+        if term.language:
+            binding["xml:lang"] = term.language
+    return binding
+
+
+def coerce_literal(value: Any) -> Any:
+    """Coerce RDF string literals to native Python bool, int, or float when possible."""
+    if not isinstance(value, str):
+        return value
+
+    lower = value.lower()
+    if lower == "true":
+        return True
+    if lower == "false":
+        return False
+
+    try:
+        if "." in value or "e" in lower:
+            return float(value)
+        return int(value)
+    except ValueError:
+        return value
+
+
+def lexical_form(value: Any) -> str:
+    """Spell a Python value the way CIM/XML spells it: ``true``, not ``True``."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def to_sparql(value: object) -> str:
+    """Render a Python value or rdflib term as SPARQL syntax.
+
+    ``None`` is ``UNDEF``. A string with a URI scheme is a reference and any
+    other value a literal, the rule :func:`to_term` applies when writing.
+    """
+    if value is None:
+        return "UNDEF"
+    term = to_term(value)
+    if isinstance(term, URIRef):
+        return f"<{term}>"
+    if isinstance(term, BNode):
+        return f"_:{term}"
+    return term.n3()
+
+
+def is_xsd(range_uri: str | None) -> bool:
+    """True when ``range_uri`` is an XML Schema datatype."""
+    return range_uri is not None and range_uri.startswith(XSD_NS)
+
+
+def encode(
+    value: Any,
+    existing: Term | None = None,
+    range_uri: str | None = None,
+    is_attribute: bool = False,
+) -> URIRef | Literal | BNode:
+    """Choose the RDF term that stores ``value`` on a field.
+
+    Parameters
+    ----------
+    value : Any
+        What the field now holds. An rdflib term or a :class:`Term` is used as
+        it is.
+    existing : Term | None
+        The term the store held for this field before the edit. Its datatype and
+        language carry over, so a plain literal stays plain and a typed one stays
+        typed.
+    range_uri : str | None
+        The ``rdfs:range`` the ontology declares for the field.
+    is_attribute : bool
+        Whether the ontology says the field is a literal attribute
+        (``cims:dataType``), as opposed to an association to another resource.
+
+    Returns
+    -------
+    URIRef | Literal | BNode
+        The term to add.
+
+    Notes
+    -----
+    In order: a stored reference stays a reference, and a stored literal passes
+    its datatype and language on. With nothing stored, an XSD range types the
+    value, a ``cims:dataType`` attribute is written plain (CIM/XML has no
+    datatypes), and anything else gets the type Python implies. Strings stay
+    plain whatever the range. A string with a URI scheme becomes an IRI only
+    when the field is not an attribute: a URL in a description is text.
+    """
+    if isinstance(value, (Term, URIRef, Literal, BNode)):
+        return to_term(value)
+
+    if isinstance(value, str) and value.startswith(_URI_PREFIXES):
+        if existing is not None:
+            return URIRef(value) if existing.is_reference else Literal(value)
+        if is_attribute or is_xsd(range_uri):
+            return Literal(value)
+        return URIRef(value)
+
+    if existing is not None and not existing.is_reference:
+        if existing.lang and isinstance(value, str):
+            return Literal(value, lang=existing.lang)
+        if existing.datatype is not None and (
+            not isinstance(value, str) or existing.datatype == _XSD_STRING
+        ):
+            return Literal(lexical_form(value), datatype=URIRef(existing.datatype))
+        if existing.kind == "literal":
+            return Literal(lexical_form(value))
+
+    if isinstance(value, str):
+        return Literal(value)
+    if is_xsd(range_uri):
+        return Literal(lexical_form(value), datatype=URIRef(range_uri))
+    if is_attribute:
+        return Literal(lexical_form(value))
+    return Literal(value)
+
+
+def decode(term: Term, range_uri: str | None = None) -> Any:
+    """Read the Python value a literal term stands for.
+
+    A typed literal is read by its datatype: ``xsd:string`` is never coerced,
+    so a name that happens to read ``"1"`` stays text. A plain literal has no
+    datatype to go by, so it is coerced by its look, as CIM/XML needs, unless
+    the ontology says its range is ``xsd:string``. A reference is returned as
+    its IRI.
+    """
+    if term.is_reference or term.lang:
+        return term.value
+
+    datatype = term.datatype
+    if datatype is None:
+        if range_uri == _XSD_STRING:
+            return term.value
+        return coerce_literal(term.value)
+
+    if datatype == _XSD_STRING:
+        return term.value
+    try:
+        if datatype == _XSD_BOOLEAN:
+            lowered = term.value.strip().lower()
+            if lowered in ("true", "1"):
+                return True
+            if lowered in ("false", "0"):
+                return False
+        elif datatype in _XSD_INTEGERS:
+            return int(term.value)
+        elif datatype in _XSD_REALS:
+            return float(term.value)
+    except ValueError:
+        pass
+    return coerce_literal(term.value)
 
 
 def result_to_sparql_json(result: Result) -> SparqlJsonResult:

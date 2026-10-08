@@ -8,7 +8,9 @@ from urllib.parse import parse_qs
 
 import pytest
 from rdflib import BNode, Literal, URIRef
+from rdflib.namespace import XSD
 
+from lazycim._rdf import to_sparql
 from lazycim.backends.graphdb import GraphDBBackend
 from lazycim.config import MissingSettingError
 
@@ -480,3 +482,22 @@ def test_remove_triples_sends_nothing_when_there_is_nothing_to_remove(
     backend.remove_triples([])
 
     assert matcher.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "http://grid/a",
+        "plain text",
+        "https://example.org/a-url-in-a-description",
+        42,
+        True,
+        URIRef("http://grid/a"),
+        BNode("b0"),
+        Literal("0.050", datatype=XSD.double, normalize=False),
+        Literal("hei", lang="nb"),
+    ],
+)
+def test_to_sparql_term_is_the_shared_rendering(value):
+    assert GraphDBBackend._to_sparql_term(value) == to_sparql(value)

@@ -475,3 +475,11 @@ def test_the_prewarm_entry_point_fetches_svedala_too(monkeypatch, fake_svedala, 
 
     assert fetched == ["grid", "ncp", "prof"]
     assert "Svedala" in capsys.readouterr().out
+
+
+def test_the_demo_graph_stores_what_the_backends_store():
+    from lazycim._rdf import to_term
+    from lazycim.demo import _term
+
+    for value in ("http://grid/a", "urn:uuid:1", "text", 0.5, True):
+        assert _term(value) == to_term(value)

@@ -55,11 +55,12 @@ from functools import cache
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
-from rdflib import Graph, Literal, URIRef
+from rdflib import Graph, URIRef
 
 from lazycim import F, L, _corpora
 from lazycim._corpora import CorpusUnavailable
 from lazycim._nordic44_dynamics import machine_dynamics
+from lazycim._rdf import to_term
 from lazycim.backends.memory import InMemoryGraphBackend
 from lazycim.constants import RDF_TYPE, RDFS_DOMAIN, RDFS_RANGE, RDFS_SUBCLASS_OF
 from lazycim.repository import CIMRepository
@@ -639,9 +640,8 @@ def load_toy(**repository_kwargs: Any) -> CIMRepository:
 
 
 def _term(value: object):
-    if isinstance(value, str) and value.startswith(("http://", "https://", "urn:")):
-        return URIRef(value)
-    return Literal(value)
+    """The rdflib term the demo graph stores for ``value``; see ``to_term``."""
+    return to_term(value)
 
 
 def _subclass_chain(chain: list[str]) -> list[tuple[str, str, str]]:

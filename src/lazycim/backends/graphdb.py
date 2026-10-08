@@ -4,8 +4,8 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar, Self
 
 import requests
-from rdflib import BNode, Literal, URIRef
 
+from lazycim._rdf import to_sparql
 from lazycim.config import (
     EnvSetting,
     env_required,
@@ -194,33 +194,11 @@ class GraphDBBackend(GraphBackendModel):
     def _to_sparql_term(value: object) -> str:
         """
         Convert a Python value into SPARQL syntax.
+
+        The rules are shared with every other backend; see
+        :func:`lazycim._rdf.to_sparql`.
         """
-
-        if value is None:
-            return "UNDEF"
-
-        if isinstance(value, URIRef):
-            return f"<{value}>"
-
-        if isinstance(value, BNode):
-            return f"_:{value}"
-
-        if isinstance(value, Literal):
-            return value.n3()
-
-        if isinstance(value, str):
-            if value.startswith(
-                (
-                    "http://",
-                    "https://",
-                    "urn:",
-                )
-            ):
-                return f"<{value}>"
-
-            return Literal(value).n3()
-
-        return Literal(value).n3()
+        return to_sparql(value)
 
     @classmethod
     def from_env(cls, name: str, **overrides) -> Self:

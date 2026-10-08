@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from lazycim._names import local_name, pluralize, property_name
+from lazycim._rdf import Term, coerce_literal, decode  # noqa: F401
 from lazycim.constants import RDF_TYPE
 
 # Matches any RFC 3986 URI scheme (e.g. http://, file://, ftp://) so backends
@@ -26,25 +27,6 @@ def looks_like_uri(value: Any) -> bool:
     return value.startswith("urn:") or bool(_URI_SCHEME_PATTERN.match(value))
 
 
-def coerce_literal(value: Any) -> Any:
-    """Coerce RDF string literals to native Python bool, int, or float when possible."""
-    if not isinstance(value, str):
-        return value
-
-    lower = value.lower()
-    if lower == "true":
-        return True
-    if lower == "false":
-        return False
-
-    try:
-        if "." in value or "e" in lower:
-            return float(value)
-        return int(value)
-    except ValueError:
-        return value
-
-
 @dataclass(frozen=True)
 class ForwardFields:
     """What a resource's own `?s ?p ?o` triples say about it."""
@@ -57,28 +39,49 @@ class ForwardFields:
     rdf_types: list[str]
     #: Field name -> the predicates it was read from, for cache expiry rules.
     predicates: dict[str, set[str]] = field(default_factory=dict)
+    #: Predicate IRI -> the terms the store holds for it, as they were stated.
+    terms: dict[str, tuple[Term, ...]] = field(default_factory=dict)
 
 
-def forward_fields(rows: list[dict[str, str]]) -> ForwardFields:
-    """Split a resource's forward rows into literals, references and types."""
+def forward_fields(rows: list[dict[str, Any]]) -> ForwardFields:
+    """Split a resource's forward rows into literals, references and types.
+
+    An object is a :class:`~lazycim._rdf.Term` when the backend said what kind
+    of term it is, and that decides whether it is a reference: a literal that
+    merely looks like a URL stays text. A bare string carries no kind, so only
+    then does its look decide, as it always did for duck-typed backends.
+    """
     literals: dict[str, Any] = {}
     references: dict[str, list[str]] = {}
     rdf_types: list[str] = []
     predicates: dict[str, set[str]] = {}
+    terms: dict[str, list[Term]] = {}
 
     for row in rows:
         predicate, obj = row["p"], row["o"]
+        term = obj if isinstance(obj, Term) else Term(obj)
         if predicate == RDF_TYPE:
-            rdf_types.append(obj)
+            rdf_types.append(term.value)
             continue
+
         name = property_name(predicate)
         predicates.setdefault(name, set()).add(predicate)
-        if looks_like_uri(obj):
-            references.setdefault(name, []).append(obj)
+        terms.setdefault(predicate, []).append(term)
+        reference = (
+            looks_like_uri(term.value) if term.kind is None else term.kind == "uri"
+        )
+        if reference:
+            references.setdefault(name, []).append(term.value)
         else:
-            literals[name] = coerce_literal(obj)
+            literals[name] = decode(term)
 
-    return ForwardFields(literals, references, rdf_types, predicates)
+    return ForwardFields(
+        literals,
+        references,
+        rdf_types,
+        predicates=predicates,
+        terms={predicate: tuple(found) for predicate, found in terms.items()},
+    )
 
 
 def reverse_collections(rows: list[dict[str, str]]) -> dict[str, list[str]]:
