@@ -458,11 +458,6 @@ def test_two_edits_in_a_row_leave_one_value(mixed):
 # ======================================================
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR B: a row's term type is dropped, so a literal that "
-    "looks like a URL is read as a reference and fails validation",
-)
 def test_a_url_literal_reads_back_as_a_string(mixed):
     repo, _ = mixed
 

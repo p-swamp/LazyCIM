@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, PrivateAttr, create_model
 
+from lazycim._rdf import Term
 from lazycim.cache import NO_EXPIRY, TOMBSTONE, FieldTTLs, ObjectDeletedError
 from lazycim.lazy import LazyObject
 
@@ -96,6 +97,10 @@ class DynamicCIMObject(BaseModel):
     _repo: CIMRepository | None = PrivateAttr(default=None)
     _uri: str | None = PrivateAttr(default=None)
     _rdf_type: str | None = PrivateAttr(default=None)
+    # The RDF terms the store holds for this object, by predicate IRI, as they
+    # were read or last written. A field value is the coerced Python one; an edit
+    # has to remove the term that was actually stored.
+    _terms: dict[str, tuple[Term, ...]] = PrivateAttr(default_factory=dict)
 
     # Cache expiry state, stamped by the repository when the object is fetched
     # (see lazycim.cache). An unstamped object has nothing that expires.

@@ -17,6 +17,7 @@ from loguru import logger
 from lazycim._catalog import PredicateCatalog
 from lazycim._names import local_name
 from lazycim._ontology import Ontology
+from lazycim._rdf import Term
 from lazycim._rows import (
     forward_fields,
     looks_like_uri,
@@ -469,7 +470,7 @@ class CIMRepository:
                     continue
                 field_predicates: dict[str, set[str]] = {}
                 reverse_fields: set[str] = set()
-                values, rdf_types = self._group_instance_rows(
+                values, rdf_types, terms = self._group_instance_rows(
                     uri,
                     forward.get(uri, []),
                     reverse.get(uri, []),
@@ -480,6 +481,7 @@ class CIMRepository:
                     uri,
                     values,
                     rdf_types,
+                    terms=terms,
                     field_predicates=field_predicates,
                     reverse_fields=reverse_fields,
                     group=group,
@@ -511,7 +513,7 @@ class CIMRepository:
 
         field_predicates: dict[str, set[str]] = {}
         reverse_fields: set[str] = set()
-        values, rdf_types = self._group_instance_rows(
+        values, rdf_types, _terms = self._group_instance_rows(
             uri,
             forward_rows,
             reverse_rows,
@@ -638,12 +640,13 @@ class CIMRepository:
         values: dict[str, Any],
         rdf_types: list[str],
         *,
+        terms: dict[str, tuple[Term, ...]] | None = None,
         field_predicates: dict[str, set[str]] | None = None,
         reverse_fields: set[str] | None = None,
         group: tuple[str, ...] | None = None,
     ) -> None:
         """Build, validate and cache the object for one resource's field values."""
-        obj = self._build_instance(uri, values, rdf_types)
+        obj = self._build_instance(uri, values, rdf_types, terms)
         self._cache(obj)
         self._expiry.stamp(
             obj,
@@ -653,9 +656,17 @@ class CIMRepository:
         )
 
     def _build_instance(
-        self, uri: str, values: dict[str, Any], rdf_types: list[str]
+        self,
+        uri: str,
+        values: dict[str, Any],
+        rdf_types: list[str],
+        terms: dict[str, tuple[Term, ...]] | None = None,
     ) -> DynamicCIMObject:
-        """Build and validate the object for one resource's field values, uncached."""
+        """Build and validate the object for one resource's field values, uncached.
+
+        ``terms`` are the RDF terms the store holds for it, by predicate: what
+        an edit has to remove, which the coerced field values cannot say.
+        """
         rdf_type = self._ontology.resolve_rdf_type(rdf_types)
         class_name = local_name(rdf_type) if rdf_type else "DynamicCIMObject"
 
@@ -688,6 +699,7 @@ class CIMRepository:
         obj._repo = self
         obj._uri = uri
         obj._rdf_type = rdf_type
+        obj._terms = dict(terms or {})
         logger.trace("Materialized {} as {}", uri, class_name)
         return obj
 
@@ -1339,7 +1351,9 @@ class CIMRepository:
     # Query wrapper
     # ======================================================
 
-    def _query(self, sparql: str, *, kind: str = "other") -> list[dict[str, str]]:
+    def _query(
+        self, sparql: str, *, kind: str = "other", terms: bool = False
+    ) -> list[dict[str, Any]]:
         """Execute a SPARQL query and normalize result bindings into a list of string dicts.
 
         Parameters
@@ -1357,14 +1371,21 @@ class CIMRepository:
 
         if isinstance(result, list):
             rows = result
+            if terms:
+                rows = [
+                    {key: Term.from_binding(value) for key, value in row.items()}
+                    for row in result
+                ]
         else:
             bindings = result.get("results", {}).get("bindings", [])
             rows = []
 
             for row in bindings:
-                normalized: dict[str, str] = {}
+                normalized: dict[str, Any] = {}
                 for key, value in row.items():
-                    if isinstance(value, dict) and "value" in value:
+                    if terms:
+                        normalized[key] = Term.from_binding(value)
+                    elif isinstance(value, dict) and "value" in value:
                         normalized[key] = value["value"]
                     else:
                         normalized[key] = str(value)
@@ -1449,7 +1470,7 @@ class CIMRepository:
 
     def _fetch_instance_rows(
         self, uris: Sequence[str], *, kind: str = "instance"
-    ) -> tuple[dict[str, list[dict[str, str]]], dict[str, list[dict[str, str]]]]:
+    ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, str]]]]:
         """Fetch the forward and reverse triples of every URI, in chunks.
 
         Two queries per chunk regardless of how many resources it holds, which
@@ -1457,7 +1478,7 @@ class CIMRepository:
         instead of 3N. `kind` is ``"refresh"`` when every URI is already
         cached and only being reloaded.
         """
-        forward: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
+        forward: dict[str, list[dict[str, Any]]] = {uri: [] for uri in uris}
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
 
         for start in range(0, len(uris), self.batch_size):
@@ -1474,10 +1495,15 @@ class CIMRepository:
                 }}
                 """,
                 kind=kind,
+                terms=True,
             ):
-                subject = row.get("s")
+                subject = row["s"].value if "s" in row else None
                 if subject in forward:
-                    forward[subject].append(row)
+                    # The subject and predicate are always IRIs; only the
+                    # object keeps the term it was stored as.
+                    forward[subject].append(
+                        {"s": subject, "p": row["p"].value, "o": row["o"]}
+                    )
 
             try:
                 reverse_rows = self._query(
@@ -1506,13 +1532,13 @@ class CIMRepository:
     def _group_instance_rows(
         self,
         uri: str,
-        forward_rows: list[dict[str, str]],
+        forward_rows: list[dict[str, Any]],
         reverse_rows: list[dict[str, str]],
         *,
         field_predicates: dict[str, set[str]] | None = None,
         reverse_fields: set[str] | None = None,
-    ) -> tuple[dict[str, Any], list[str]]:
-        """Turn one resource's rows into field values plus its rdf:type candidates.
+    ) -> tuple[dict[str, Any], list[str], dict[str, tuple[Term, ...]]]:
+        """Turn one resource's rows into field values, rdf:type candidates and terms.
 
         The decisions are made by the pure functions in `lazycim._rows`; this
         only wraps the references they find in lazy proxies.
@@ -1541,4 +1567,4 @@ class CIMRepository:
                     field_predicates[name] = reverse_predicates[name]
                 if reverse_fields is not None:
                     reverse_fields.add(name)
-        return values, forward.rdf_types
+        return values, forward.rdf_types, forward.terms
