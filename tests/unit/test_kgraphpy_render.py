@@ -100,3 +100,24 @@ def test_a_namespace_the_file_does_not_declare_is_reported():
     missing = renderer.missing_namespaces([cim("ACLineSegment.r"), extension])
 
     assert missing == {"http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#"}
+
+
+def test_the_longest_matching_namespace_names_a_term():
+    # A namespace that prefixes another must not capture the other's terms.
+    renderer = LineRenderer(
+        {"ext": "http://example.org/", "sub": "http://example.org/sub#", "rdf": RDF},
+        "underscore",
+    )
+
+    line = renderer.close_tag(URIRef("http://example.org/sub#Thing"))
+
+    assert line == "</sub:Thing>"
+
+
+def test_a_namespace_ends_at_the_last_hash_or_slash():
+    from lazycim.backends._kgraphpy_render import namespace_of
+
+    assert namespace_of("http://x.org/a#b#c") == "http://x.org/a#b#"
+    assert namespace_of("http://x.org/a/b/Thing") == "http://x.org/a/b/"
+    assert namespace_of("http://x.org/a#Thing/more") == "http://x.org/a#Thing/"
+    assert namespace_of("http://x.org/a/b#Thing") == "http://x.org/a/b#"
