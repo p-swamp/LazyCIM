@@ -476,10 +476,11 @@ def test_a_url_literal_reads_back_as_a_string(mixed):
 def test_a_url_written_to_a_literal_attribute_stays_a_literal(mixed):
     repo, store = mixed
 
-    repo.from_uri(LOCATION).description = "https://example.org/other"
+    # A new object: the stored Location of the fixture cannot be loaded yet.
+    location = repo.L.Location(name="Site", description="https://example.org/other")
     repo.commit()
 
-    assert values(store, LOCATION, f"{CIM}IdentifiedObject.description") == {
+    assert values(store, location.uri, f"{CIM}IdentifiedObject.description") == {
         Literal("https://example.org/other")
     }
 
