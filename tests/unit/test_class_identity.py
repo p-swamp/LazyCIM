@@ -25,18 +25,14 @@ from ..fixtures.namespaces import (
     CU_EQUIPMENT,
     EQUIPMENT,
     EU,
-    NC,
     NODE,
-    multi_namespace_graph,
+    bound_multi_namespace_graph,
 )
 
 
 def bound_store():
     """The multi-namespace model, with the prefixes a CIM/XML file would bind."""
-    graph = multi_namespace_graph()
-    for prefix, uri in (("cim", CIM), ("eu", EU), ("nc", NC), ("cu", CU)):
-        graph.bind(prefix, uri)
-    return RecordingRDFStore(graph)
+    return RecordingRDFStore(bound_multi_namespace_graph())
 
 
 @pytest.fixture

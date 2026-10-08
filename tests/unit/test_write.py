@@ -54,7 +54,7 @@ def test_create_rejects_non_ontology_field(write_repository) -> None:
 
 def test_create_takes_an_explicit_namespace_without_a_default(write_repository) -> None:
     _, store = write_repository
-    repo = CIMRepository(store)
+    repo = CIMRepository(store, namespace_mode="explicit")
 
     analog = repo.L.Analog(namespace=CIM.rstrip("#"), name="Flow")
 
@@ -490,7 +490,7 @@ def test_changing_a_reference_removes_the_old_one(write_repository) -> None:
 
 def test_without_a_namespace_a_modification_writes_nothing(write_repository) -> None:
     _, store = write_repository
-    repo = CIMRepository(store)
+    repo = CIMRepository(store, namespace_mode="explicit")
     breaker = repo.from_mRID("BRK-1")
     breaker.open = False
     store.reset_counts()

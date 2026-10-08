@@ -339,9 +339,7 @@ def bind_query(query: CIMQuery, name: str) -> Callable[..., Any]:
             filters,
         )
 
-    root_iri = (
-        f"{query.root_namespace}{query.root_class}" if query.root_namespace else None
-    )
+    root_iri = query._root_class_iri()
     if not traversal:
         return _bind(repo, name, query.root_class, None, None, filters, root_iri)
 

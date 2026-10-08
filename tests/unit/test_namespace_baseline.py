@@ -511,22 +511,12 @@ def test_a_url_written_to_an_association_becomes_an_iri(mixed):
 # ======================================================
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: a class not in the default namespace is not found "
-    "without naming the namespace",
-)
 def test_an_eu_class_is_queried_without_naming_its_namespace(mixed):
     repo, _ = mixed
 
     assert repo.query(L.BoundaryPoints).count() == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: an object is created in the default namespace "
-    "unless one is named, so an eu: class has no ontology fields there",
-)
 def test_an_eu_object_is_created_without_naming_its_namespace(mixed):
     repo, store = mixed
 
@@ -536,11 +526,6 @@ def test_an_eu_object_is_created_without_naming_its_namespace(mixed):
     assert values(store, point.uri, RDF_TYPE) == {URIRef(f"{EU}BoundaryPoint")}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: the reverse collection of a new object is resolved "
-    "in the default namespace, where eu:BoundaryPoint is unknown",
-)
 def test_a_new_object_has_the_reverse_collection_of_an_eu_class(mixed):
     repo, _ = mixed
 
@@ -549,11 +534,6 @@ def test_a_new_object_has_the_reverse_collection_of_an_eu_class(mixed):
     assert node.BoundaryPoints is not None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: the link back to the owner is resolved in the "
-    "default namespace, where eu:BoundaryPoint has no ontology",
-)
 def test_an_eu_object_is_added_to_a_reverse_collection(mixed):
     repo, store = mixed
     node = repo.from_uri(NODE)

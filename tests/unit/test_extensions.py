@@ -902,5 +902,7 @@ def test_filtering_a_collection_remembers_where_it_came_from(repo) -> None:
 
     filtered = analog.AnalogValues.where(F.value > 3)
 
-    assert filtered._origin == _CollectionOrigin(analog.uri, "AnalogValues", "Analog")
+    assert filtered._origin == _CollectionOrigin(
+        analog.uri, "AnalogValues", f"{CIM100}Analog"
+    )
     assert LazyList(repo, ["urn:a"]).where(F.value > 3)._origin is None

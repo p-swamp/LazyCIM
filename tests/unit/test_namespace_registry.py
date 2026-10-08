@@ -318,6 +318,21 @@ def test_the_classes_are_found_by_local_name(registry):
     assert registry.classes_named("Nothing") == []
 
 
+def test_a_row_naming_no_namespace_or_no_name_is_skipped():
+    rows = [
+        {"kind": "class"},
+        {"iri": "", "kind": "class"},
+        {"iri": "Thing", "kind": "class"},
+        {"iri": "http://x/ns#", "kind": "class"},
+        {"iri": "http://x/ns#A", "kind": "class"},
+    ]
+    registry = NamespaceRegistry(lambda *a, **k: rows, None)
+
+    assert registry.view().prefixes == {"ns": "http://x/ns#"}
+    assert registry.classes_named("A") == ["http://x/ns#A"]
+    assert registry.classes_named("Thing") == []
+
+
 def test_a_property_is_not_a_class(registry):
     assert registry.classes_named("IdentifiedObject.name") == []
 

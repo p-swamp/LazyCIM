@@ -147,6 +147,10 @@ def test_count_is_a_single_query_at_any_size(synthetic_repository):
     """count() is already aggregate-only; this must not regress."""
     for n_lines in (SMALL, LARGE):
         repo, store = synthetic_repository(n_lines, default_namespace=CIM)
+        # Which namespace declares ACLineSegment is looked up once, on the first
+        # query, and costs one query of its own; see
+        # test_the_first_query_pays_for_namespace_discovery_once.
+        repo.namespaces
         store.reset_counts()
 
         repo.query(L.ACLineSegments).count()
@@ -157,10 +161,27 @@ def test_count_is_a_single_query_at_any_size(synthetic_repository):
 def test_exists_is_a_single_query_at_any_size(synthetic_repository):
     for n_lines in (SMALL, LARGE):
         repo, store = synthetic_repository(n_lines, default_namespace=CIM)
+        repo.namespaces  # Discovery is a one-off; see the count() test above.
         store.reset_counts()
 
         assert repo.query(L.ACLineSegments).exists() is True
         assert store.query_count == 1
+
+
+def test_the_first_query_pays_for_namespace_discovery_once(synthetic_repository):
+    """One extra ontology query per repository, however many queries follow."""
+    for n_lines in (SMALL, LARGE):
+        repo, store = synthetic_repository(n_lines, default_namespace=CIM)
+        store.reset_counts()
+
+        with repo.measure() as first:
+            repo.query(L.ACLineSegments).count()
+        with repo.measure() as second:
+            repo.query(L.ACLineSegments).count()
+
+        assert (first.queries, second.queries) == (2, 1)
+        assert first.by_kind["ontology"] == 1
+        assert second.by_kind.get("ontology", 0) == 0
 
 
 def test_first_does_not_pay_for_the_rows_it_skips(synthetic_repository):

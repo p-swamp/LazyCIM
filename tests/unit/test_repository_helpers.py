@@ -330,12 +330,21 @@ def test_add_tracks_an_externally_built_object(repo):
     assert repo.object_cache["M1"] is obj
 
 
-def test_create_object_requires_a_namespace(repo):
+@pytest.fixture
+def explicit_repo() -> CIMRepository:
+    """No default namespace, and none discovered: the old no-namespace behaviour."""
+    return CIMRepository(
+        RecordingRDFStore(sample_cim_graph()), namespace_mode="explicit"
+    )
+
+
+def test_create_object_requires_a_namespace(explicit_repo):
     with pytest.raises(ValueError, match="no default_namespace"):
-        repo.L.Analog(name="A")
+        explicit_repo.L.Analog(name="A")
 
 
-def test_resolve_child_predicate_requires_a_namespace(repo):
+def test_resolve_child_predicate_requires_a_namespace(explicit_repo):
+    repo = explicit_repo
     line = repo.from_uri(LINE_URI)
 
     with pytest.raises(
@@ -364,7 +373,7 @@ def test_warns_once_at_the_caller_when_no_default_namespace_is_set(load):
     """
     graph = sample_cim_graph()
     add_sample_ontology(graph)
-    repo = CIMRepository(RecordingRDFStore(graph))
+    repo = CIMRepository(RecordingRDFStore(graph), namespace_mode="explicit")
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -423,8 +432,10 @@ def test_resolve_child_predicate_rejects_an_ambiguous_relationship():
         repo._resolve_child_predicate("Analog", "Analogs", node, "ConnectivityNode")
 
 
-def test_resolve_empty_collection_returns_none_without_a_namespace(repo):
-    assert repo._resolve_empty_collection("Terminal", LINE_URI, "Analogs") is None
+def test_resolve_empty_collection_returns_none_without_a_namespace(explicit_repo):
+    assert (
+        explicit_repo._resolve_empty_collection("Terminal", LINE_URI, "Analogs") is None
+    )
 
 
 def test_range_matches_is_false_for_an_undeclared_range(repo):

@@ -75,6 +75,10 @@ class CIMQuery:
     root_class: str | None = None
     root_namespace: str | None = None
     _origin: _CollectionOrigin | None = None
+    # Set when `root_namespace` is only the repository's default, because the
+    # caller named none: the namespace that declares the class is looked up when
+    # the query is compiled, so that building a query still costs nothing.
+    _root_inferred: bool = False
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -524,8 +528,8 @@ class CIMQuery:
         if value is None:
             return None
         if projection == "uri":
-            if value._rdf_type:
-                return value._rdf_type
+            if value._type_iri():
+                return value._type_iri()
             namespace = self.repository.default_namespace or ""
             return f"{namespace}{type(value).__name__}"
         return type(value).__name__
@@ -599,9 +603,35 @@ class CIMQuery:
         )
         return [row["resource"] for row in rows if "resource" in row]
 
+    def _root_class_namespace(self) -> str | None:
+        """The namespace the root class lives in.
+
+        What the caller named. When none was named, the one that declares a
+        class of that name, with the default namespace as the pick where it is
+        one of several: so a class that only the ontology of another namespace
+        declares is found without being asked for by namespace.
+        """
+        if not self._root_inferred or self.root_class is None:
+            return self.root_namespace
+        repository = self.repository
+        # A default namespace is what makes the root inferred, so the class has
+        # an IRI at the very least in it.
+        class_iri = (
+            repository._class_iri_for(self.root_class)
+            or f"{self.root_namespace}{self.root_class}"
+        )
+        return repository._registry.split(class_iri)[0]
+
+    def _root_class_iri(self) -> str | None:
+        """The IRI of the root class, or None when it is named in no namespace."""
+        namespace = self._root_class_namespace()
+        if self.root_class is None or namespace is None:
+            return None
+        return f"{namespace}{self.root_class}"
+
     def _compile_plan(self) -> _CompiledPlan:
         compiler = _SparqlCompiler(
-            self.repository, self.root_namespace, self.root_class
+            self.repository, self._root_class_namespace(), self.root_class
         )
         root_variable = "?root"
         patterns = [self._root_pattern(root_variable, compiler)]
@@ -629,8 +659,8 @@ class CIMQuery:
             values = " ".join(f"<{uri}>" for uri in self.uris)
             return f"VALUES {root_variable} {{ {values} }}"
 
-        if self.root_namespace is not None:
-            return f"{root_variable} <{RDF_TYPE}> <{self.root_namespace}{self.root_class}> ."
+        if compiler._namespace is not None:
+            return f"{root_variable} <{RDF_TYPE}> <{compiler._namespace}{self.root_class}> ."
 
         type_variable = compiler._variable("root_type")
         return f"""

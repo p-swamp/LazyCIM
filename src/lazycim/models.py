@@ -157,7 +157,9 @@ class DynamicCIMObject(BaseModel):
         if repo is None or uri is None:
             return value
 
-        collection = repo._resolve_empty_collection(type(self).__name__, uri, name)
+        collection = repo._resolve_empty_collection(
+            self._type_iri() or type(self).__name__, uri, name
+        )
         return value if collection is None else collection
 
     def _check_fresh(self, name: str) -> None:
@@ -250,7 +252,7 @@ class DynamicCIMObject(BaseModel):
         # ontology defines one (e.g. `cn.measurements` before any measurement exists).
         if self._repo is not None and self._uri is not None:
             collection = self._repo._resolve_empty_collection(
-                type(self).__name__, self._uri, item
+                self._type_iri() or type(self).__name__, self._uri, item
             )
             if collection is not None:
                 return collection

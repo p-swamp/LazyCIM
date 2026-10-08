@@ -269,7 +269,10 @@ class LazyList:
             raise ValueError("This collection cannot accept new relationships.")
         owner = self._repo.from_uri(self._owner_uri)
         predicate_field = self._repo._resolve_child_predicate(
-            type(obj).__name__, self._field_name, owner, self._owner_class
+            obj._type_iri() or type(obj).__name__,
+            self._field_name,
+            owner,
+            self._owner_class,
         )
         setattr(obj, predicate_field, owner)
         uri = obj.uri
