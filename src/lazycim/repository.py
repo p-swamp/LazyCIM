@@ -147,7 +147,9 @@ class CIMRepository:
         self.models = DynamicModelFactory()
         self._ontology = Ontology(self._query)
         self.object_cache: dict[str, DynamicCIMObject] = {}
-        self._predicates = PredicateCatalog(self._query)
+        self._predicates = PredicateCatalog(
+            self._query, lambda iri: self._registry.split(iri)
+        )
         self.default_namespace = self._normalize_namespace(default_namespace)
         self._registry = NamespaceRegistry(
             self._query,
@@ -1111,6 +1113,7 @@ class CIMRepository:
         self._apply_runs(runs)
 
         self._refresh_terms(operations)
+        self._record_in_catalog(operations)
 
         # Created objects are in the store now, so from here on they age like
         # anything loaded from it.
@@ -1504,6 +1507,17 @@ class CIMRepository:
 
         return [t for t in stored if reads_as(t)]
 
+    def _record_in_catalog(self, operations: list[tuple[str, tuple]]) -> None:
+        """Tell the predicate catalog what a commit wrote, so it stays current."""
+        for kind, (subject, predicate, value) in operations:
+            if kind != "add" or predicate is None:
+                continue
+            if predicate == RDF_TYPE:
+                self._predicates.add(predicate, str(value))
+                continue
+            owner = self.object_cache.get(subject)
+            self._predicates.add(predicate, owner._type_iri() if owner else None)
+
     def _refresh_terms(self, operations: list[tuple[str, tuple]]) -> None:
         """Bring each object's `_terms` in line with what a commit just wrote.
 
@@ -1736,13 +1750,15 @@ class CIMRepository:
     def _mrid_predicates(self) -> str:
         """Return a `VALUES` block binding `?p` to the mRID predicates.
 
-        Empty, leaving `?p` free, when the namespace is unknown or declares no
-        mRID predicate: the behaviour of an ontology-less store, at the cost of
-        a full scan.
+        Those of every namespace the data states, so an object whose mRID is in
+        ``cu:`` is found as well as one whose is in ``cim:``. Empty, leaving
+        `?p` free, when no namespace is known or the data states no mRID
+        predicate: the behaviour of an ontology-less store, at the cost of a
+        full scan.
         """
-        if self.default_namespace is None:
+        if self._registry.is_legacy():
             return ""
-        predicates = self._predicates.named(self.default_namespace, "mRID")
+        predicates = self._predicates.named_any("mRID")
         return values_block("?p", predicates) if predicates else ""
 
     # ======================================================

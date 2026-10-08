@@ -574,11 +574,6 @@ def test_an_extension_builds_an_object_of_an_eu_class(mixed):
 # ======================================================
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR D: the mRID lookup covers the default namespace only, "
-    "and a Network Code object states its mRID in cu:",
-)
 def test_a_network_code_object_is_found_by_its_mrid(mixed):
     repo, _ = mixed
 

@@ -106,11 +106,6 @@ def test_a_svedala_grid_object_is_still_found_by_its_mrid(svedala_repository):
     assert fresh.from_mRID(line.mRID).uri == line.uri
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR D: the mRID lookup covers the default namespace only, "
-    "and a Network Code object states its mRID in cu:",
-)
 def test_a_svedala_network_code_object_is_found_by_its_mrid(svedala_repository):
     contingency = svedala_repository.query(L.OrdinaryContingencys, namespace=NC).first()
     mrid, uri = contingency.mRID, contingency.uri

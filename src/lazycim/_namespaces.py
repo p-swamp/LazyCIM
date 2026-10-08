@@ -400,6 +400,18 @@ class NamespaceRegistry:
             return False
         return self._mode == "explicit" or self._discovered
 
+    def is_legacy(self) -> bool:
+        """Whether the repository runs as it did before namespaces were tracked.
+
+        True when no namespace is known: none named, and (once discovery has
+        run, which this triggers when it can still change the answer) none
+        declared by the store either. A repository with any namespace is not.
+        """
+        if self._infos:
+            return False
+        self._ensure()
+        return self.is_empty()
+
     def split(self, iri: str) -> tuple[str, str]:
         """Split an IRI into ``(namespace, local name)``.
 
