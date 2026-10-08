@@ -439,3 +439,206 @@ def test_a_single_node_sits_at_the_origin_on_the_grid():
     )
 
     assert auto_layout(graph, "grid")["a"] == (0.0, 0.0)
+
+
+# ======================================================
+# Exact geometry (found loose by mutation testing)
+# ======================================================
+
+
+def test_two_joined_nodes_sit_half_a_unit_either_side_of_the_origin():
+    layout = auto_layout(chain("a", "b"), "stress")
+
+    assert layout.positions == {"a": (-0.5, 0.0), "b": (0.5, 0.0)}
+
+
+def test_the_leaves_of_a_star_share_the_circle_equally():
+    layout = auto_layout(star("hub", "a", "b", "c", "d"), "radial", root="hub")
+
+    corner = math.sqrt(0.5)
+    assert layout["a"] == pytest.approx((corner, corner))
+    assert layout["b"] == pytest.approx((-corner, corner))
+    assert layout["c"] == pytest.approx((-corner, -corner))
+    assert layout["d"] == pytest.approx((corner, -corner))
+
+
+def test_a_subtree_with_more_leaves_gets_a_wider_sector():
+    graph = star("hub", "a", "b", deeper={"a": "a1"})
+    nodes = dict(graph.nodes)
+    nodes["a2"] = GridNode("a2", "a2", "topological_node", 20.0)
+    branches = dict(graph.branches)
+    branches["a-a2"] = GridBranch("a-a2", "", "line", "ACLineSegment", ("a", "a2"))
+    graph = GridGraph("topological_node", nodes, branches, {})
+
+    layout = auto_layout(graph, "radial", root="hub")
+
+    # a holds two of the three leaves: 240 degrees, centred on 120; b gets the rest.
+    def at(radius, degrees):
+        angle = math.radians(degrees)
+        return (radius * math.cos(angle), radius * math.sin(angle))
+
+    assert layout["a"] == pytest.approx(at(1, 120))
+    assert layout["b"] == pytest.approx(at(1, 300))
+    assert layout["a1"] == pytest.approx(at(2, 60))
+    assert layout["a2"] == pytest.approx((-2.0, 0.0), abs=1e-9)
+
+
+def test_the_default_root_is_the_node_at_the_higher_voltage():
+    nodes = {
+        "a": GridNode("a", "a", "topological_node", 100.0),
+        "b": GridNode("b", "b", "topological_node", 400.0),
+        "c": GridNode("c", "c", "topological_node", None),
+        "d": GridNode("d", "d", "topological_node", None),
+    }
+    branches = {
+        "ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b")),
+        "bc": GridBranch("bc", "", "line", "ACLineSegment", ("b", "c")),
+        "bd": GridBranch("bd", "", "line", "ACLineSegment", ("b", "d")),
+    }
+    graph = GridGraph("topological_node", nodes, branches, {})
+
+    assert auto_layout(graph, "radial")["b"] == (0.0, 0.0)
+
+
+def test_a_node_of_unknown_voltage_is_the_lowest_choice_for_the_root():
+    nodes = {
+        "a": GridNode("a", "a", "topological_node", None),
+        "b": GridNode("b", "b", "topological_node", 1.0),
+    }
+    graph = GridGraph(
+        "topological_node",
+        nodes,
+        {"ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b"))},
+        {},
+    )
+
+    assert auto_layout(graph, "radial")["b"] == (0.0, 0.0)
+
+
+def test_layered_rows_spread_over_the_width_of_the_busiest_row():
+    nodes = {
+        **{n: GridNode(n, n, "topological_node", 420.0) for n in ("t1", "t2", "t3")},
+        **{n: GridNode(n, n, "topological_node", 132.0) for n in ("b1", "b2")},
+    }
+    pairs = [("t1", "t2"), ("t2", "t3"), ("t1", "b1"), ("t3", "b2")]
+    branches = {
+        f"{a}{b}": GridBranch(f"{a}{b}", "", "line", "ACLineSegment", (a, b))
+        for a, b in pairs
+    }
+    graph = GridGraph("topological_node", nodes, branches, {})
+
+    layout = auto_layout(graph, "layered")
+
+    assert sorted(layout[n][0] for n in ("t1", "t2", "t3")) == [0.0, 1.0, 2.0]
+    assert sorted(layout[n][0] for n in ("b1", "b2")) == [0.0, 2.0]
+    assert {layout[n][1] for n in ("t1", "t2", "t3")} == {1.5}
+    assert {layout[n][1] for n in ("b1", "b2")} == {0.0}
+
+
+def test_a_lone_node_in_a_layered_row_sits_in_the_middle():
+    nodes = {
+        **{n: GridNode(n, n, "topological_node", 420.0) for n in ("t1", "t2", "t3")},
+        "b": GridNode("b", "b", "topological_node", 132.0),
+    }
+    pairs = [("t1", "t2"), ("t2", "t3"), ("t2", "b")]
+    branches = {
+        f"{a}{c}": GridBranch(f"{a}{c}", "", "line", "ACLineSegment", (a, c))
+        for a, c in pairs
+    }
+
+    layout = auto_layout(GridGraph("topological_node", nodes, branches, {}), "layered")
+
+    assert layout["b"][0] == 1.0
+
+
+def test_a_node_of_unknown_voltage_joins_the_first_of_its_neighbours_rows():
+    nodes = {
+        "a": GridNode("a", "a", "topological_node", 420.0),
+        "b": GridNode("b", "b", "topological_node", None),
+        "c": GridNode("c", "c", "topological_node", 132.0),
+    }
+    branches = {
+        "ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b")),
+        "bc": GridBranch("bc", "", "line", "ACLineSegment", ("b", "c")),
+    }
+
+    layout = auto_layout(GridGraph("topological_node", nodes, branches, {}), "layered")
+
+    assert layout["b"][1] == layout["a"][1] != layout["c"][1]
+
+
+def test_islands_are_set_side_by_side_with_a_gap_and_a_common_middle():
+    left = chain("a", "b", "c")
+    right = chain("x", "y")
+    graph = GridGraph(
+        "topological_node",
+        {**left.nodes, **right.nodes},
+        {**left.branches, **right.branches},
+        {},
+    )
+
+    layout = auto_layout(graph, "stress")
+
+    def middle(ids):
+        ys = [layout[n][1] for n in ids]
+        return (min(ys) + max(ys)) / 2
+
+    right_edge = max(layout[n][0] for n in "abc")
+    assert min(layout[n][0] for n in "xy") == pytest.approx(right_edge + 1.5)
+    assert middle("xy") == pytest.approx(middle("abc"))
+
+
+def test_an_island_nothing_is_placed_in_is_scaled_to_the_given_layouts_unit():
+    left = chain("a", "b")
+    right = chain("x", "y", "z")
+    graph = GridGraph(
+        "topological_node",
+        {**left.nodes, **right.nodes},
+        {**left.branches, **right.branches},
+        {},
+    )
+    given = Layout({"a": (0, 0), "b": (4, 0)})  # branches are 4 long
+
+    done = complete_layout(graph, given)
+
+    assert min(done[n][0] for n in "xyz") == pytest.approx(4.0 + 1.5 * 4.0)
+    assert abs(done["z"][0] - done["x"][0]) == pytest.approx(
+        8.0, rel=0.05
+    )  # two hops of 4
+
+
+def test_auto_means_whatever_choose_method_says(small_grid):
+    tree = star("hub", "a", "b", "c", "d")
+
+    assert auto_layout(tree).positions == auto_layout(tree, "radial").positions
+    assert (
+        auto_layout(small_grid).positions == auto_layout(small_grid, "stress").positions
+    )
+
+
+def test_completing_nothing_uses_the_method_the_seed_and_keeps_the_coordinate_system():
+    tree = star("hub", "a", "b", "c", "d")
+    empty = Layout(coordinate_system="geographic")
+
+    done = complete_layout(tree, empty, method="radial", seed=3)
+
+    assert done.positions == auto_layout(tree, "radial", seed=3).positions
+    assert done.coordinate_system == "geographic"
+
+
+def test_completing_keeps_the_waypoints_of_branches_in_the_graph(small_grid):
+    given = Layout({"A": (0, 0)}, waypoints={"AB": [(1.0, 1.0)], "ghost": [(2.0, 2.0)]})
+
+    done = complete_layout(small_grid, given)
+
+    assert done.waypoints == {"AB": [(1.0, 1.0)]}
+    empty = Layout(waypoints={"AB": [(1.0, 1.0)]})
+    assert complete_layout(small_grid, empty).waypoints == {"AB": [(1.0, 1.0)]}
+
+
+def test_completing_keeps_the_coordinate_system_it_was_given(small_grid):
+    done = complete_layout(
+        small_grid, Layout({"A": (0, 0)}, coordinate_system="diagram")
+    )
+
+    assert done.coordinate_system == "diagram"
