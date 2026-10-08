@@ -31,6 +31,7 @@ from lazycim.changes import ChangeStatus
 from lazycim.constants import (
     DEFAULT_BATCH_SIZE,
     RDF_TYPE,
+    XSD_TYPE_MAP,
 )
 from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
 from lazycim.export import (
@@ -742,6 +743,7 @@ class CIMRepository:
         ontology_field_names = frozenset(schema)
         if ontology_field_names - {"mRID"}:
             self._warn_if_no_namespace(class_name)
+        self._keep_strings(values, terms or {})
         for field_name, value in values.items():
             if field_name not in schema:
                 schema[field_name] = self._infer_python_type(value)
@@ -772,6 +774,35 @@ class CIMRepository:
         obj._terms = dict(terms or {})
         logger.trace("Materialized {} as {}", uri, class_name)
         return obj
+
+    def _keep_strings(
+        self, values: dict[str, Any], terms: dict[str, tuple[Term, ...]]
+    ) -> None:
+        """Undo, in `values`, the reading of a string as a number.
+
+        A plain literal carries no datatype, so reading it takes a guess from
+        its look: ``"007"`` is a number. Where the ontology says the field's
+        range is ``xsd:string`` the guess is wrong, and the stored text is the
+        value. The range is the one read with the class's own ontology, so this
+        costs no query.
+        """
+        for predicate, stored in terms.items():
+            if XSD_TYPE_MAP.get(self._ontology.declared_range(predicate)) is not str:
+                continue
+            name = property_name(predicate)
+            guessed = values.get(name)
+            if not isinstance(guessed, (bool, int, float)):
+                continue
+            for term in stored:
+                if (
+                    not term.is_reference
+                    and term.datatype is None
+                    and not term.lang
+                    and type(guessed) is type(decode(term))
+                    and decode(term) == guessed
+                ):
+                    values[name] = term.value
+                    break
 
     def _class_iri_for(self, reference: str | None) -> str | None:
         """The IRI of the class a reference names, or None when there is none.
@@ -1435,15 +1466,17 @@ class CIMRepository:
         )
 
     @staticmethod
-    def _stored_terms_of(stored: Sequence[Term], value: Any) -> list[Term]:
-        """The stored terms that read as `value`."""
+    def _stored_terms_of(
+        stored: Sequence[Term], value: Any, range_uri: str | None = None
+    ) -> list[Term]:
+        """The stored terms that read as `value`, given the range of their predicate."""
         if isinstance(value, (DynamicCIMObject, LazyObject)):
             return [t for t in stored if t.is_reference and t.value == value.uri]
 
         def reads_as(term: Term) -> bool:
             if term.is_reference:
                 return term.value == value
-            decoded = decode(term)
+            decoded = decode(term, range_uri)
             # True == 1 in Python, but they are different stored values.
             return decoded == value and isinstance(decoded, bool) == isinstance(
                 value, bool
@@ -1533,7 +1566,11 @@ class CIMRepository:
         # object was not read from the store is there nothing to go by.
         stored = obj._terms.get(predicate, ())
         removed = (
-            self._stored_terms_of(stored, old_value) if old_value is not None else []
+            self._stored_terms_of(
+                stored, old_value, self._ontology.declared_range(predicate)
+            )
+            if old_value is not None
+            else []
         )
 
         operations: list[tuple[str, tuple]] = []
