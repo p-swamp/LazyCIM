@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, PrivateAttr, create_model
 
+from lazycim._names import local_name
 from lazycim._rdf import Term
 from lazycim.cache import NO_EXPIRY, TOMBSTONE, FieldTTLs, ObjectDeletedError
 from lazycim.lazy import LazyObject
@@ -92,6 +93,12 @@ class DynamicCIMObject(BaseModel):
     # in which case creation/modification is not restricted (backwards compatible).
     _ontology_fields: ClassVar[frozenset[str]] = frozenset()
 
+    # The class this model stands for, as an IRI. Models are told apart by it,
+    # since ``cim:Equipment`` and ``cu:Equipment`` share a local name (and so
+    # the model's ``__name__``) but not their fields. None for a model built
+    # from a bare name.
+    _class_iri: ClassVar[str | None] = None
+
     # Which resource this object is, and the repository tracking its changes.
     # Private attributes are set up by both __init__ and model_validate.
     _repo: CIMRepository | None = PrivateAttr(default=None)
@@ -169,6 +176,10 @@ class DynamicCIMObject(BaseModel):
     def uri(self) -> str | None:
         """Return the RDF URI of this CIM entity."""
         return self._uri
+
+    def _type_iri(self) -> str | None:
+        """The IRI of this object's class: the type it was read or created with."""
+        return self._rdf_type or type(self)._class_iri
 
     @property
     def repo(self) -> CIMRepository | None:
@@ -258,23 +269,47 @@ class DynamicCIMObject(BaseModel):
         return f"{self.__class__.__name__}(mRID={identifier!r})"
 
 
+class _ByClass(dict):
+    """A cache keyed by class IRI that also answers to a unique local name.
+
+    ``cache["ACLineSegment"]`` finds the model of the one ``ACLineSegment``
+    there is, so code that names a class by its local name keeps working. When
+    two classes share the name, the name alone is not an answer: it is a
+    KeyError, not a guess.
+    """
+
+    def __missing__(self, key: str) -> Any:
+        matches = [known for known in self if local_name(known) == key]
+        if len(matches) == 1:
+            return self[matches[0]]
+        if matches:
+            raise KeyError(
+                f"{key!r} names more than one class: {', '.join(sorted(matches))}"
+            )
+        raise KeyError(key)
+
+
 class DynamicModelFactory:
     """Factory creating and caching dynamic Pydantic models for CIM classes.
 
     As instances are loaded, discovered fields expand the model dynamically so that
     instances conform to type schemas while handling incomplete ontology definitions.
+
+    Everything is keyed by class IRI where one is known, and by the bare class
+    name otherwise. A model's ``__name__`` is always the local name.
     """
 
     def __init__(self) -> None:
-        self.cache: dict[str, type[DynamicCIMObject]] = {}
-        self.known_fields: dict[str, dict[str, type]] = {}
-        self.ontology_fields: dict[str, frozenset[str]] = {}
-        self.ontology_only_field_names: dict[str, set[str]] = {}
+        self.cache: dict[str, type[DynamicCIMObject]] = _ByClass()
+        self.known_fields: dict[str, dict[str, type]] = _ByClass()
+        self.ontology_fields: dict[str, frozenset[str]] = _ByClass()
+        self.ontology_only_field_names: dict[str, set[str]] = _ByClass()
 
     def get_or_create_ontology_only(
         self,
         class_name: str,
         ontology_fields: dict[str, type],
+        class_iri: str | None = None,
     ) -> type[DynamicCIMObject]:
         """Get/create the model for `class_name`, stamping its strict ontology fields.
 
@@ -283,28 +318,36 @@ class DynamicModelFactory:
         creation/modification can be validated strictly against the ontology.
         """
         model = self.get_or_create(
-            class_name, ontology_fields, ontology_field_names=frozenset(ontology_fields)
+            class_name,
+            ontology_fields,
+            ontology_field_names=frozenset(ontology_fields),
+            class_iri=class_iri,
         )
-        self.stamp_ontology_fields(class_name, ontology_fields)
+        self.stamp_ontology_fields(class_name, ontology_fields, class_iri)
         return model
 
     def stamp_ontology_fields(
-        self, class_name: str, field_names: Iterable[str]
+        self,
+        class_name: str,
+        field_names: Iterable[str],
+        class_iri: str | None = None,
     ) -> None:
         """Record the fields the ontology declares for `class_name`, plus mRID.
 
         Creation and modification are validated against exactly these, so they
         must never include a field that was only discovered in the data.
         """
+        key = class_iri or class_name
         fields = frozenset(field_names) | {"mRID"}
-        self.ontology_fields[class_name] = fields
-        self.cache[class_name]._ontology_fields = fields
+        self.ontology_fields[key] = fields
+        self.cache[key]._ontology_fields = fields
 
     def get_or_create(
         self,
         class_name: str,
         fields: dict[str, type],
         ontology_field_names: frozenset[str] | None = None,
+        class_iri: str | None = None,
     ) -> type[DynamicCIMObject]:
         """Get an existing Pydantic model for `class_name` or create/augment one.
 
@@ -319,14 +362,18 @@ class DynamicModelFactory:
             (RDFS domain/range), as opposed to raw graph-value discovery. These
             fields are never retyped once known, unlike discovered fields which
             may be safely widened from `int` to `float`.
+        class_iri : str | None
+            The class's IRI. Two classes with one local name in different
+            namespaces get a model each when it is given.
 
         Returns
         -------
         type[DynamicCIMObject]
             The generated Pydantic model class.
         """
-        known = self.known_fields.setdefault(class_name, {})
-        ontology_only = self.ontology_only_field_names.setdefault(class_name, set())
+        key = class_iri or class_name
+        known = self.known_fields.setdefault(key, {})
+        ontology_only = self.ontology_only_field_names.setdefault(key, set())
         ontology_only.update(ontology_field_names or ())
 
         added = {name: kind for name, kind in fields.items() if name not in known}
@@ -337,8 +384,8 @@ class DynamicModelFactory:
             for name, kind in fields.items()
             if known.get(name) is int and kind is float and name not in ontology_only
         }
-        if class_name in self.cache and not added and not widened:
-            return self.cache[class_name]
+        if key in self.cache and not added and not widened:
+            return self.cache[key]
 
         discovered = sorted(
             name
@@ -360,6 +407,7 @@ class DynamicModelFactory:
             __base__=DynamicCIMObject,
             **{name: (kind | None, None) for name, kind in known.items()},
         )
-        self.cache[class_name] = model
+        model._class_iri = class_iri
+        self.cache[key] = model
         logger.trace("Built model {} with fields {}", class_name, sorted(known))
         return model

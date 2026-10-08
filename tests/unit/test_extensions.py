@@ -574,10 +574,10 @@ def test_registration_records_what_was_registered(repo) -> None:
     repo.extend(L.Terminals, accepts_filters=True, stream=_noop)
 
     by_class = repo._extensions._by_class
-    assert by_class["AnalogValue"]["historic"] == _Extension(
+    assert by_class[(None, "AnalogValue")]["historic"] == _Extension(
         "historic", _noop, "AnalogValue", False
     )
-    assert by_class["Terminal"]["stream"] == _Extension(
+    assert by_class[(None, "Terminal")]["stream"] == _Extension(
         "stream", _noop, "Terminal", True
     )
 
@@ -604,7 +604,7 @@ def test_lookup_resolves_each_class_and_name_on_its_own(repo) -> None:
 
 
 def test_lookup_without_a_namespace_matches_the_exact_class(repo) -> None:
-    bare = CIMRepository(repo.db)
+    bare = CIMRepository(repo.db, namespace_mode="explicit")
     bare.extend(L.AnalogValues, historic=_noop)
 
     assert bare._extensions.lookup("AnalogValue", "historic").fn is _noop
@@ -650,7 +650,8 @@ def test_reserved_names_are_the_public_names_of_both_collection_types() -> None:
 
 
 def test_new_needs_a_namespace(repo) -> None:
-    ctx = CollectionContext(CIMRepository(repo.db), "AnalogValue", None, None)
+    bare = CIMRepository(repo.db, namespace_mode="explicit")
+    ctx = CollectionContext(bare, "AnalogValue", None, None)
 
     with pytest.raises(ValueError) as error:
         ctx.new()
@@ -834,11 +835,11 @@ def test_range_class_does_not_consult_the_ontology_without_a_class_or_namespace(
     def fail(*_):
         raise AssertionError("the ontology was consulted")
 
-    monkeypatch.setattr(repo._ontology, "ontology_schema", fail)
+    monkeypatch.setattr(repo._ontology, "ontology_schema_for", fail)
 
     assert _range_class(repo, None, "Terminal") is None
     assert _range_class(repo, "", "Terminal") is None
-    bare = CIMRepository(repo.db)
+    bare = CIMRepository(repo.db, namespace_mode="explicit")
     bare._ontology = repo._ontology
     assert _range_class(bare, "Analog", "Terminal") is None
 
@@ -848,7 +849,8 @@ def test_range_class_is_none_without_a_class_range(repo) -> None:
     assert _range_class(repo, "Analog", "nothing") is None  # undeclared
     assert _range_class(repo, None, "Terminal") is None
     assert _range_class(repo, "", "Terminal") is None
-    assert _range_class(CIMRepository(repo.db), "Analog", "Terminal") is None
+    bare = CIMRepository(repo.db, namespace_mode="explicit")
+    assert _range_class(bare, "Analog", "Terminal") is None
 
 
 # ======================================================

@@ -747,16 +747,18 @@ class CIMRepository:
                 schema[field_name] = self._infer_python_type(value)
 
         model_cls = self.models.get_or_create(
-            class_name, schema, ontology_field_names=ontology_field_names
+            class_name,
+            schema,
+            ontology_field_names=ontology_field_names,
+            class_iri=rdf_type,
         )
         # The fields are the class's own, in its own namespace: a Network Code
         # object is not described by the default one.
         if self.default_namespace and rdf_type:
             self.models.stamp_ontology_fields(
                 class_name,
-                self._ontology.ontology_schema(
-                    class_name, self._namespace_of(rdf_type, class_name)
-                ),
+                self._ontology.ontology_schema_for(rdf_type),
+                class_iri=rdf_type,
             )
 
         obj = model_cls.model_validate(values)
@@ -767,11 +769,34 @@ class CIMRepository:
         logger.trace("Materialized {} as {}", uri, class_name)
         return obj
 
-    def _namespace_of(self, rdf_type: str | None, class_name: str) -> str | None:
-        """The namespace ``rdf_type`` names ``class_name`` in; else the default."""
-        if rdf_type and rdf_type.endswith(class_name):
-            return rdf_type[: -len(class_name)]
-        return self.default_namespace
+    def _class_iri_for(self, reference: str | None) -> str | None:
+        """The IRI of the class a reference names, or None when there is none.
+
+        A full IRI and a qualified ``eu:BoundaryPoint`` name their class. A
+        local name is settled by the namespace registry among the namespaces
+        that declare a class of that name, with the default namespace as the
+        pick when it is one of them (and, as before namespaces were tracked,
+        when none of them is).
+
+        Raises
+        ------
+        KeyError
+            For a qualified name with a prefix no namespace has.
+        AmbiguousNameError
+            When several namespaces declare it and ``ambiguity="strict"``.
+        """
+        if not reference:
+            return None
+        qualified = self._registry.expand(reference)
+        if qualified is not None:
+            return qualified
+        legacy = (
+            f"{self.default_namespace}{reference}" if self.default_namespace else None
+        )
+        candidates = self._registry.classes_named(reference)
+        if not candidates:
+            return legacy
+        return self._registry.choose(reference, candidates, legacy_pick=legacy)
 
     def _warn_if_no_namespace(self, class_name: str) -> None:
         """Warn, once, that the ontology was found but cannot be stamped.
@@ -1391,10 +1416,8 @@ class CIMRepository:
         self, uri: str, obj: DynamicCIMObject
     ) -> list[tuple[str, tuple]]:
         """Return the additions that persist a newly created object."""
-        class_name = type(obj).__name__
-        rdf_type = obj._rdf_type or f"{self.default_namespace}{class_name}"
-        namespace = rdf_type[: -len(class_name)]
-        ontology = self._ontology.ontology_schema(class_name, namespace)
+        rdf_type = obj._type_iri() or f"{self.default_namespace}{type(obj).__name__}"
+        ontology = self._ontology.ontology_schema_for(rdf_type)
 
         operations: list[tuple[str, tuple]] = [("add", (uri, RDF_TYPE, rdf_type))]
         obj._rdf_type = rdf_type
@@ -1433,9 +1456,8 @@ class CIMRepository:
         obj = self.object_cache.get(uri)
         if obj is None or self.default_namespace is None:
             return []
-        class_name = type(obj).__name__
-        namespace = self._namespace_of(obj._rdf_type, class_name)
-        ontology = self._ontology.ontology_schema(class_name, namespace)
+        rdf_type = obj._type_iri() or f"{self.default_namespace}{type(obj).__name__}"
+        ontology = self._ontology.ontology_schema_for(rdf_type)
         if field_name not in ontology:
             return []
         _field_type, predicate = ontology[field_name]
