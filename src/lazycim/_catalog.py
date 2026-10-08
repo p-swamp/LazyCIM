@@ -91,6 +91,8 @@ class _Index:
     everywhere: NamespacePredicates
     #: Type IRI -> the predicates its subjects state.
     used_on: dict[str, frozenset[str]]
+    #: Local class name -> the type IRIs the data states with it.
+    types: dict[str, tuple[str, ...]]
     #: Namespace -> the distinct local names the data states in it.
     names: dict[str, frozenset[str]]
 
@@ -162,6 +164,10 @@ class PredicateCatalog:
         """The predicates stated by subjects typed `class_iri`; empty if none are."""
         return self._read().used_on.get(class_iri, frozenset())
 
+    def types_named(self, local: str) -> tuple[str, ...]:
+        """The types the data states whose local name is `local`, in any namespace."""
+        return self._read().types.get(local, ())
+
     def data_namespaces(self) -> dict[str, frozenset[str]]:
         """Each namespace the data states, with the distinct names it states in it.
 
@@ -213,6 +219,9 @@ class PredicateCatalog:
         for iri in {t for _p, t in self._pairs if t is not None} | self._values:
             namespace, local = self._split(iri)
             names[namespace].add(local)
+        typed: defaultdict[str, set[str]] = defaultdict(set)
+        for subject_type in {t for _p, t in self._pairs if t is not None}:
+            typed[self._split(subject_type)[1]].add(subject_type)
         return _Index(
             {
                 namespace: NamespacePredicates.from_uris(namespace, uris)
@@ -220,6 +229,7 @@ class PredicateCatalog:
             },
             NamespacePredicates.from_any(predicates, self._split),
             {iri: frozenset(found) for iri, found in used_on.items()},
+            _sorted_values(typed),
             {namespace: frozenset(found) for namespace, found in names.items()},
         )
 

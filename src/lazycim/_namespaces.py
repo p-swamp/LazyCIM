@@ -412,6 +412,17 @@ class NamespaceRegistry:
         self._ensure()
         return self.is_empty()
 
+    def has_ontology(self) -> bool:
+        """Whether the store's RDFS declares names in any namespace."""
+        self._ensure()
+        return any(info.is_ontology for info in self._infos.values())
+
+    def warn_once(
+        self, key: tuple[str, tuple[str, ...]], message: str, category: type[Warning]
+    ) -> None:
+        """Warn at the caller's code, once per `key`."""
+        self._warn_once(key, message, category)
+
     def split(self, iri: str) -> tuple[str, str]:
         """Split an IRI into ``(namespace, local name)``.
 

@@ -62,9 +62,11 @@ def triples_of(store, subject: str) -> set[tuple[str, object]]:
 # ======================================================
 # Golden query text: the root pattern and the collection hop
 #
-# Captured before anything moves, with ACLineSegment as the root: its
-# collection hop finds no `Terminal.ACLineSegment` predicate in the catalog,
-# so it is the one that falls back to matching local names.
+# Captured before anything moved, with ACLineSegment as the root: its
+# collection hop found no `Terminal.ACLineSegment` predicate in the catalog,
+# so it fell back to matching local names. A hop now binds the predicate whose
+# range is the class it comes from (`Terminal.ConductingEquipment` for a line),
+# and the type of the members the data states, in whatever namespace.
 # ======================================================
 
 ABBREVIATIONS = {
@@ -86,8 +88,7 @@ UNNAMESPACED_ROOT = (
     '|| STRENDS(STR(?root_type_1), "/ACLineSegment") )'
 )
 TERMINALS_HOP = (
-    '?node_1 a ?type_3 . ?node_1 ?predicate_2 ?root . FILTER(STRENDS(STR(?type_3), "Terminal")) '
-    'FILTER(CONTAINS(STR(?predicate_2), "Terminal."))'
+    "?node_1 a <cim:Terminal> . ?node_1 <cim:Terminal.ConductingEquipment> ?root ."
 )
 
 
@@ -103,7 +104,7 @@ def test_the_root_pattern_without_a_namespace_matches_the_local_name():
     assert plan_text(repo.query(L.ACLineSegments)) == UNNAMESPACED_ROOT
 
 
-def test_a_collection_hop_from_a_line_matches_terminals_by_name(mixed):
+def test_a_collection_hop_from_a_line_binds_the_link_whose_range_is_the_line(mixed):
     repo, _ = mixed
 
     assert (
@@ -118,12 +119,15 @@ def test_a_two_hop_path_from_a_line_binds_the_second_hop_by_predicate(mixed):
         F.Terminals.ConductingEquipment.name == "x"
     )
 
+    # The second hop is narrowed to what the data states on a Terminal: not
+    # ACDCTerminal.ConductingEquipment as well. What `name` means on the
+    # equipment it reaches is not known, so every namespace's name is tried.
     assert plan_text(query) == (
         f"{ROOT} {TERMINALS_HOP} "
-        "VALUES ?predicate_5 { <cim:ACDCTerminal.ConductingEquipment> "
-        "<cim:Terminal.ConductingEquipment> } ?node_1 ?predicate_5 ?node_4 . "
-        "VALUES ?property_6 { <cim:IdentifiedObject.name> <cim:Terminal.name> } "
-        '?node_4 ?property_6 ?value_7 . FILTER(?value_7 = "x")'
+        "?node_1 <cim:Terminal.ConductingEquipment> ?node_3 . "
+        "VALUES ?property_5 { <cim:IdentifiedObject.name> <cim:Terminal.name> "
+        f"<{CU}IdentifiedObject.name> }} "
+        '?node_3 ?property_5 ?value_6 . FILTER(?value_6 = "x")'
     )
 
 
@@ -134,36 +138,37 @@ def test_a_filter_after_a_collection_hop_binds_every_name_predicate(mixed):
 
     assert plan_text(query) == (
         f"{ROOT} {TERMINALS_HOP} "
-        "VALUES ?property_4 { <cim:IdentifiedObject.name> <cim:Terminal.name> } "
-        '?node_1 ?property_4 ?value_5 . FILTER(?value_5 = "x")'
+        "VALUES ?property_3 { <cim:IdentifiedObject.name> <cim:Terminal.name> } "
+        '?node_1 ?property_3 ?value_4 . FILTER(?value_4 = "x")'
     )
 
 
-def test_two_collection_hops_in_a_row_each_match_by_name(mixed):
+def test_two_collection_hops_in_a_row_each_bind_their_own_namespace(mixed):
+    """The first hop is in ``eu:``, the second in ``cim:``; neither is the root's."""
     repo, _ = mixed
 
     query = repo.query(L.ConnectivityNodes).BoundaryPoints.Terminals
 
     assert plan_text(query) == (
         "?root <rdf:type> <cim:ConnectivityNode> . "
-        "?node_1 a ?type_3 . ?node_1 ?predicate_2 ?root . "
-        'FILTER(STRENDS(STR(?type_3), "BoundaryPoint")) '
-        'FILTER(CONTAINS(STR(?predicate_2), "BoundaryPoint.")) '
-        "?node_4 a ?type_6 . ?node_4 ?predicate_5 ?node_1 . "
-        'FILTER(STRENDS(STR(?type_6), "Terminal")) '
-        'FILTER(CONTAINS(STR(?predicate_5), "Terminal."))'
+        f"?node_1 a <{EU}BoundaryPoint> . "
+        f"?node_1 <{EU}BoundaryPoint.ConnectivityNode> ?root . "
+        "?node_3 a <cim:Terminal> . "
+        "VALUES ?predicate_4 { <cim:Terminal.ConductingEquipment> <cim:Terminal.name> } "
+        "?node_3 ?predicate_4 ?node_1 ."
     )
 
 
-def test_a_field_named_in_no_namespace_of_the_default_matches_by_suffix(mixed):
-    """``shortName`` is stated in ``eu:``, which the ``cim:`` catalog does not list."""
+def test_a_field_of_another_namespace_binds_every_namespace_that_states_it(mixed):
+    """``shortName`` is stated in ``eu:`` and under Nordic44's IRI for it."""
     repo, _ = mixed
 
     query = repo.query(L.ACLineSegments).where(F.shortName == "L1")
 
     assert plan_text(query) == (
-        f"{ROOT} ?root ?property_1 ?value_2 . "
-        'FILTER(STRENDS(STR(?property_1), ".shortName")) FILTER(?value_2 = "L1")'
+        f"{ROOT} VALUES ?property_1 {{ <{EU}IdentifiedObject.shortName> "
+        f"<{EU_DATA}IdentifiedObject.shortName> }} "
+        '?root ?property_1 ?value_2 . FILTER(?value_2 = "L1")'
     )
 
 
@@ -580,11 +585,6 @@ def test_a_network_code_object_is_found_by_its_mrid(mixed):
     assert repo.from_mRID("CE-1").uri == CONTINGENCY_EQUIPMENT
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR D: a collection is matched by the end of its class "
-    "name, so ACDCTerminal is taken for Terminal",
-)
 def test_a_collection_hop_excludes_the_terminals_parent_class(mixed):
     repo, _ = mixed
 
@@ -593,11 +593,6 @@ def test_a_collection_hop_excludes_the_terminals_parent_class(mixed):
     assert [t.mRID for t in terminals.all()] == ["TERM-1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR D: the catalog lists the default namespace's "
-    "predicates only, so a field of eu: is matched by its suffix",
-)
 def test_a_filter_binds_the_predicates_of_every_namespace(mixed):
     repo, _ = mixed
 
