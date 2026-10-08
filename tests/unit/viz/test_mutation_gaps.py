@@ -23,7 +23,7 @@ from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.layout.auto import auto_layout
 from lazycim.viz.scene import Text
-from lazycim.viz.topology import build_topology_scene
+from lazycim.viz.topology import _along, _hull, _unit, build_topology_scene
 
 BOX = (10.0, 10.0, 20.0, 20.0)
 
@@ -479,3 +479,62 @@ def test_a_copy_keeps_the_coordinate_system_and_does_not_share_waypoints():
 
     assert clone.coordinate_system == "geographic"
     assert layout.waypoints["e"] == [(1.0, 1.0)]
+
+
+# ======================================================
+# Geometry helpers of the topology builder
+# ======================================================
+
+
+def test_the_middle_of_a_polyline_is_halfway_along_its_length():
+    point, angle, index = _along([(0.0, 0.0), (2.0, 0.0), (2.0, 8.0)])
+
+    assert (point, angle, index) == ((2.0, 3.0), 90.0, 1)
+
+
+def test_the_middle_of_a_two_point_line_and_its_direction():
+    point, angle, index = _along([(0.0, 0.0), (10.0, 10.0)])
+
+    assert point == pytest.approx((5.0, 5.0))
+    assert angle == pytest.approx(45.0)
+    assert index == 0
+
+
+def test_a_fraction_other_than_half_is_honoured():
+    point, _, _ = _along([(0.0, 0.0), (10.0, 0.0)], 0.25)
+
+    assert point == (2.5, 0.0)
+
+
+def test_a_zero_length_polyline_has_its_point_as_its_middle():
+    point, _, index = _along([(3.0, 4.0), (3.0, 4.0)])
+
+    assert point == (3.0, 4.0) and index == 0
+
+
+def test_the_direction_between_two_points_is_a_unit_vector():
+    assert _unit((0.0, 0.0), (3.0, 4.0)) == pytest.approx((0.6, 0.8))
+    assert _unit((1.0, 1.0), (1.0, -1.0)) == pytest.approx((0.0, -1.0))
+    assert _unit((2.0, 2.0), (2.0, 2.0)) == (0.0, 0.0)
+
+
+def test_the_hull_of_a_square_with_a_point_inside_is_the_square():
+    points = [(0, 0), (4, 0), (4, 4), (0, 4), (2, 2), (1, 3)]
+
+    assert sorted(_hull(points)) == [(0, 0), (0, 4), (4, 0), (4, 4)]
+
+
+def test_the_hull_runs_counter_clockwise_and_leaves_out_collinear_points():
+    hull = _hull([(0, 0), (2, 0), (4, 0), (4, 4), (0, 4)])
+
+    assert hull == [(0, 0), (4, 0), (4, 4), (0, 4)]
+
+
+def test_the_hull_of_fewer_than_three_points_is_those_points():
+    assert _hull([(1, 1)]) == [(1, 1)]
+    assert _hull([(2, 2), (1, 1)]) == [(1, 1), (2, 2)]
+    assert _hull([(1, 1), (1, 1)]) == [(1, 1)]
+
+
+def test_the_hull_of_a_triangle_is_all_three_corners():
+    assert sorted(_hull([(0, 0), (6, 0), (3, 5)])) == [(0, 0), (3, 5), (6, 0)]

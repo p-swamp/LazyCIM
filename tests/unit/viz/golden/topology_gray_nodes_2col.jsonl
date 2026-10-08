@@ -1,0 +1,26 @@
+{"width": 515.62, "height": 365.96}
+{"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#1a1a1a", "id": "A", "kind": "node", "position": [61.41, 338.16], "shape": "o", "size": 6.0, "type": "Marker", "z": 3.0}
+{"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#1a1a1a", "id": "B", "kind": "node", "position": [454.22, 338.16], "shape": "o", "size": 6.0, "type": "Marker", "z": 3.0}
+{"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#1a1a1a", "id": "C", "kind": "node", "position": [257.81, 338.16], "shape": "o", "size": 6.0, "type": "Marker", "z": 3.0}
+{"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#666666", "id": "D", "kind": "node", "position": [257.81, 190.85], "shape": "^", "size": 6.0, "type": "Marker", "z": 3.0}
+{"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#666666", "id": "E", "kind": "node", "position": [257.81, 43.55], "shape": "^", "size": 6.0, "type": "Marker", "z": 3.0}
+{"alpha": 1.0, "color": "#1a1a1a", "dashes": null, "id": "AB", "kind": "branch", "points": [[61.41, 338.16], [454.22, 338.16]], "type": "Polyline", "width": 1.6, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "dashes": null, "id": "BC", "kind": "branch", "points": [[454.22, 338.16], [257.81, 338.16]], "type": "Polyline", "width": 1.6, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "dashes": null, "id": "CA", "kind": "branch", "points": [[257.81, 338.16], [61.41, 338.16]], "type": "Polyline", "width": 1.6, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "dashes": null, "id": "T1", "kind": "branch", "points": [[257.81, 338.16], [257.81, 264.51]], "type": "Polyline", "width": 1.6, "z": 1.0}
+{"alpha": 1.0, "color": "#666666", "dashes": [1.2, 1.6], "id": "T1", "kind": "branch", "points": [[257.81, 264.51], [257.81, 190.85]], "type": "Polyline", "width": 1.0, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T1", "kind": "branch_symbol", "position": [257.81, 264.51], "rotation": -90.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#666666", "dashes": [1.2, 1.6], "id": "DE", "kind": "branch", "points": [[257.81, 190.85], [257.81, 43.55]], "type": "Polyline", "width": 1.0, "z": 1.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "C", "kind": "label", "position": [257.81, 347.46], "size": 8.0, "text": "C", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "A", "kind": "label", "position": [61.41, 347.46], "size": 8.0, "text": "A", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "B", "kind": "label", "position": [461.12, 338.16], "size": 8.0, "text": "B", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "D", "kind": "label", "position": [264.71, 190.85], "size": 8.0, "text": "D", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "E", "kind": "label", "position": [264.71, 43.55], "size": 8.0, "text": "E", "type": "Text", "va": "center", "z": 5.0}
+{"alpha": 1.0, "color": "#1a1a1a", "dashes": null, "id": null, "kind": "legend", "points": [[6.0, 12.38], [22.0, 12.38]], "type": "Polyline", "width": 1.6, "z": 1.0}
+{"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#1a1a1a", "id": null, "kind": "legend", "position": [14.0, 12.38], "shape": "o", "size": 4.8, "type": "Marker", "z": 3.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "left", "halo": false, "id": null, "kind": "legend", "position": [25.0, 12.38], "size": 7.5, "text": "420 kV", "type": "Text", "va": "center", "z": 5.0}
+{"alpha": 1.0, "color": "#666666", "dashes": [1.2, 1.6], "id": null, "kind": "legend", "points": [[61.0, 12.38], [77.0, 12.38]], "type": "Polyline", "width": 1.0, "z": 1.0}
+{"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#666666", "id": null, "kind": "legend", "position": [69.0, 12.38], "shape": "^", "size": 4.8, "type": "Marker", "z": 3.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "left", "halo": false, "id": null, "kind": "legend", "position": [80.0, 12.38], "size": 7.5, "text": "132 kV", "type": "Text", "va": "center", "z": 5.0}
+{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": null, "kind": "legend", "position": [124.0, 12.38], "rotation": 0.0, "size": 11.25, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "left", "halo": false, "id": null, "kind": "legend", "position": [135.0, 12.38], "size": 7.5, "text": "Transformer", "type": "Text", "va": "center", "z": 5.0}

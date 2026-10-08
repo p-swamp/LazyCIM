@@ -18,8 +18,11 @@ from pathlib import Path
 import pytest
 
 from lazycim.viz import overlay
+from lazycim.viz.layout import Layout
+from lazycim.viz.overlay import FlowArrows
 from lazycim.viz.scene import Scene
 from lazycim.viz.sld.builder import build_sld_scene
+from lazycim.viz.topology import build_topology_scene
 
 from .kundur import kundur_graph, kundur_layout
 
@@ -89,3 +92,66 @@ def test_a_dump_is_stable_text():
     assert dump(scene) == dump(scene)
     assert "\r" not in dump(scene)
     assert dump(scene).endswith("\n")
+
+
+# ======================================================
+# The topology drawing
+# ======================================================
+
+TOPOLOGY_POSITIONS = {
+    "A": (0.0, 3.0),
+    "B": (4.0, 3.0),
+    "C": (2.0, 3.0),
+    "D": (2.0, 1.5),
+    "E": (2.0, 0.0),
+}
+
+
+def test_the_plain_topology_drawing_is_unchanged(small_grid):
+    graph = small_grid.subgraph(set(TOPOLOGY_POSITIONS))
+
+    scene = build_topology_scene(
+        graph, Layout(TOPOLOGY_POSITIONS), style="ieee_1col", title="Plain"
+    )
+
+    check("topology_plain_1col", scene)
+
+
+def test_the_topology_drawing_with_every_overlay_is_unchanged(small_grid):
+    graph = small_grid.subgraph(set(TOPOLOGY_POSITIONS))
+
+    scene = build_topology_scene(
+        graph,
+        Layout(TOPOLOGY_POSITIONS, waypoints={"DE": [(3.0, 0.75)]}),
+        style="ieee_2col",
+        overlays=[
+            overlay.values({"A": 1.0, "B": 3.0}, label="Angle"),
+            overlay.values({"AB": 0.4, "BC": 0.9}, label="Loading"),
+            overlay.highlight("CA", "D"),
+            overlay.annotate("D", "N-1"),
+            overlay.region("D", "E", label="Feeder"),
+            overlay.outline("Grid"),
+            overlay.mark("AB", "fault"),
+            overlay.mark("E", "outage"),
+            overlay.callout("Check", near="C", to="T1", side="above"),
+            overlay.brace("A", "B", label="Area", side="above"),
+            FlowArrows({"AB": 5.0, "BC": -2.0, "T1": 1.0, "DE": 3.0}),
+        ],
+    )
+
+    check("topology_overlays_2col", scene)
+
+
+def test_the_topology_drawing_in_grayscale_without_attachments_is_unchanged(small_grid):
+    graph = small_grid.subgraph(set(TOPOLOGY_POSITIONS))
+
+    scene = build_topology_scene(
+        graph,
+        Layout(TOPOLOGY_POSITIONS),
+        style="ieee_2col",
+        grayscale=True,
+        labels="nodes",
+        attachments=False,
+    )
+
+    check("topology_gray_nodes_2col", scene)
