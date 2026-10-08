@@ -267,10 +267,13 @@ class NamespaceRegistry:
         """Run discovery once, on the first lookup that needs it."""
         if self._discovered:
             return
-        self._discovered = True
         if self._mode == "explicit":
+            self._discovered = True
             return
+        # Only a completed read counts: a store that failed (a dropped
+        # connection) is asked again, not taken to have no ontology.
         classes, used = self._read_ontology()
+        self._discovered = True
         self._classes = {local: tuple(sorted(iris)) for local, iris in classes.items()}
         self._rebuild(self._read_bindings(used), used, self._classes)
 

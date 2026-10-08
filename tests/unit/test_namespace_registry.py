@@ -256,6 +256,23 @@ def test_a_failing_ontology_query_leaves_only_what_was_named(store):
     assert registry.classes_named("ACLineSegment") == []
 
 
+def test_a_dropped_connection_is_not_taken_for_an_empty_ontology(store):
+    answer = querying(store)
+    outcomes = [ConnectionError("dropped")]
+
+    def flaky(sparql, *, kind="other", **_):
+        if outcomes:
+            raise outcomes.pop()
+        return answer(sparql, kind=kind)
+
+    registry = NamespaceRegistry(flaky, None, default_namespace=CIM)
+
+    with pytest.raises(ConnectionError):
+        registry.classes_named("ACLineSegment")
+    # The failure was not cached as "nothing declared": the next lookup asks again.
+    assert registry.classes_named("ACLineSegment") == [f"{CIM}ACLineSegment"]
+
+
 @pytest.mark.parametrize("result", [object(), 3, {"a": 1}])
 def test_a_backend_that_answers_namespaces_oddly_is_ignored(store, result):
     class Odd:
