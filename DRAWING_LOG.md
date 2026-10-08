@@ -128,3 +128,19 @@ Decisions beyond the reviewers' answers:
 Known limits: callouts are placed by the label placer, so exact placement needs `side`;
 attachments on a vertical bar share the bar's side with its links; no crossing
 minimisation; bar overlaps are reported (`scene.meta["bar_overlaps"]`), not repaired.
+
+## Mutation testing
+
+mutmut 3.8 ran in a container over the whole `lazycim.viz` package (Phase 1 first,
+then Phase 2/3 modules). Survivors were triaged by diffing each mutated function.
+
+- Logic survivors (selection, labels, overlays, graph, extraction, layout geometry,
+  style, topology geometry helpers) got targeted tests: `test_mutation_gaps.py`,
+  `test_extract_structure.py` and the goldens in `tests/unit/viz/golden/`.
+- Most remaining survivors are cosmetic: message text, sizes, offsets, colours,
+  numerical internals of the stress solver, Plotly trace styling. They are left alone
+  on purpose; pinning them would freeze taste, not behaviour.
+- The Phase 2/3 run (sld, results, geo, dl, stations, tikz, plotly) finished with
+  the survivors still to be triaged, mainly in `render.plotly`, `sld.builder`,
+  `sld.router`, `render.tikz` and `layout.dl`. Not yet triaged: next step if
+  desired.
