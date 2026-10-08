@@ -468,3 +468,455 @@ def test_a_header_describes_one_model():
 
     with pytest.raises(Unpatchable, match="exactly one model"):
         apply(read(EQ_FILE), header=header)
+
+
+# ======================================================
+# Small documents, laid out the way each test needs
+# ======================================================
+
+RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ROOT = f'<rdf:RDF xmlns:cim="{CIM}" xmlns:md="{MD}" xmlns:rdf="{RDF_NS}">'
+NAME = cim("IdentifiedObject.name")
+DESCRIPTION = cim("IdentifiedObject.description")
+
+
+def node(n: int) -> URIRef:
+    return URIRef(f"urn:uuid:3a000000-0000-4000-8000-00000000000{n}")
+
+
+def identifier(n: int) -> str:
+    return f"_3a000000-0000-4000-8000-00000000000{n}"
+
+
+def block(
+    n: int,
+    cls: str = "ConnectivityNode",
+    props: tuple[tuple[str, str], ...] = (),
+    *,
+    indent: str = "\t",
+    inner: str = "\t\t",
+    attr: str = "ID",
+) -> str:
+    lines = [f'{indent}<cim:{cls} rdf:{attr}="{identifier(n)}">']
+    lines += [f"{inner}<cim:{name}>{value}</cim:{name}>" for name, value in props]
+    lines.append(f"{indent}</cim:{cls}>")
+    return "\n".join(lines)
+
+
+def document(*parts: str, root: str = ROOT) -> str:
+    body = "\n".join(parts)
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n{root}\n{body}\n</rdf:RDF>\n'
+
+
+def typed(n: int, cls: str = "ConnectivityNode"):
+    return (node(n), RDF_TYPE, cim(cls))
+
+
+def named(n: int, value: str, predicate: URIRef = NAME):
+    return (node(n), predicate, Literal(value))
+
+
+def lines_of(text: str) -> list[str]:
+    return text.splitlines()
+
+
+# ======================================================
+# What the patcher refuses, word for word
+# ======================================================
+
+
+def refused(text: str, **edit) -> str:
+    with pytest.raises(Unpatchable) as raised:
+        apply(text, **edit)
+    return str(raised.value)
+
+
+def test_two_blocks_for_one_subject_are_refused():
+    text = document(block(1, props=(("IdentifiedObject.name", "a"),)), block(1))
+
+    assert refused(text) == f"{node(1)} is described by two blocks"
+
+
+def test_a_removed_type_the_block_does_not_have_is_refused():
+    text = document(block(1))
+
+    message = refused(text, removed={typed(1, "Terminal")})
+
+    assert message == f"{node(1)} is not typed {cim('Terminal')} in this file"
+
+
+def test_a_header_that_is_not_in_the_file_is_refused_in_so_many_words():
+    header = Graph()
+    header.add((URIRef(EQ_HEADER), md("Model.version"), Literal("2")))
+
+    assert refused(document(block(1)), header=header) == (
+        "the file has no model header to patch"
+    )
+
+
+def test_a_header_of_two_models_is_refused_in_so_many_words():
+    text = document(
+        '\t<md:FullModel rdf:about="urn:uuid:0a000000-0000-4000-8000-000000000001">',
+        "\t</md:FullModel>",
+    )
+    header = Graph()
+    header.add((URIRef(EQ_HEADER), md("Model.version"), Literal("2")))
+    header.add((node(1), md("Model.version"), Literal("2")))
+
+    assert refused(text, header=header) == "a header must describe exactly one model"
+
+
+def test_a_block_losing_its_type_but_not_its_statements_is_refused():
+    text = document(block(1, props=(("IdentifiedObject.name", "a"),)))
+
+    message = refused(
+        text,
+        removed={typed(1), named(1, "a")},
+        added={typed(1, "Terminal"), typed(1, "ACLineSegment")},
+    )
+
+    assert message == (
+        f"{node(1)} loses its type {cim('ConnectivityNode')} but not its statements"
+    )
+
+
+def test_a_block_losing_its_type_while_gaining_a_statement_is_refused():
+    text = document(block(1, props=(("IdentifiedObject.name", "a"),)))
+
+    message = refused(
+        text,
+        removed={typed(1), named(1, "a")},
+        added={named(1, "fresh", DESCRIPTION)},
+    )
+
+    assert "loses its type" in message
+
+
+# ======================================================
+# Which line takes which value
+# ======================================================
+
+
+def test_several_edited_values_replace_their_lines_in_line_order():
+    text = document(
+        block(
+            1,
+            props=(
+                ("IdentifiedObject.name", "b"),
+                ("IdentifiedObject.name", "a"),
+            ),
+        )
+    )
+
+    patched = apply(
+        text,
+        removed={named(1, "a"), named(1, "b")},
+        added={named(1, "x"), named(1, "y")},
+    )
+
+    assert lines_of(patched)[3:5] == [
+        "\t\t<cim:IdentifiedObject.name>x</cim:IdentifiedObject.name>",
+        "\t\t<cim:IdentifiedObject.name>y</cim:IdentifiedObject.name>",
+    ]
+
+
+def test_a_line_keeps_no_trailing_spaces_when_rewritten():
+    text = document(block(1, props=(("IdentifiedObject.name", "old"),))).replace(
+        "</cim:IdentifiedObject.name>", "</cim:IdentifiedObject.name>   "
+    )
+
+    patched = apply(text, removed={named(1, "old")}, added={named(1, "new")})
+
+    assert lines_of(patched)[3] == (
+        "\t\t<cim:IdentifiedObject.name>new</cim:IdentifiedObject.name>"
+    )
+
+
+def test_a_retyped_block_keeps_its_rdf_id():
+    text = read(EQ_FILE)
+    line = URIRef(LINE)
+
+    patched = apply(
+        text,
+        removed={(line, RDF_TYPE, cim("ACLineSegment"))},
+        added={(line, RDF_TYPE, cim("Conductor"))},
+    )
+
+    assert '<cim:Conductor rdf:ID="_1a000000-0000-4000-8000-000000000001">' in patched
+
+
+# ======================================================
+# Where new statements and subjects go
+# ======================================================
+
+
+def test_added_statements_follow_their_predicate_not_their_value():
+    text = document(block(1, props=(("IdentifiedObject.name", "keep"),)))
+
+    patched = apply(
+        text,
+        added={named(1, "aaa"), named(1, "zzz", DESCRIPTION)},
+    )
+
+    assert lines_of(patched)[4:6] == [
+        "\t\t<cim:IdentifiedObject.description>zzz</cim:IdentifiedObject.description>",
+        "\t\t<cim:IdentifiedObject.name>aaa</cim:IdentifiedObject.name>",
+    ]
+
+
+def test_new_subjects_are_written_by_type_then_identifier_in_the_default_layout():
+    text = document()
+
+    patched = apply(
+        text,
+        added={
+            typed(1, "Terminal"),
+            typed(9),
+            typed(3),
+            typed(7),
+            typed(2),
+            typed(8),
+            typed(5),
+            named(2, "N"),
+        },
+    )
+
+    assert lines_of(patched)[3:-1] == [
+        f'	<cim:ConnectivityNode rdf:about="#{identifier(2)}">',
+        "		<cim:IdentifiedObject.name>N</cim:IdentifiedObject.name>",
+        "	</cim:ConnectivityNode>",
+        *[
+            line
+            for n in (3, 5, 7, 8, 9)
+            for line in (
+                f'	<cim:ConnectivityNode rdf:about="#{identifier(n)}">',
+                "	</cim:ConnectivityNode>",
+            )
+        ],
+        f'	<cim:Terminal rdf:about="#{identifier(1)}">',
+        "	</cim:Terminal>",
+    ]
+
+
+def test_several_retyped_blocks_are_all_retyped():
+    text = document(block(1), block(2), block(3))
+
+    patched = apply(
+        text,
+        removed={typed(1), typed(2), typed(3)},
+        added={typed(1, "Terminal"), typed(2, "Breaker"), typed(3, "Switch")},
+    )
+
+    assert patched == document(
+        block(1, "Terminal"), block(2, "Breaker"), block(3, "Switch")
+    )
+
+
+def test_new_lines_follow_the_layout_most_of_the_file_uses():
+    text = document(
+        block(1, indent="  "),
+        block(2, indent="  ", inner="      ", props=(("IdentifiedObject.name", "b"),)),
+        block(3, indent="  ", inner="    ", props=(("IdentifiedObject.name", "c"),)),
+        block(4, indent="  ", inner="    ", props=(("IdentifiedObject.name", "d"),)),
+    )
+
+    patched = apply(
+        text,
+        added={
+            named(1, "empty block", DESCRIPTION),
+            named(2, "own indent", DESCRIPTION),
+            typed(5),
+            named(5, "new", DESCRIPTION),
+        },
+    )
+
+    out = lines_of(patched)
+    assert "    <cim:IdentifiedObject.description>empty block" in out[3]
+    assert "      <cim:IdentifiedObject.description>own indent" in out[7]
+    assert out[-4] == f'  <cim:ConnectivityNode rdf:ID="{identifier(5)}">'
+    assert out[-3] == (
+        "    <cim:IdentifiedObject.description>new</cim:IdentifiedObject.description>"
+    )
+    assert out[-2] == "  </cim:ConnectivityNode>"
+
+
+def test_a_new_block_follows_the_identifier_form_the_file_leans_to():
+    about = document(block(1, "Terminal", attr="about"), block(2, "Breaker", attr="ID"))
+
+    # One of each: a tie goes to rdf:about.
+    tied = apply(about, added={typed(3, "Switch")})
+    assert f'<cim:Switch rdf:about="#{identifier(3)}">' in tied
+
+    # Two rdf:about blocks outvote one rdf:ID.
+    leaning = document(
+        block(1, "Terminal", attr="about"),
+        block(2, "Breaker", attr="about"),
+        block(4, "ACLineSegment", attr="ID"),
+    )
+    assert f'<cim:Switch rdf:about="#{identifier(3)}">' in apply(
+        leaning, added={typed(3, "Switch")}
+    )
+
+
+def test_an_empty_file_with_no_rule_uses_rdf_about():
+    patched = apply(document(), added={typed(1)})
+
+    assert f'rdf:about="#{identifier(1)}"' in patched
+
+
+# ======================================================
+# Declaring a namespace
+# ======================================================
+
+NEW_A = "http://example.org/a#"
+NEW_B = "http://example.org/b#"
+
+
+def noted(n: int, namespace: str):
+    return (node(n), URIRef(f"{namespace}note"), Literal("x"))
+
+
+def test_several_new_prefixes_share_the_root_tag():
+    text = document(block(1), root=ROOT)
+
+    patched = apply(text, added={noted(1, NEW_A), noted(1, NEW_B)})
+
+    assert lines_of(patched)[1] == (
+        f'<rdf:RDF xmlns:cim="{CIM}" xmlns:md="{MD}" xmlns:rdf="{RDF_NS}" '
+        f'xmlns:ns1="{NEW_A}" xmlns:ns2="{NEW_B}">'
+    )
+
+
+def test_a_prefix_follows_the_last_declaration_before_the_closing_bracket():
+    root = f'<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:cim="http://example.org/a>b#"   >'
+
+    patched = apply(document(block(1), root=root), added={noted(1, NEW_A)})
+
+    assert lines_of(patched)[1] == (
+        f'<rdf:RDF xmlns:rdf="{RDF_NS}" xmlns:cim="http://example.org/a>b#" '
+        f'xmlns:ns1="{NEW_A}">'
+    )
+
+
+def test_a_prefix_on_the_opening_line_of_a_multi_line_tag_goes_on_a_new_line():
+    text = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'  <rdf:RDF xmlns:rdf="{RDF_NS}"\n'
+        "  >\n"
+        f'\t<cim:Terminal rdf:ID="{identifier(1)}">\n'
+        "\t</cim:Terminal>\n"
+        "</rdf:RDF>\n"
+    )
+    added = {
+        (node(1), URIRef(f"{NEW_A}note"), Literal("x")),
+    }
+    # cim is not declared, so the existing block needs it as well.
+    text = text.replace(f'{RDF_NS}"', f'{RDF_NS}" xmlns:cim="{CIM}"')
+
+    patched = apply(text, added=added)
+
+    assert lines_of(patched)[2] == f'\t\txmlns:ns1="{NEW_A}"'
+    assert lines_of(patched)[3] == "  >"
+
+
+def test_a_root_tag_with_no_declaration_cannot_take_a_prefix():
+    text = '<?xml version="1.0" encoding="UTF-8"?>\n<rdf:RDF>\n</rdf:RDF>\n'
+
+    with pytest.raises(Unpatchable) as raised:
+        apply(text, added={typed(1)})
+
+    assert str(raised.value) == "the root element declares no namespace to follow"
+
+
+def test_a_new_prefix_skips_the_numbers_already_taken():
+    root = f'<rdf:RDF xmlns:cim="{CIM}" xmlns:rdf="{RDF_NS}" xmlns:ns1="{NEW_B}">'
+
+    patched = apply(document(block(1), root=root), added={noted(1, NEW_A)})
+
+    assert f'xmlns:ns2="{NEW_A}"' in lines_of(patched)[1]
+
+
+# ======================================================
+# The header decides which prefixes the file needs
+# ======================================================
+
+
+def header_document() -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f"{ROOT}\n"
+        '\t<md:FullModel rdf:about="urn:uuid:0a000000-0000-4000-8000-000000000001">\n'
+        "\t\t<md:Model.version>1</md:Model.version>\n"
+        "\t</md:FullModel>\n"
+        f"{block(1)}\n"
+        "</rdf:RDF>\n"
+    )
+
+
+def a_header(*extra) -> Graph:
+    header = Graph()
+    subject = URIRef("urn:uuid:0a000000-0000-4000-8000-000000000001")
+    header.add((subject, RDF_TYPE, URIRef(f"{MD}FullModel")))
+    header.add((subject, md("Model.version"), Literal("1")))
+    for predicate, obj in extra:
+        header.add((subject, predicate, obj))
+    return header
+
+
+def test_a_namespace_only_the_header_needs_is_declared():
+    header = a_header((URIRef(f"{NEW_A}note"), Literal("x")))
+
+    patched = apply(header_document(), header=header)
+
+    assert f'xmlns:ns1="{NEW_A}"' in lines_of(patched)[1]
+    assert "<ns1:note>x</ns1:note>" in patched
+
+
+def test_a_namespace_the_header_type_needs_is_declared():
+    header = Graph()
+    subject = URIRef("urn:uuid:0a000000-0000-4000-8000-000000000001")
+    header.add((subject, RDF_TYPE, URIRef(f"{NEW_A}Model")))
+    header.add((subject, md("Model.version"), Literal("1")))
+
+    patched = apply(header_document(), header=header)
+
+    assert f'xmlns:ns1="{NEW_A}"' in lines_of(patched)[1]
+    assert "<ns1:Model " in patched
+
+
+def test_the_body_and_the_header_each_declare_what_they_need():
+    header = a_header((URIRef(f"{NEW_A}note"), Literal("x")))
+
+    patched = apply(header_document(), header=header, added={noted(1, NEW_B)})
+
+    root = lines_of(patched)[1]
+    assert f'xmlns:ns1="{NEW_A}"' in root
+    assert f'xmlns:ns2="{NEW_B}"' in root
+
+
+# ======================================================
+# Blank lines around a deleted block
+# ======================================================
+
+
+def test_deleting_adjacent_blocks_leaves_one_blank_line():
+    props = (("IdentifiedObject.name", "x"),)
+    text = document(
+        block(1, props=props),
+        "",
+        block(2, props=props),
+        block(3, props=props),
+        "",
+        block(4, props=props),
+    )
+
+    patched = apply(
+        text,
+        removed={typed(2), named(2, "x"), typed(3), named(3, "x")},
+    )
+
+    assert patched == document(
+        block(1, props=props),
+        "",
+        block(4, props=props),
+    )
