@@ -95,3 +95,36 @@ Question put to three independent agents: how to build the single-line diagram
 Noted for Phase 4: topology processing regenerates TopologicalNode mRIDs when switch
 states change, so a sidecar keyed by them can silently stop matching. Key bars by
 BusbarSection or ConnectivityNode there.
+
+### Phase 3 (single-line diagram), built as decided above
+
+- `Layout.bars` (orientation + length per node) with sidecar round trip; `dl_layout`
+  fills it from diagram objects drawn as lines.
+- `sld/ports.py`, `sld/router.py`: pure geometry, no style or renderer. Ports by far-end
+  order; Z / U / loop / L routes; tracks per channel; waypoints with elbows.
+- `sld/builder.py`: subclass of the topology builder (hooks added there: `_middle`,
+  `_attachment_symbol`, `_halo_node`, `_extra_inset`, `_node_extent`), bars as thick
+  polylines of kind `bar`, links stay kind `branch` so every overlay keeps working.
+- `layout_method="grid"`: stress layout, spread 1.6x, snapped to whole cells.
+- `draw_sld`, `CIMQuery.draw("sld")`; `generator_ac` symbol (circle with a sine).
+- Overlays: `callout(text, near, to=None, arrow=True, side=None)` and `brace(*ids,
+  label, side)`; `side` confines a callout box to one direction.
+- Plotly hover on bars; TikZ and matplotlib needed nothing new.
+- Goldens: `tests/unit/viz/golden/*.jsonl`, regenerated with `LAZYCIM_UPDATE_GOLDEN=1`.
+
+Decisions beyond the reviewers' answers:
+
+- **End ports.** A link to a bar directly in line (next bar in the row, or directly
+  above/below a vertical bar) leaves from the nearest end of the bar and runs
+  straight. Found by drawing the user's two-area example and seeing the jogs.
+- **Vertical bars:** attachments take the lower ports, so loads hang below the line.
+- **Links keep kind `branch`**, bars are `bar`: reusing all overlay code beat the
+  reviewers' suggested `link` kind.
+- Same-direction nested Z links must cross once; a single jog cannot avoid it (tested
+  and documented, not hidden).
+- The automatic SLD of Nordic44 is crowded (many circuits between few substations).
+  Left honest in the docs; the sidecar round trip is the intended way to a good figure.
+
+Known limits: callouts are placed by the label placer, so exact placement needs `side`;
+attachments on a vertical bar share the bar's side with its links; no crossing
+minimisation; bar overlaps are reported (`scene.meta["bar_overlaps"]`), not repaired.
