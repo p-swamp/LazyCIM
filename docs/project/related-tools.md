@@ -1,10 +1,3 @@
-<!--
-  REVISE WITH PROFILE-AWARE EXPORT.
-  The "CGMES export" and "Per-profile CGMES export" rows state that LazyCIM
-  cannot write a profile set, as do guide/exporting.md and guide/profiles.md.
-  When `serialize_profiles()` lands, update all three together.
--->
-
 # Related tools
 
 Working with CIM and CGMES involves several separate jobs. You navigate and
@@ -36,7 +29,7 @@ Which jobs each tool covers:
 
 | Tool | Object API | On a store / DB | Tables | CGMES export | Headers & DifferenceSets | SHACL | Simulation |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **LazyCIM** | :material-check:{ .cmp-yes } | :material-check:{ .cmp-yes } | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } |
+| **LazyCIM** | :material-check:{ .cmp-yes } | :material-check:{ .cmp-yes } | :material-check:{ .cmp-yes } | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } |
 | CIM-Graph | :material-check:{ .cmp-yes } | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-circle-half-full:{ .cmp-part } | :material-circle-half-full:{ .cmp-part } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } |
 | CIMpy | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } |
 | PyCGMES | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-circle-half-full:{ .cmp-part } | :material-close:{ .cmp-no } |
@@ -267,7 +260,7 @@ objects rather than triples or tables.
 | **Write back** | :material-check:{ .cmp-yes } `status()`, `commit()`, `rollback()` | :material-check:{ .cmp-yes } `upload()` | :material-circle-half-full:{ .cmp-part } re-export | :material-circle-half-full:{ .cmp-part } re-export | :material-check:{ .cmp-yes } ORM session | :material-circle-half-full:{ .cmp-part } re-export |
 | **DataFrames** | :material-check:{ .cmp-yes } `to_dataframe()` | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } |
 | **Reads CIM RDF/XML** | :material-check:{ .cmp-yes } any rdflib format | :material-check:{ .cmp-yes } plus JSON-LD, `.cimx` | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-check:{ .cmp-yes } | :material-check:{ .cmp-yes } |
-| **Per-profile CGMES export** | :material-close:{ .cmp-no } one merged graph | :material-circle-half-full:{ .cmp-part } not confirmed | :material-check:{ .cmp-yes } `md:FullModel` | :material-check:{ .cmp-yes } `md:FullModel` | :material-circle-half-full:{ .cmp-part } limited header | :material-close:{ .cmp-no } |
+| **Per-profile CGMES export** | :material-check:{ .cmp-yes } `export()`, `KGraphPyBackend` only | :material-circle-half-full:{ .cmp-part } not confirmed | :material-check:{ .cmp-yes } `md:FullModel` | :material-check:{ .cmp-yes } `md:FullModel` | :material-circle-half-full:{ .cmp-part } limited header | :material-close:{ .cmp-no } |
 | **DifferenceSets** | :material-close:{ .cmp-no } | :material-check:{ .cmp-yes } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } |
 | **Topology helpers** | :material-close:{ .cmp-no } | :material-check:{ .cmp-yes } feeder, node-breaker, bus-branch, areas | :material-circle-half-full:{ .cmp-part } node-breaker → bus-branch | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } | :material-close:{ .cmp-no } |
 
@@ -306,12 +299,14 @@ These tools give you generated classes:
   [CIMgen](https://github.com/sogno-platform/cimgen). CIMpy covers CGMES
   2.4.15. PyCGMES covers CGMES 3.0 but has no RDF/XML parser yet.
 
-Their strength is the one LazyCIM lacks today: **writing a conformant CGMES
-profile set**, one file per profile, each with its own header. LazyCIM's
-`serialize()` writes a single merged graph (see [Exporting](../guide/exporting.md) and
-[CGMES profiles](../guide/profiles.md)). If your workflow ends by handing a valid
-EQ/TP/SSH/SV set to another tool, that last step belongs to one of them, or
-to KGraphPy, triplets or pypowsybl.
+Their strength is **generating a CGMES profile set from objects**, one file per
+profile, each with its own header. LazyCIM writes a profile set too, but a
+different way: `CIMRepository.export()` puts back the files a model was loaded
+from, changing only what you edited, and needs the model loaded through
+`KGraphPyBackend` (see [Exporting](../guide/exporting.md) and
+[CGMES profiles](../guide/profiles.md)). If you need a set built from scratch
+rather than an edited one, that belongs to one of these tools, or to KGraphPy,
+triplets or pypowsybl.
 
 ### LazyCIM vs. cimpyorm
 
