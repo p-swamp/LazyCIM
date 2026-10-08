@@ -1288,11 +1288,16 @@ class CIMRepository:
         """The stored terms that read as `value`."""
         if isinstance(value, (DynamicCIMObject, LazyObject)):
             return [t for t in stored if t.is_reference and t.value == value.uri]
-        return [
-            t
-            for t in stored
-            if (t.value == value if t.is_reference else decode(t) == value)
-        ]
+        def reads_as(term: Term) -> bool:
+            if term.is_reference:
+                return term.value == value
+            decoded = decode(term)
+            # True == 1 in Python, but they are different stored values.
+            return decoded == value and isinstance(decoded, bool) == isinstance(
+                value, bool
+            )
+
+        return [t for t in stored if reads_as(t)]
 
     def _refresh_terms(self, operations: list[tuple[str, tuple]]) -> None:
         """Bring each object's `_terms` in line with what a commit just wrote.

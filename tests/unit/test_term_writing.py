@@ -256,3 +256,33 @@ def test_a_reference_edit_removes_the_old_iri_and_writes_an_iri():
     repo.commit()
 
     assert only(stored(repo, LINE, link)) == URIRef(second.uri)
+
+
+# ======================================================
+# Only the term that was meant
+# ======================================================
+
+
+def test_an_edit_does_not_remove_a_stored_term_that_only_equals_in_python():
+    # True == 1 in Python; the stored "1" is a different value from "true".
+    repo = repository((LINE, X, Literal("true")))
+    repo.db.graph.add((URIRef(LINE), URIRef(X), Literal("1")))
+    line = repo.from_uri(LINE)
+    assert line.x == 1 and line.x is not True  # the last literal read wins
+    line.x = 5
+    repo.commit()
+
+    assert Literal("true") in stored(repo, LINE, X)
+    assert Literal("1") not in stored(repo, LINE, X)
+
+
+def test_an_edit_after_a_rollback_removes_the_term_that_is_still_stored():
+    repo = repository()
+    line = repo.from_uri(LINE)
+
+    line.r = 0.07
+    repo.rollback()
+    line.r = 0.09
+    repo.commit()
+
+    assert stored(repo, LINE, R) == [Literal("0.09")]
