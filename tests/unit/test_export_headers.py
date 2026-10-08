@@ -5,7 +5,7 @@ read; ``bump=True`` makes every exported file a new model version that
 supersedes the one loaded, with its dependencies pointing at the new versions.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from itertools import count
 
 import pytest
@@ -128,3 +128,35 @@ def test_a_file_without_a_header_keeps_none_when_bumped(instances):
     headers = plan_headers([headless, *instances[1:]], bump=True, clock=lambda: NOW)
 
     assert len(headers[headless]) == 0
+    assert set(headers) == {headless, *instances[1:]}
+    for source in instances[1:]:
+        assert md("Model.Supersedes") in {p for _s, p, _o in headers[source]}
+
+
+def test_a_bumped_header_is_stamped_now_by_default(instances):
+    before = datetime.now(UTC).replace(microsecond=0)
+    headers = plan_headers(instances, bump=True)
+    after = datetime.now(UTC)
+
+    (created,) = set(headers[instances[0]].objects(None, md("Model.created")))
+    stamped = datetime.strptime(str(created), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    assert before <= stamped <= after
+
+
+def test_a_clock_in_another_zone_is_written_as_utc(instances):
+    local = datetime(2026, 9, 28, 17, 30, 0, tzinfo=timezone(timedelta(hours=5)))
+
+    headers = plan_headers(instances, bump=True, clock=lambda: local)
+
+    assert set(headers[instances[0]].objects(None, md("Model.created"))) == {
+        Literal("2026-09-28T12:30:00Z")
+    }
+
+
+def test_a_statement_about_another_subject_keeps_that_subject(instances):
+    other = URIRef("urn:uuid:0c000000-0000-4000-8000-000000000001")
+    instances[0].header.add((other, md("Model.version"), Literal("kept")))
+
+    headers = plan_headers(instances, bump=True, clock=lambda: NOW)
+
+    assert (other, md("Model.version"), Literal("kept")) in headers[instances[0]]

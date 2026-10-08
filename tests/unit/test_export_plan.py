@@ -4,6 +4,8 @@ Each test loads the mini exchange, edits the merged graph the way a commit
 would, and checks what ``plan_export`` says each file should now contain.
 """
 
+from pathlib import Path
+
 import pytest
 from rdflib import Graph, Literal, URIRef
 from rdflib.compare import isomorphic
@@ -13,6 +15,7 @@ pytest.importorskip("kgraphpy", reason="the mini exchange loads through kgraphpy
 from lazycim.export import (
     DEFAULT_PRECEDENCE,
     ProfileIndex,
+    SourceFile,
     UnroutableTriplesError,
     plan_export,
 )
@@ -472,3 +475,63 @@ def test_an_object_a_hook_places_keeps_its_own_type(exchange):
 
     added, _ = changes(exchange.original("mini_EQ.xml"), planned["mini_EQ.xml"])
     assert added == {typed, named}
+
+
+def test_a_listed_profile_beats_one_precedence_does_not_mention(exchange):
+    name = cim("IdentifiedObject.name")
+    drop(exchange, "mini_EQ.xml", (URIRef(NODE_1), name, Literal("CN-1")))
+    named = (URIRef(NODE_1), name, Literal("NEW"))
+    exchange.live.add(named)
+
+    planned = exchange.plan(precedence=("TP",))
+
+    tp_added, _ = changes(exchange.original("mini_TP.xml"), planned["mini_TP.xml"])
+    assert tp_added == {named}
+
+
+def test_every_new_object_is_placed_whatever_order_its_statements_sort_in(exchange):
+    first, second, third = (
+        URIRef(f"urn:uuid:2a000000-0000-4000-8000-00000000001{n}") for n in "345"
+    )
+    name = cim("IdentifiedObject.name")
+    created = {
+        (first, name, Literal("one")),
+        (first, RDF_TYPE, cim("Terminal")),
+        (second, name, Literal("two")),
+        (second, RDF_TYPE, cim("Terminal")),
+        (third, RDF_TYPE, cim("Terminal")),
+    }
+    for triple in created:
+        exchange.live.add(triple)
+
+    planned = exchange.plan()
+
+    added = {
+        file: changes(exchange.original(file), planned[file])[0] for file in planned
+    }
+    assert added == {
+        "mini_EQ.xml": created,
+        "mini_SSH.xml": set(),
+        "mini_TP.xml": set(),
+    }
+
+
+# ======================================================
+# The refusal says what it could not place
+# ======================================================
+
+
+def test_the_refusal_lists_each_statement_with_the_files_it_tied_between():
+    first = SourceFile(path=Path("src/a.xml"), kind="instance", triples=Graph())
+    second = SourceFile(path=Path("src/b.xml"), kind="instance", triples=Graph())
+    tied = (URIRef("urn:x:s1"), URIRef("urn:x:p1"), Literal("v1"))
+    orphan = (URIRef("urn:x:s2"), URIRef("urn:x:p2"), Literal("v2"))
+
+    error = UnroutableTriplesError([(tied, (first, second)), (orphan, ())])
+
+    assert str(error) == (
+        "2 statements could not be placed in any file. Pass route=... to decide, "
+        "or load the profile files they belong to:\n"
+        f"  urn:x:s1 urn:x:p1 {Literal('v1')!r} (candidates: a.xml, b.xml)\n"
+        f"  urn:x:s2 urn:x:p2 {Literal('v2')!r} (candidates: none)"
+    )
