@@ -14,6 +14,7 @@ Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven
 - 📊 Direct export to pandas DataFrames
 - ✏️ Creation and modification of CIM objects
 - 🔄 Change tracking and commits
+- 📤 Write back to the original CGMES profile files, changing only the edited lines
 - 🌐 Multiple backends with SPARQL support (RDFLib, GraphDB, ...)
 
 ## Install
@@ -24,9 +25,9 @@ pip install LazyCIM
 
 ## Try it
 
-`lazycim.demo` ships two ready-made models, so there is nothing to set up. The
-Nordic44 grid model is downloaded on first use; `load_toy()` needs no network
-at all.
+`lazycim.demo` ships three ready-made models, so there is nothing to set up.
+The Nordic44 grid model and ENTSO-E's MicroGrid test model are downloaded on
+first use; `load_toy()` needs no network at all.
 
 ```python
 from lazycim import F, L

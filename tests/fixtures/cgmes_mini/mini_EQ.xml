@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF  xmlns:cim="http://iec.ch/TC57/CIM100#"
+		xmlns:eu="http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#"
+		xmlns:md="http://iec.ch/TC57/61970-552/ModelDescription/1#"
+		xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	>
+	<md:FullModel rdf:about="urn:uuid:0a000000-0000-4000-8000-000000000001">
+		<md:Model.created>2025-02-14T12:00:00Z</md:Model.created>
+		<md:Model.description>Equipment (EQ) part of the LazyCIM mini test model.</md:Model.description>
+		<md:Model.profile>http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0</md:Model.profile>
+		<md:Model.modelingAuthoritySet>http://lazycim.test/mini</md:Model.modelingAuthoritySet>
+		<md:Model.scenarioTime>2014-12-31T23:00:00Z</md:Model.scenarioTime>
+		<md:Model.version>1</md:Model.version>
+	</md:FullModel>
+
+	<cim:ACLineSegment rdf:ID="_1a000000-0000-4000-8000-000000000001">
+		<cim:ACLineSegment.r>7.056</cim:ACLineSegment.r>
+		<cim:ACLineSegment.x>20</cim:ACLineSegment.x>
+		<cim:IdentifiedObject.mRID>1a000000-0000-4000-8000-000000000001</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>LINE-1</cim:IdentifiedObject.name>
+		<eu:IdentifiedObject.shortName>L1</eu:IdentifiedObject.shortName>
+	</cim:ACLineSegment>
+	<cim:Terminal rdf:ID="_2a000000-0000-4000-8000-000000000001">
+		<cim:ACDCTerminal.sequenceNumber>1</cim:ACDCTerminal.sequenceNumber>
+		<cim:IdentifiedObject.mRID>2a000000-0000-4000-8000-000000000001</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>LINE-1 T1</cim:IdentifiedObject.name>
+		<cim:Terminal.ConductingEquipment rdf:resource="#_1a000000-0000-4000-8000-000000000001"/>
+		<cim:Terminal.ConnectivityNode rdf:resource="#_3a000000-0000-4000-8000-000000000001"/>
+	</cim:Terminal>
+	<cim:Terminal rdf:ID="_2a000000-0000-4000-8000-000000000002">
+		<cim:ACDCTerminal.sequenceNumber>2</cim:ACDCTerminal.sequenceNumber>
+		<cim:IdentifiedObject.mRID>2a000000-0000-4000-8000-000000000002</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>LINE-1 T2</cim:IdentifiedObject.name>
+		<cim:Terminal.ConductingEquipment rdf:resource="#_1a000000-0000-4000-8000-000000000001"/>
+		<cim:Terminal.ConnectivityNode rdf:resource="#_3a000000-0000-4000-8000-000000000002"/>
+	</cim:Terminal>
+	<cim:ConnectivityNode rdf:ID="_3a000000-0000-4000-8000-000000000001">
+		<cim:IdentifiedObject.mRID>3a000000-0000-4000-8000-000000000001</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>CN-1</cim:IdentifiedObject.name>
+	</cim:ConnectivityNode>
+	<cim:ConnectivityNode rdf:ID="_3a000000-0000-4000-8000-000000000002">
+		<cim:IdentifiedObject.mRID>3a000000-0000-4000-8000-000000000002</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>CN-2</cim:IdentifiedObject.name>
+	</cim:ConnectivityNode>
+	<cim:Breaker rdf:ID="_4a000000-0000-4000-8000-000000000001">
+		<cim:IdentifiedObject.mRID>4a000000-0000-4000-8000-000000000001</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>BRK-1</cim:IdentifiedObject.name>
+		<cim:Switch.normalOpen>false</cim:Switch.normalOpen>
+	</cim:Breaker>
+</rdf:RDF>

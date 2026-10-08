@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from itertools import groupby
 from operator import itemgetter
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from loguru import logger
@@ -24,6 +24,13 @@ from lazycim.constants import (
     RDF_TYPE,
 )
 from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
+from lazycim.export import (
+    DEFAULT_PRECEDENCE,
+    ExportReport,
+    PendingChangesError,
+    RouteHook,
+    export_files,
+)
 from lazycim.extensions import ExtensionRegistry
 from lazycim.lazy import (
     CIMClass,
@@ -37,6 +44,10 @@ from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
 from lazycim.sparql import values_block
 from lazycim.stats import QueryStats
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from pathlib import Path
 
 #: Warnings skip every frame under this directory to reach the user's code.
 _PACKAGE_DIR = os.path.dirname(__file__)
@@ -472,6 +483,83 @@ class CIMRepository:
                 self.db.remove_triple(subject, predicate, obj)
         self.stats.record_write(removed=len(patterns))
 
+    def export(
+        self,
+        target_dir: str | Path,
+        *,
+        mode: str = "patch",
+        strict: bool = False,
+        bump_header: bool = False,
+        precedence: Sequence[str] | None = None,
+        route: RouteHook | None = None,
+        overwrite: bool = False,
+        clock: Callable[[], datetime] | None = None,
+        create_missing_profiles: bool = False,
+    ) -> ExportReport:
+        """Write the model back out as the CGMES files it was loaded from.
+
+        Every statement goes back to the file it came from; a new one goes to
+        the file whose profile declares it. Each instance file is written to
+        ``target_dir`` under its own name.
+
+        Parameters
+        ----------
+        target_dir : str | Path
+            Directory to write into; created if missing.
+        mode : {"patch", "rewrite"}
+            ``"patch"`` edits each file's own text, so every line the edits do
+            not touch stays byte-identical; a file that cannot be patched is
+            written whole instead, with a warning. ``"rewrite"`` re-serialises
+            every file whole through kgraphpy.
+        strict : bool
+            In ``"patch"`` mode, raise rather than fall back to a rewrite.
+        bump_header : bool
+            Make every file a new model version superseding the one loaded,
+            rather than writing its header back as read.
+        precedence : Sequence[str] | None
+            Profile keywords, most preferred first, for a new statement several
+            files could take. Defaults to EQ, TP, SSH, SV, GL, OP.
+        route : RouteHook | None
+            Decides where a statement the rules cannot place goes -- see
+            :func:`lazycim.export.plan_export`.
+        create_missing_profiles : bool
+            Create an instance file for a vocabulary profile with new data but
+            no loaded instance file. The new file is named beside the exchange
+            files and gets a fresh model identity and profile header.
+        overwrite : bool
+            Replace files already in ``target_dir``.
+        clock : Callable[[], datetime] | None
+            Current time for a bumped header's ``md:Model.created``.
+
+        Returns
+        -------
+        ExportReport
+            Per file: where it was written and which statements changed.
+
+        Raises
+        ------
+        PendingChangesError
+            When there are uncommitted changes; ``commit()`` or ``rollback()``
+            first, so the files reflect what the store holds.
+        """
+        if self.status().has_changes:
+            raise PendingChangesError(
+                "There are uncommitted changes; commit() or rollback() them "
+                "before exporting."
+            )
+        return export_files(
+            self.db,
+            target_dir,
+            mode=mode,
+            strict=strict,
+            bump_header=bump_header,
+            precedence=DEFAULT_PRECEDENCE if precedence is None else precedence,
+            route=route,
+            overwrite=overwrite,
+            clock=clock,
+            create_missing_profiles=create_missing_profiles,
+        )
+
     def rollback(self) -> None:
         """Discard all pending created, modified, and deleted changes."""
         for uri, field_changes in self._modified.items():
@@ -642,6 +730,19 @@ class CIMRepository:
             return value.uri
         return value
 
+    @staticmethod
+    def _untyped_form(value: Any) -> str | None:
+        """Return the plain-literal spelling of a coerced value, if it has one.
+
+        Strings and references already are their own plain form, so they have
+        no distinct spelling to remove.
+        """
+        if isinstance(value, (str, DynamicCIMObject, LazyObject)):
+            return None
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return str(value)
+
     def _created_operations(
         self, uri: str, obj: DynamicCIMObject
     ) -> list[tuple[str, tuple]]:
@@ -654,7 +755,15 @@ class CIMRepository:
             ("add", (uri, RDF_TYPE, f"{namespace}{class_name}"))
         ]
         obj._rdf_type = f"{namespace}{class_name}"
+        # Every object gets an mRID -- it is how LazyCIM names and caches it --
+        # but only an IdentifiedObject has one to state. A PositionPoint or a
+        # CurveData stating one would carry an attribute its profile lacks.
+        identified = f"{namespace}IdentifiedObject" in self._ontology.chain(
+            f"{namespace}{class_name}"
+        )
         for field_name, (_field_type, predicate) in ontology.items():
+            if field_name == "mRID" and not identified:
+                continue
             value = getattr(obj, field_name)
             if value is None or isinstance(value, LazyList):
                 # A to-many association has no single triple object: each member
@@ -688,6 +797,13 @@ class CIMRepository:
             operations.append(
                 ("remove", (uri, predicate, self._triple_value(old_value)))
             )
+            # What the object holds is the coerced Python value, while the store
+            # may hold the untyped literal CIM/XML was parsed into ("true", not
+            # True), and the two never match as terms. Remove that form too, but
+            # still only this value: another value of the predicate is not ours.
+            untyped = self._untyped_form(old_value)
+            if untyped is not None:
+                operations.append(("remove", (uri, predicate, untyped)))
         if new_value is not None:
             operations.append(("add", (uri, predicate, self._triple_value(new_value))))
         return operations

@@ -1,10 +1,3 @@
-<!--
-  REVISE WITH PROFILE-AWARE EXPORT.
-  This page and guide/exporting.md both document the limitation below. When
-  `serialize_profiles()` lands, both must be updated together, along with
-  the export rows in project/related-tools.md.
--->
-
 # CGMES profiles
 
 A CGMES model is not one file. A single object's attributes are spread across
@@ -39,33 +32,33 @@ This is why every profile file has to be loaded into **one** graph — see
 
 ## Which profile an attribute belongs to
 
-The RDFS profiles state it, and the statement is machine-readable. Each class
-and property carries a `cims:belongsToCategory` pointing at a package, and each
-profile's ontology header carries a `dcat:keyword` giving its short name:
+The RDFS vocabularies state it, one vocabulary file per profile. Each file's
+ontology header names its profile — a short `dcat:keyword` and the versioned
+`owl:versionIRI` that instance files quote in their `md:Model.profile`:
 
 ```xml
 <rdf:Description rdf:about="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Ontology">
     <dcat:keyword>EQ</dcat:keyword>
-</rdf:Description>
-
-<rdf:Description rdf:about="#ACLineSegment">
-    <cims:belongsToCategory
-        rdf:resource="...#Package_CoreEquipmentProfile"/>
+    <owl:versionIRI rdf:resource="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU/3.0"/>
 </rdf:Description>
 ```
 
-So a predicate's profile is a two-hop lookup in the ontology you already
-loaded, with no guessing involved.
+A property carries no profile of its own: it belongs to whichever vocabulary
+*declares* it, and a shared one belongs to several — `IdentifiedObject.mRID` is
+declared by all seven. Once the vocabularies are merged into one graph that
+information is gone, so export reads each vocabulary file on its own to keep
+it.
 
 For everyday use the rule of thumb is enough:
 
 | Field | Profile |
 | --- | --- |
-| `IdentifiedObject.name`, `mRID` | EQ |
+| `IdentifiedObject.name`, `mRID` | EQ (and declared by others) |
 | `ACLineSegment.r`, `.x`, `Conductor.length` | EQ |
 | `Substation`, `VoltageLevel`, `BaseVoltage` | EQ |
-| `Terminal.ConnectivityNode` | TP |
-| `Equipment.normallyInService` | SSH |
+| `Terminal.ConnectivityNode`, `Equipment.normallyInService` | EQ |
+| `Terminal.TopologicalNode` | TP |
+| `Equipment.inService` | SSH |
 | `SvPowerFlow.p`, `SvVoltage.v` | SV |
 | `Location`, `PositionPoint` | GL |
 | `Analog`, `Discrete`, `Measurement.*` | OP |
@@ -80,39 +73,22 @@ two belong in different files even though they touch the same object.
 line = repo.query(L.ACLineSegments).where(F.name.contains("ARENDAL")).first()
 
 line.r = 0.06  # an EQ attribute
-line.normallyInService = False  # an SSH attribute
+line.inService = False  # an SSH attribute
 
 assert repo.status().has_changes
 repo.commit()
 ```
 
 Both writes succeed and both are correct. They simply belong to different
-profiles, which matters the moment you try to write the model out again.
+profiles, which matters the moment you write the model out again.
 
-## The current limitation
+## Writing the profiles back
 
-!!! warning "LazyCIM does not yet split writes back into profile files"
-
-    It reads and writes **one merged graph**. `serialize()` dumps that graph as
-    a single file, ontology included. That file is not a conformant CGMES
-    profile set, and feeding it to a tool that expects one will not work.
-
-    Profile-aware export — partitioning the graph by each predicate's profile
-    and writing one conformant file per profile with the right header — is
-    planned. The machinery it needs is already in the ontology, as shown above.
-
-    Until then:
-
-    - **Reading and analysis**: unaffected. Load all your profiles, query
-      freely.
-    - **Editing in place**: fine if your store *is* the system of record, such
-      as a GraphDB repository the rest of your tooling reads from.
-    - **Round-tripping CGMES files**: not supported. Edit the profile files
-      with a CGMES-aware tool, or keep the model in a triple store.
-      [Related tools](../project/related-tools.md#object-apis) lists the
-      tools that can write a profile set.
-
-See [Exporting](exporting.md) for what `serialize()` does do.
+`CIMRepository.export()` writes an edited model back as the files it was loaded
+from: each statement stays in its own file, a new one goes to the file whose
+profile declares it, and only the edited lines change. It needs the model
+loaded through `KGraphPyBackend`, which remembers which file every statement
+came from. See [Exporting](exporting.md).
 
 ## Loading only the profiles you need
 

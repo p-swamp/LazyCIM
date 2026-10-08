@@ -15,6 +15,8 @@ from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import (
     BREAKER_URI,
     CIM,
+    XSD_STRING,
+    add_property,
     add_write_instances,
     write_ontology_graph,
 )
@@ -75,6 +77,41 @@ def test_every_created_triple_still_reaches_the_graph(write_repo):
     loaded = fresh.from_uri(analog.uri)
     assert loaded.name == "MW Flow"
     assert loaded.unitSymbol == "W"
+
+
+def test_an_object_that_is_no_identified_object_gets_no_mrid_statement():
+    # A PositionPoint is not an IdentifiedObject in CIM, so it has no mRID to
+    # state: writing one would put an undeclared attribute into the exchange.
+    graph = write_ontology_graph()
+    add_property(
+        graph, f"{CIM}PositionPoint.xPosition", f"{CIM}PositionPoint", XSD_STRING
+    )
+    store = RecordingRDFStore(graph)
+    repo = CIMRepository(store, default_namespace=CIM)
+
+    point = repo.L.PositionPoint(xPosition="4.40")
+    repo.commit()
+
+    subject = URIRef(point.uri)
+    assert (
+        subject,
+        URIRef(f"{CIM}PositionPoint.xPosition"),
+        Literal("4.40"),
+    ) in store.graph
+    assert (subject, URIRef(f"{CIM}IdentifiedObject.mRID"), None) not in store.graph
+
+
+def test_an_identified_object_still_states_its_mrid(write_repo):
+    repo, store = write_repo
+
+    analog = repo.L.Analog(name="MW Flow")
+    repo.commit()
+
+    assert (
+        URIRef(analog.uri),
+        URIRef(f"{CIM}IdentifiedObject.mRID"),
+        Literal(analog.mRID),
+    ) in store.graph
 
 
 def test_modifying_many_objects_is_a_bounded_number_of_calls(write_repo):
@@ -149,6 +186,39 @@ def test_a_modification_removes_only_the_old_value(write_repo):
 
     names = {str(value) for value in store.graph.objects(URIRef(breaker.uri), name)}
     assert names == {"Alias", "RENAMED"}
+
+
+def test_a_modification_replaces_an_untyped_literal():
+    # CIM/XML carries no datatypes, so a loaded value is stored as the plain
+    # literal "true" while the repository only ever sees the coerced True.
+    graph = write_ontology_graph()
+    add_write_instances(graph)
+    open_predicate = URIRef(f"{CIM}Breaker.open")
+    graph.set((URIRef(BREAKER_URI), open_predicate, Literal("true")))
+    store = RecordingRDFStore(graph)
+    repo = CIMRepository(store, default_namespace=CIM)
+    breaker = repo.from_mRID("BRK-1")
+    assert breaker.open is True
+
+    breaker.open = False
+    repo.commit()
+
+    values = list(store.graph.objects(URIRef(breaker.uri), open_predicate))
+    assert [str(value) for value in values] == ["false"]
+
+
+def test_a_modification_replaces_an_untyped_false(write_repo):
+    repo, store = write_repo
+    open_predicate = URIRef(f"{CIM}Breaker.open")
+    store.graph.set((URIRef(BREAKER_URI), open_predicate, Literal("false")))
+    breaker = repo.from_mRID("BRK-1")
+    assert breaker.open is False
+
+    breaker.open = True
+    repo.commit()
+
+    values = list(store.graph.objects(URIRef(breaker.uri), open_predicate))
+    assert [str(value) for value in values] == ["true"]
 
 
 def test_a_delete_still_cascades_to_references(write_repo):

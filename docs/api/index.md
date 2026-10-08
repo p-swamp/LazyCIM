@@ -26,6 +26,7 @@ for name in ("CIMRepository", "CIMQuery", "F", "L", "InMemoryGraphBackend"):
 | `KGraphPyBackend` | kgraphpy file loader | [Backends](backends.md) |
 | `GraphBackendModel` | The backend Protocol | [Backends](backends.md) |
 | `ChangeStatus` | A snapshot of pending changes | [Changes and stats](changes.md) |
+| `lazycim.export` | Writing a model back as its CGMES files | [Export](export.md) |
 | `debug_object` | Inspect an object's fields | [Repository](repository.md) |
 | `lazycim.demo` | Ready-made models | [Demo data](demo.md) |
 

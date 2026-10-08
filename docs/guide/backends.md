@@ -92,13 +92,21 @@ pip install 'LazyCIM[kgraphpy]'
 !!! warning "KGraphPy is not on PyPI"
     `pip install 'LazyCIM[kgraphpy]'` on its own fails, because the extra
     cannot point at a git repository from PyPI. Install `kgraphpy` from GitHub
-    first, as above. Prefer `InMemoryGraphBackend` unless you specifically
-    need the canonicalisation.
+    first, as above. Prefer `InMemoryGraphBackend` unless you need the
+    canonicalisation or [profile export](exporting.md), which needs to know which
+    file each statement came from and so works only through `KGraphPyBackend`.
 
 KGraphPy does more than loading: it also handles model headers, profile
 bundles and DifferenceSets. See
 [Related tools](../project/related-tools.md#dataops) for how it complements
 LazyCIM.
+
+Each file is parsed with kgraphpy's own CIM/XML parser, but under a fixed base
+URI rather than the file's path. kgraphpy keeps the *first* UUID it finds
+anywhere in a resolved identifier, so a path-relative `rdf:ID` resolved against
+a path that itself contains a UUID — a temporary directory named by one, say —
+would turn every object in the file into one. See
+[Troubleshooting](troubleshooting.md#every-object-in-a-file-became-one-object).
 
 !!! warning "`RdflibGraphBackend` is deprecated"
     The class used to be named `RdflibGraphBackend`, even though it always

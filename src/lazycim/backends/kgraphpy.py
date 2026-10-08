@@ -1,10 +1,17 @@
 from __future__ import annotations
 
-from typing import ClassVar, Self
+import hashlib
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar, Self
+from xml.sax import SAXParseException
 
 from kgraphpy.graph import CIMGraph
-from kgraphpy.utilities import load_graphs_from_cimxml
-from rdflib import URIRef
+from kgraphpy.header import CIMMetadataHeader, create_header_attribute
+from kgraphpy.rdf_id_selection import find_rdf_id_or_about
+from loguru import logger
+from rdflib import Graph, URIRef
+from rdflib.exceptions import ParserError
 
 from lazycim._rdf import result_to_sparql_json, to_term
 from lazycim.config import (
@@ -12,8 +19,84 @@ from lazycim.config import (
     env_list,
     env_required,
 )
+from lazycim.constants import MD_FULL_MODEL, MD_NS, RDF_TYPE
+from lazycim.export import Qualifier, SourceFile, vocabulary_source
 
 from ..backend import GraphBackendModel, SparqlJsonResult
+from ._kgraphpy_render import LineRenderer
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from rdflib.term import Node
+
+RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+
+#: What path-relative identifiers (``rdf:ID="_x"``) resolve against while parsing.
+#:
+#: A fixed base rather than the file's own path. kgraphpy keeps the *first*
+#: UUID anywhere in a resolved identifier, so a file under a directory named by
+#: a UUID would otherwise have every subject collapse into that one directory.
+_CIMXML_BASE = "http://lazycim.invalid/cimxml"
+
+#: The identifier on a subject element: ``rdf:ID="_x"`` or ``rdf:about="..."``.
+_SUBJECT_ID = re.compile(r'rdf:(?:ID|about)\s*=\s*"([^"]*)"')
+
+
+def _qualifier(text: str, header_subject: object) -> Qualifier:
+    """Tell from a file's text which identifier form its subjects use.
+
+    The model header is always ``urn:uuid`` and says nothing about the body, so
+    it is left out. Mixed files follow the majority; a file with no subjects
+    gets the CGMES default.
+    """
+    header = str(header_subject)
+    urn = underscore = 0
+    for identifier in _SUBJECT_ID.findall(text):
+        if identifier == header:
+            continue
+        if identifier.startswith("urn:uuid:"):
+            urn += 1
+        elif identifier.startswith(("_", "#_")):
+            underscore += 1
+    return "urn" if urn > underscore else "underscore"
+
+
+def _parse_cimxml(path: Path, data: bytes) -> CIMGraph | None:
+    """Parse one CIM/XML file with kgraphpy's parser, under :data:`_CIMXML_BASE`.
+
+    A file that cannot be parsed is logged and skipped, as kgraphpy's own loader
+    does, rather than failing the whole load.
+    """
+    graph = CIMGraph()
+    try:
+        graph.parse(data=data, format="cimxml", publicID=_CIMXML_BASE)
+    except (ParserError, SAXParseException, ValueError) as error:
+        logger.error("{} could not be parsed and is skipped: {}", path, error)
+        return None
+    return graph
+
+
+def _instance_source(path: Path, graph: Graph, data: bytes) -> SourceFile:
+    """Record one parsed CIM/XML file, with its model header set apart."""
+    header = create_header_attribute(graph)
+
+    triples = Graph()
+    for triple in graph:
+        # The header subject and any blank nodes hanging off it.
+        if triple[0] not in header.reachable_nodes:
+            triples.add(triple)
+
+    return SourceFile(
+        path=path,
+        kind="instance",
+        triples=triples,
+        header_subject=header.subject,
+        header=header.graph,
+        profiles=frozenset(header.profiles or ()),
+        qualifier=_qualifier(data.decode("utf-8", errors="replace"), header.subject),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
 
 
 class KGraphPyBackend(GraphBackendModel):
@@ -56,22 +139,99 @@ class KGraphPyBackend(GraphBackendModel):
         self.name = name
         self.graph = CIMGraph()
 
+        self._sources: list[SourceFile] = []
+
         if files is None:
             files = []
 
         if ontology is not None:
             for rdf_file in ontology:
-                self.graph.parse(rdf_file, format="xml")
+                # Parsed on its own first, so the file's own statements can be
+                # recorded before merging blurs which vocabulary said what.
+                vocabulary = vocabulary_source(rdf_file)
+                for prefix, uri in vocabulary.triples.namespace_manager.namespaces():
+                    self.graph.namespace_manager.bind(prefix, uri)
+                self.graph += vocabulary.triples
+                self._sources.append(vocabulary)
 
-        processors = load_graphs_from_cimxml(files)
-
-        for processor in processors:
-            # Merge namespaces
-            for prefix, uri in processor.graph.namespace_manager.namespaces():
+        # One file at a time, from one read of its bytes: the same bytes are
+        # parsed, hashed and inspected for their identifier style.
+        for file in files:
+            path = Path(file)
+            data = path.read_bytes()
+            parsed = _parse_cimxml(path, data)
+            if parsed is None:
+                continue
+            for prefix, uri in parsed.namespace_manager.namespaces():
                 self.graph.namespace_manager.bind(prefix, uri)
+            self.graph += parsed
+            self._sources.append(_instance_source(path, parsed, data))
 
-            # Add all triples from each graph
-            self.graph += processor.graph
+    @property
+    def sources(self) -> tuple[SourceFile, ...]:
+        """Every file loaded, in load order, as it was when loaded.
+
+        The merged :attr:`graph` is what queries and writes see; these are what
+        profile export compares it against to put each statement back in its
+        own file.
+        """
+        return tuple(self._sources)
+
+    def write_cimxml(
+        self,
+        path: str | Path,
+        triples: Graph,
+        header: Graph,
+        qualifier: Qualifier = "underscore",
+    ) -> None:
+        """Write one file's statements, header first, as CIM/XML.
+
+        This is kgraphpy's own serializer, so the file is laid out the way
+        kgraphpy lays files out -- subjects grouped by type, properties sorted
+        -- whatever the original looked like.
+
+        Parameters
+        ----------
+        path : str | Path
+            Where to write.
+        triples : Graph
+            The file's statements, without its header.
+        header : Graph
+            The model header statements, written first.
+        qualifier : {"underscore", "urn"}
+            Identifier form: ``_x``/``#_x`` or ``urn:uuid:x``.
+        """
+        document = CIMGraph()
+        for prefix, namespace in self.graph.namespace_manager.namespaces():
+            document.namespace_manager.bind(prefix, namespace)
+        document += triples
+
+        header_graph = Graph(bind_namespaces="none")
+        header_graph.namespace_manager.bind("md", MD_NS)
+        header_graph.namespace_manager.bind("rdf", RDF_NS)
+        header_graph += header
+        subject = next(header_graph.subjects(URIRef(RDF_TYPE), URIRef(MD_FULL_MODEL)))
+        document.metadata_header = CIMMetadataHeader(
+            subject=subject, graph=header_graph
+        )
+
+        document.serialize(destination=str(path), format="cimxml", qualifier=qualifier)
+
+    @staticmethod
+    def line_renderer(
+        namespaces: Mapping[str, str], qualifier: Qualifier
+    ) -> LineRenderer:
+        """Render single lines of a file with these prefixes and identifier style.
+
+        What profile export patches a file with, so each edited line reads
+        exactly as kgraphpy would write it.
+        """
+        return LineRenderer(namespaces, qualifier)
+
+    @staticmethod
+    def rdf_id_attr(rdf_type: Node, profiles: list[str]) -> str:
+        """``"ID"`` or ``"about"`` for a new subject, by kgraphpy's profile rules."""
+        return find_rdf_id_or_about(profiles, str(rdf_type))
 
     def execute(self, query: str) -> SparqlJsonResult:
         """

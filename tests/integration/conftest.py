@@ -8,8 +8,10 @@ so the tier degrades gracefully offline.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pytest
-from rdflib import Graph
+from rdflib import BNode, Graph, Namespace
 
 from lazycim import CIMRepository
 
@@ -23,6 +25,8 @@ from ..fixtures.corpora import (
 )
 
 CIM = "http://iec.ch/TC57/CIM100#"
+
+SH = Namespace("http://www.w3.org/ns/shacl#")
 
 #: Marks the whole tier, so `pytest -m "not integration"` skips it.
 pytestmark = pytest.mark.integration
@@ -143,6 +147,74 @@ def validate_against_shapes(shacl_context):
         return service.validate_graphs(prepared, _shapes(profile), None)
 
     return _validate
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What KGVerifyPy said about a set of files against one set of shapes.
+
+    ``violations`` holds one ``(focus node, path, constraint component,
+    message)`` per result. The shape itself is left out on purpose: ENTSO-E's
+    property shapes are mostly blank nodes, whose identity changes from one
+    parse to the next, so they cannot be compared across two validations.
+    """
+
+    conforms: bool
+    violations: frozenset[tuple[str, str, str, str]]
+
+
+def _stable(term) -> str:
+    return "_" if term is None or isinstance(term, BNode) else str(term)
+
+
+@pytest.fixture(scope="session")
+def verify_files(shacl_context):
+    """Return ``verify(paths, shape_key)``, validating files as KGVerifyPy's user would.
+
+    The files are loaded by KGVerifyPy's own ``DataHandler`` from disk, typed
+    from the CIM JSON-LD context, then validated against one ENTSO-E shape set
+    (a key of ``CGMES_SHACL_FILES``).
+    """
+    pytest.importorskip("kgverifypy", reason="needs the 'validation' extra")
+    from kgverifypy.data_handler import DataHandler
+    from kgverifypy.validation_service import ShaclValidationService
+
+    service = ShaclValidationService()
+    shape_cache: dict[str, Graph] = {}
+
+    def _shapes(key: str) -> Graph:
+        if key not in shape_cache:
+            try:
+                path = cgmes_shacl_file(key)
+            except CorpusUnavailable as error:
+                pytest.skip(f"CGMES SHACL shapes unavailable: {error}")
+            shapes = Graph()
+            shapes.parse(str(path), format="turtle")
+            shape_cache[key] = shapes
+        return shape_cache[key]
+
+    def _verify(paths, key: str) -> Verdict:
+        handler = DataHandler()
+        handler.set_data_files([str(path) for path in paths], "cimxml")
+        handler.load_data_files()
+        data = handler.data_graph
+        service.prepare_data_for_validation(
+            data, None, add_datatypes=True, context_data=shacl_context
+        )
+        result = service.validate_graphs(data, _shapes(key), None)
+        report = result.results_graph
+        violations = frozenset(
+            (
+                _stable(report.value(entry, SH.focusNode)),
+                _stable(report.value(entry, SH.resultPath)),
+                _stable(report.value(entry, SH.sourceConstraintComponent)),
+                _stable(report.value(entry, SH.resultMessage)),
+            )
+            for entry in report.subjects(SH.resultSeverity, None)
+        )
+        return Verdict(bool(result.conforms), violations)
+
+    return _verify
 
 
 @pytest.fixture(scope="session")

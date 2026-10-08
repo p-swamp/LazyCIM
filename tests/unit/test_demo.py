@@ -20,8 +20,10 @@ RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 def _forget_memoised_graphs():
     """The parsed graph is cached per process; keep that out of other tests."""
     demo.nordic44_graph.cache_clear()
+    demo.microgrid_graph.cache_clear()
     yield
     demo.nordic44_graph.cache_clear()
+    demo.microgrid_graph.cache_clear()
 
 
 @pytest.fixture
@@ -59,6 +61,7 @@ def fake_corpus(monkeypatch, tmp_path):
     )
 
     monkeypatch.setattr(demo._corpora, "nordic44_files", lambda *a, **k: [instances])
+    monkeypatch.setattr(demo._corpora, "microgrid_files", lambda *a, **k: [instances])
     monkeypatch.setattr(demo._corpora, "cgmes_rdfs_files", lambda *a, **k: [ontology])
     return instances, ontology
 
@@ -271,3 +274,71 @@ def test_the_prewarm_entry_point_fetches_and_reports(fake_corpus, capsys):
     printed = capsys.readouterr().out
     assert "LazyCIM demo data" in printed
     assert "CC BY-NC-SA" in printed
+
+
+# ======================================================
+# MicroGrid
+# ======================================================
+
+
+def test_loading_microgrid_returns_a_wired_repository(fake_corpus):
+    repo = demo.load_microgrid()
+
+    assert isinstance(repo, CIMRepository)
+    assert repo.default_namespace == CIM
+    assert repo.query(L.ACLineSegments).count() == 1
+
+
+def test_the_microgrid_ontology_can_be_left_out(fake_corpus):
+    graph = demo.microgrid_graph(ontology=False)
+
+    assert (URIRef(f"{CIM}IdentifiedObject.name"), None, None) not in graph
+
+
+def test_a_fresh_microgrid_repository_does_not_share_edits(fake_corpus):
+    first = demo.load_microgrid()
+    first.query(L.ACLineSegments).first().name = "EDITED"
+    first.commit()
+
+    second = demo.load_microgrid()
+
+    assert second.query(L.ACLineSegments).where(F.name == "EDITED").count() == 0
+
+
+def test_the_microgrid_parse_is_reused_across_calls(fake_corpus):
+    demo.load_microgrid()
+    demo.load_microgrid()
+
+    assert demo.microgrid_graph.cache_info().misses == 1
+
+
+def test_an_unavailable_microgrid_says_how_to_pre_warm(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise CorpusUnavailable("no network")
+
+    monkeypatch.setattr(demo._corpora, "microgrid_files", unavailable)
+
+    with pytest.raises(CorpusUnavailable, match=r"python -m lazycim.demo"):
+        demo.microgrid_files()
+
+
+def test_describe_states_the_entsoe_terms(fake_corpus):
+    text = demo.describe()
+
+    assert "MicroGrid" in text
+    assert "ENTSO-E" in text
+    assert demo._corpora.MICROGRID_REF[:12] in text
+
+
+def test_the_prewarm_entry_point_fetches_microgrid_too(
+    monkeypatch, fake_corpus, capsys
+):
+    fetched = []
+    monkeypatch.setattr(
+        demo._corpora, "microgrid_files", lambda *a, **k: fetched.append(True) or []
+    )
+
+    demo._main()
+
+    assert fetched == [True]
+    assert "MicroGrid" in capsys.readouterr().out

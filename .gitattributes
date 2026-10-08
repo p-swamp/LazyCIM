@@ -17,3 +17,8 @@
 *.parquet binary
 *.woff binary
 *.woff2 binary
+
+# The mini CGMES exchange is compared byte for byte by the profile export
+# tests, so no checkout may rewrite its line endings.
+tests/fixtures/cgmes_mini/*.xml -text
+tests/fixtures/cgmes_mini/*.rdf -text

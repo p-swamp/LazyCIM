@@ -20,6 +20,7 @@ from lazycim._corpora import (
     default_cache_dir,
     downloads_allowed,
     fetch,
+    microgrid_files,
     nordic44_files,
     nordic44_profile_file,
 )
@@ -326,3 +327,85 @@ def test_shacl_shapes_are_fetched_by_profile(downloads, tmp_path):
 def test_an_unknown_shacl_profile_is_refused(tmp_path):
     with pytest.raises(ValueError, match="Unknown CGMES SHACL profile"):
         cgmes_shacl_file("nonsense", tmp_path)
+
+
+# ======================================================
+# MicroGrid
+# ======================================================
+
+
+def test_microgrid_files_are_cached_under_the_pinned_revision(downloads, tmp_path):
+    paths = microgrid_files(tmp_path)
+
+    assert [path.name for path in paths] == [
+        name.rsplit("/", 1)[-1] for name in _corpora.MICROGRID_FILES
+    ]
+    assert all(path.exists() for path in paths)
+    assert all(_corpora.MICROGRID_REF[:12] in path.parts for path in paths)
+
+
+def test_microgrid_files_come_from_their_own_folders(downloads, tmp_path):
+    microgrid_files(tmp_path)
+
+    assert any(
+        "/MicroGrid-BE-MAS/" in url and url.endswith("_BE_EQ_001.xml")
+        for url in downloads.calls
+    )
+    assert any(
+        "/MicroGrid-BD-MAS/" in url and url.endswith("_EQ_BD_2.xml")
+        for url in downloads.calls
+    )
+    assert all(_corpora.MICROGRID_REF in url for url in downloads.calls)
+
+
+def test_microgrid_is_the_belgian_model_and_its_boundary():
+    names = [name.rsplit("/", 1)[-1] for name in _corpora.MICROGRID_FILES]
+
+    assert sorted(name.split("_")[-2] for name in names if "_BE_" in name) == [
+        "EQ",
+        "GL",
+        "SSH",
+        "SV",
+        "TP",
+    ]
+    assert any("EQ_BD" in name for name in names)
+
+
+def test_the_entsoe_terms_are_announced_before_downloading(
+    downloads, tmp_path, announcements
+):
+    microgrid_files(tmp_path)
+
+    assert len(announcements) == 1
+    assert "ENTSO-E" in announcements[0]
+
+
+def test_a_cached_microgrid_is_not_announced(downloads, tmp_path, announcements):
+    microgrid_files(tmp_path)
+    announcements.clear()
+
+    microgrid_files(tmp_path)
+
+    assert announcements == []
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        "equipment_simple",
+        "steady_state_simple",
+        "topology_simple",
+        "state_variables_simple",
+        "geographical_location_simple",
+        "boundary_simple",
+        "steady_state_complex",
+        "all_profiles_solved",
+        "identified_object",
+        "header",
+    ],
+)
+def test_the_conformity_shape_sets_can_be_fetched(downloads, tmp_path, profile):
+    path = cgmes_shacl_file(profile, tmp_path)
+
+    assert path.name == _corpora.CGMES_SHACL_FILES[profile]
+    assert path.name.endswith("SHACL.ttl")

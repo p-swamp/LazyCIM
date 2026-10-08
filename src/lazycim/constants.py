@@ -11,6 +11,31 @@ RDF_TYPE: Final[str] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 RDFS_SUBCLASS_OF: Final[str] = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
 RDFS_DOMAIN: Final[str] = "http://www.w3.org/2000/01/rdf-schema#domain"
 RDFS_RANGE: Final[str] = "http://www.w3.org/2000/01/rdf-schema#range"
+RDFS_CLASS: Final[str] = "http://www.w3.org/2000/01/rdf-schema#Class"
+RDF_PROPERTY: Final[str] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"
+
+# How a CGMES RDFS vocabulary names itself: an owl:Ontology node carrying the
+# profile's short name and the versioned IRI instance headers conform to.
+OWL_ONTOLOGY: Final[str] = "http://www.w3.org/2002/07/owl#Ontology"
+OWL_VERSION_IRI: Final[str] = "http://www.w3.org/2002/07/owl#versionIRI"
+DCAT_KEYWORD: Final[str] = "http://www.w3.org/ns/dcat#keyword"
+
+# A CGMES class is instantiable in a profile only if that profile's vocabulary
+# stereotypes it concrete; the same class may be abstract in another profile.
+CIMS_STEREOTYPE: Final[str] = (
+    "http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#stereotype"
+)
+UML_CONCRETE: Final[str] = "http://iec.ch/TC57/NonStandard/UML#concrete"
+
+# The IEC 61970-552 model header every CIM/XML exchange file opens with.
+MD_NS: Final[str] = "http://iec.ch/TC57/61970-552/ModelDescription/1#"
+MD_FULL_MODEL: Final[str] = f"{MD_NS}FullModel"
+MD_CREATED: Final[str] = f"{MD_NS}Model.created"
+MD_DESCRIPTION: Final[str] = f"{MD_NS}Model.description"
+MD_PROFILE: Final[str] = f"{MD_NS}Model.profile"
+MD_VERSION: Final[str] = f"{MD_NS}Model.version"
+MD_SUPERSEDES: Final[str] = f"{MD_NS}Model.Supersedes"
+MD_DEPENDENT_ON: Final[str] = f"{MD_NS}Model.DependentOn"
 
 XSD_TYPE_MAP: Final[dict[str, type]] = {
     "http://www.w3.org/2001/XMLSchema#string": str,
