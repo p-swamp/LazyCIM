@@ -332,6 +332,45 @@ def test_a_qualified_edit_then_a_short_name_edit_keeps_the_last(transparent):
     assert stated(store, LINE, EU_SHORT) == {Literal("second")}
 
 
+def test_a_short_name_edited_again_after_a_qualified_edit_keeps_the_last(transparent):
+    repo, store = transparent
+    line = repo.from_uri(LINE)
+
+    line.shortName = "first"
+    line["eu:IdentifiedObject.shortName"] = "second"
+    line.shortName = "third"
+    repo.commit()
+
+    assert line.shortName == "third"
+    assert stated(store, LINE, EU_SHORT) == {Literal("third")}
+
+
+def test_a_qualified_edit_repeated_after_a_short_name_edit_keeps_the_last(transparent):
+    repo, store = transparent
+    line = repo.from_uri(LINE)
+
+    line["eu:IdentifiedObject.shortName"] = "first"
+    line.shortName = "second"
+    line["eu:IdentifiedObject.shortName"] = "third"
+    repo.commit()
+
+    assert stated(store, LINE, EU_SHORT) == {Literal("third")}
+
+
+def test_a_rollback_after_three_edits_by_two_spellings_restores_the_original(
+    transparent,
+):
+    repo, _ = transparent
+    line = repo.from_uri(LINE)
+
+    line.shortName = "first"
+    line["eu:IdentifiedObject.shortName"] = "second"
+    line.shortName = "third"
+    repo.rollback()
+
+    assert line.shortName == "L1"
+
+
 def test_a_rollback_restores_a_qualified_edit(transparent):
     repo, store = transparent
     line = repo.from_uri(LINE)

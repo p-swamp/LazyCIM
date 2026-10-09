@@ -167,6 +167,10 @@ class CIMRepository:
         self._empty_collection_cache: dict[tuple[str, str], str | None] = {}
         self._created: dict[str, DynamicCIMObject] = {}
         self._modified: dict[str, dict[str, tuple[Any, Any]]] = {}
+        # (uri, name) -> when it was last edited, to tell which of a predicate's
+        # two spellings (short name, IRI) was edited last.
+        self._edited_at: dict[tuple[str, str], int] = {}
+        self._edit_count = 0
         self._deleted: dict[str, DynamicCIMObject] = {}
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
@@ -1269,7 +1273,11 @@ class CIMRepository:
         # the later edit is the value, so one addition is kept per predicate.
         modification_additions: dict[tuple[str, str], tuple[str, tuple]] = {}
         for uri, field_changes in list(self._modified.items()):
-            for name, (old_value, new_value) in field_changes.items():
+            # Oldest edit first, so the last edit of a predicate is the one kept.
+            for name, (old_value, new_value) in sorted(
+                field_changes.items(),
+                key=lambda change: self._edited_at.get((uri, change[0]), 0),
+            ):
                 for operation in self._modification_operations(
                     uri, name, old_value, new_value
                 ):
@@ -1300,6 +1308,7 @@ class CIMRepository:
 
         self._created.clear()
         self._modified.clear()
+        self._edited_at.clear()
         self._deleted.clear()
 
     def _apply_runs(self, runs: list[tuple[str, list[tuple]]]) -> None:
@@ -1446,6 +1455,7 @@ class CIMRepository:
 
         self._created.clear()
         self._modified.clear()
+        self._edited_at.clear()
         self._deleted.clear()
 
     def _create_object(
@@ -1625,6 +1635,8 @@ class CIMRepository:
         if uri is None or old_value == new_value or uri in self._created:
             return
         field_changes = self._modified.setdefault(uri, {})
+        self._edit_count += 1
+        self._edited_at[uri, name] = self._edit_count
         if name in field_changes:
             original_old, _ = field_changes[name]
             if original_old == new_value:
