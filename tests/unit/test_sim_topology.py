@@ -16,7 +16,8 @@ def _repo(*equipment):
         uri = f"http://grid/{mrid}"
         triples += [(uri, RDF_TYPE, f"{CIM}{kind}"), (uri, ID, mrid)]
         for name, value in state.items():
-            triples.append((uri, f"{CIM}Switch.{name}", value))
+            owner = name if "." in name else f"Switch.{name}"
+            triples.append((uri, f"{CIM}{owner}", value))
         for number, (node, connected) in enumerate(ends, 1):
             terminal = f"http://grid/{mrid}-T{number}"
             nodes.add(node)
@@ -130,5 +131,35 @@ def test_a_switch_with_one_terminal_is_ignored():
 
 def test_a_grounding_switch_does_not_merge_anything():
     repo = _repo(switch("GroundDisconnector", "G1", "CN1", "CN2", open=False))
+
+    assert connectivity_buses(repo) == {"CN1": "CN1", "CN2": "CN2"}
+
+
+def _line_with(r, x, **kwargs):
+    state = {"ACLineSegment.r": r, "ACLineSegment.x": x}
+    return (
+        "ACLineSegment",
+        "L1",
+        state,
+        [("CN1", kwargs.get("a", True)), ("CN2", True)],
+    )
+
+
+def test_a_line_with_no_impedance_joins_its_nodes():
+    repo = _repo(_line_with(0.0, 0.0))
+
+    assert connectivity_buses(repo) == {"CN1": "CN1", "CN2": "CN1"}
+
+
+def test_a_line_with_any_impedance_keeps_its_nodes_apart():
+    for r, x in ((0.0, 0.1), (0.1, 0.0), (0.1, 0.1)):
+        assert connectivity_buses(_repo(_line_with(r, x))) == {
+            "CN1": "CN1",
+            "CN2": "CN2",
+        }
+
+
+def test_a_disconnected_line_with_no_impedance_does_not_join_anything():
+    repo = _repo(_line_with(0.0, 0.0, a=False))
 
     assert connectivity_buses(repo) == {"CN1": "CN1", "CN2": "CN2"}

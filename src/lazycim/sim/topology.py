@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 from lazycim import F, L
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from lazycim.repository import CIMRepository
 
 #: The switch classes that join two nodes when closed. Grounding switches are
@@ -32,22 +34,38 @@ SWITCHES = (
 )
 
 
-def connectivity_buses(repo: CIMRepository) -> dict[str, str]:
+def terminal_table(repo: CIMRepository) -> pd.DataFrame:
+    """Every terminal with its equipment, node, connected flag and sequence."""
+    return repo.query(L.Terminals).to_dataframe(
+        terminal=F.mRID,
+        equipment=F.ConductingEquipment.mRID,
+        node=F.ConnectivityNode.mRID,
+        connected=F.connected,
+        sequence=F.sequenceNumber,
+    )
+
+
+def connectivity_buses(
+    repo: CIMRepository, terminals: pd.DataFrame | None = None
+) -> dict[str, str]:
     """Group ConnectivityNodes into buses.
 
     A switch joins its two nodes unless it is open, taking the present state
-    over the normal one, or either of its terminals is disconnected.
+    over the normal one, or either of its terminals is disconnected. So does a
+    line with no impedance, which a simulator cannot take as a branch.
+
+    Parameters
+    ----------
+    terminals : pd.DataFrame | None
+        The result of :func:`terminal_table`, when the caller has it already.
 
     Returns
     -------
     dict[str, str]
         Each node's mRID to its bus, named by the smallest mRID in the bus.
     """
-    terminals = repo.query(L.Terminals).to_dataframe(
-        equipment=F.ConductingEquipment.mRID,
-        node=F.ConnectivityNode.mRID,
-        connected=F.connected,
-    )
+    if terminals is None:
+        terminals = terminal_table(repo)
     parent = {node: node for node in terminals["node"]}
 
     def find(node: str) -> str:
@@ -60,21 +78,34 @@ def connectivity_buses(repo: CIMRepository) -> dict[str, str]:
         equipment: list(zip(group["node"], group["connected"], strict=True))
         for equipment, group in terminals.groupby("equipment")
     }
+
+    def join(mrid: str) -> None:
+        """Merge the two nodes of ``mrid`` if both its terminals are connected."""
+        if len(ends.get(mrid, ())) != 2:
+            return
+        (a, a_on), (b, b_on) = ends[mrid]
+        if a_on is not False and b_on is not False:
+            low, high = sorted((find(a), find(b)))
+            parent[high] = low
+
     for switches in SWITCHES:
         states = repo.query(switches).to_dataframe(
             mRID=F.mRID, open=F.open, normalOpen=F.normalOpen
         )
-        if states.empty:
-            continue
         for mrid, present, normal in zip(
-            states["mRID"], states["open"], states["normalOpen"], strict=True
+            states.get("mRID", ()),
+            states.get("open", ()),
+            states.get("normalOpen", ()),
+            strict=True,
         ):
-            open_ = normal if present is None else present
-            if open_ is True or len(ends.get(mrid, ())) != 2:
-                continue
-            (a, a_on), (b, b_on) = ends[mrid]
-            if a_on is not False and b_on is not False:
-                low, high = sorted((find(a), find(b)))
-                parent[high] = low
+            if (normal if present is None else present) is not True:
+                join(mrid)
+
+    lines = repo.query(L.ACLineSegments).to_dataframe(mRID=F.mRID, r=F.r, x=F.x)
+    for mrid, r, x in zip(
+        lines.get("mRID", ()), lines.get("r", ()), lines.get("x", ()), strict=True
+    ):
+        if r == 0 and x == 0:
+            join(mrid)
 
     return {node: find(node) for node in parent}
