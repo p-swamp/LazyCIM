@@ -34,6 +34,9 @@ graphdb = ["requests>=2.31.0"]
 # SHACL validation of CIM/CGMES models, used by the integration tier.
 validation = ["kgverifypy"]
 
+# Runs the exported model in TOPS, for the simulator exporters' integration tests.
+tops = ["tops>=0.3"]
+
 # Pinned so CI and local runs cannot disagree about what a lint error is.
 lint = ["ruff==0.16.9"]
 
@@ -57,6 +60,7 @@ dev = [
     "LazyCIM[tests]",
     "LazyCIM[kgraphpy]",
     "LazyCIM[validation]",
+    "LazyCIM[tops]",
     "LazyCIM[lint]",
     "LazyCIM[docs]",
 ]
