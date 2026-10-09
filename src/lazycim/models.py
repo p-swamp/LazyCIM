@@ -93,6 +93,11 @@ class DynamicCIMObject(BaseModel):
     # in which case creation/modification is not restricted (backwards compatible).
     _ontology_fields: ClassVar[frozenset[str]] = frozenset()
 
+    # Field -> every predicate that short name can mean on this class, as the
+    # ontology declares them (leaf first; the last is what the name meant before
+    # namespaces were told apart). Empty when the ontology is unknown.
+    _field_predicates: ClassVar[dict[str, tuple[str, ...]]] = {}
+
     # The class this model stands for, as an IRI. Models are told apart by it,
     # since ``cim:Equipment`` and ``cu:Equipment`` share a local name (and so
     # the model's ``__name__``) but not their fields. None for a model built
@@ -108,6 +113,10 @@ class DynamicCIMObject(BaseModel):
     # were read or last written. A field value is the coerced Python one; an edit
     # has to remove the term that was actually stored.
     _terms: dict[str, tuple[Term, ...]] = PrivateAttr(default_factory=dict)
+    # What each predicate holds, by predicate IRI, as the field value would
+    # read: the one place a value can be reached when two namespaces share a
+    # short name and the field shows only one of them.
+    _values_by_predicate: dict[str, Any] = PrivateAttr(default_factory=dict)
 
     # Cache expiry state, stamped by the repository when the object is fetched
     # (see lazycim.cache). An unstamped object has nothing that expires.
@@ -305,6 +314,7 @@ class DynamicModelFactory:
         self.cache: dict[str, type[DynamicCIMObject]] = _ByClass()
         self.known_fields: dict[str, dict[str, type]] = _ByClass()
         self.ontology_fields: dict[str, frozenset[str]] = _ByClass()
+        self.field_predicates: dict[str, dict[str, tuple[str, ...]]] = _ByClass()
         self.ontology_only_field_names: dict[str, set[str]] = _ByClass()
 
     def get_or_create_ontology_only(
@@ -312,6 +322,7 @@ class DynamicModelFactory:
         class_name: str,
         ontology_fields: dict[str, type],
         class_iri: str | None = None,
+        field_predicates: dict[str, tuple[str, ...]] | None = None,
     ) -> type[DynamicCIMObject]:
         """Get/create the model for `class_name`, stamping its strict ontology fields.
 
@@ -325,7 +336,9 @@ class DynamicModelFactory:
             ontology_field_names=frozenset(ontology_fields),
             class_iri=class_iri,
         )
-        self.stamp_ontology_fields(class_name, ontology_fields, class_iri)
+        self.stamp_ontology_fields(
+            class_name, ontology_fields, class_iri, field_predicates
+        )
         return model
 
     def stamp_ontology_fields(
@@ -333,16 +346,21 @@ class DynamicModelFactory:
         class_name: str,
         field_names: Iterable[str],
         class_iri: str | None = None,
+        field_predicates: dict[str, tuple[str, ...]] | None = None,
     ) -> None:
         """Record the fields the ontology declares for `class_name`, plus mRID.
 
         Creation and modification are validated against exactly these, so they
         must never include a field that was only discovered in the data.
+        `field_predicates` says which predicates each field can mean.
         """
         key = class_iri or class_name
         fields = frozenset(field_names) | {"mRID"}
         self.ontology_fields[key] = fields
         self.cache[key]._ontology_fields = fields
+        if field_predicates is not None:
+            self.field_predicates[key] = field_predicates
+            self.cache[key]._field_predicates = field_predicates
 
     def get_or_create(
         self,

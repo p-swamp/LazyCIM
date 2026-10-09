@@ -534,7 +534,7 @@ class CIMRepository:
                     continue
                 field_predicates: dict[str, set[str]] = {}
                 reverse_fields: set[str] = set()
-                values, rdf_types, terms = self._group_instance_rows(
+                values, rdf_types, terms, by_predicate = self._group_instance_rows(
                     uri,
                     forward.get(uri, []),
                     reverse.get(uri, []),
@@ -546,6 +546,7 @@ class CIMRepository:
                     values,
                     rdf_types,
                     terms=terms,
+                    by_predicate=by_predicate,
                     field_predicates=field_predicates,
                     reverse_fields=reverse_fields,
                     group=group,
@@ -577,14 +578,14 @@ class CIMRepository:
 
         field_predicates: dict[str, set[str]] = {}
         reverse_fields: set[str] = set()
-        values, rdf_types, terms = self._group_instance_rows(
+        values, rdf_types, terms, by_predicate = self._group_instance_rows(
             uri,
             forward_rows,
             reverse_rows,
             field_predicates=field_predicates,
             reverse_fields=reverse_fields,
         )
-        fresh = self._build_instance(uri, values, rdf_types, terms)
+        fresh = self._build_instance(uri, values, rdf_types, terms, by_predicate)
         self._transplant(obj, fresh)
         self._expiry.stamp(
             obj,
@@ -707,12 +708,13 @@ class CIMRepository:
         rdf_types: list[str],
         *,
         terms: dict[str, tuple[Term, ...]] | None = None,
+        by_predicate: dict[str, Any] | None = None,
         field_predicates: dict[str, set[str]] | None = None,
         reverse_fields: set[str] | None = None,
         group: tuple[str, ...] | None = None,
     ) -> None:
         """Build, validate and cache the object for one resource's field values."""
-        obj = self._build_instance(uri, values, rdf_types, terms)
+        obj = self._build_instance(uri, values, rdf_types, terms, by_predicate)
         self._cache(obj)
         self._expiry.stamp(
             obj,
@@ -727,11 +729,14 @@ class CIMRepository:
         values: dict[str, Any],
         rdf_types: list[str],
         terms: dict[str, tuple[Term, ...]] | None = None,
+        by_predicate: dict[str, Any] | None = None,
     ) -> DynamicCIMObject:
         """Build and validate the object for one resource's field values, uncached.
 
         ``terms`` are the RDF terms the store holds for it, by predicate: what
         an edit has to remove, which the coerced field values cannot say.
+        ``by_predicate`` is what each predicate holds, by predicate IRI.
+        ``by_predicate`` is what each predicate holds, as a field value reads.
         """
         rdf_type = self._ontology.resolve_rdf_type(rdf_types)
         class_name = local_name(rdf_type) if rdf_type else "DynamicCIMObject"
@@ -765,7 +770,10 @@ class CIMRepository:
             and (self.default_namespace or ontology_field_names - {"mRID"})
         ):
             self.models.stamp_ontology_fields(
-                class_name, ontology_field_names, class_iri=rdf_type
+                class_name,
+                ontology_field_names,
+                class_iri=rdf_type,
+                field_predicates=self._field_predicates_of(rdf_type),
             )
 
         obj = model_cls.model_validate(values)
@@ -773,6 +781,7 @@ class CIMRepository:
         obj._uri = uri
         obj._rdf_type = rdf_type
         obj._terms = dict(terms or {})
+        obj._values_by_predicate = dict(by_predicate or {})
         logger.trace("Materialized {} as {}", uri, class_name)
         return obj
 
@@ -833,6 +842,105 @@ class CIMRepository:
         if not candidates:
             return legacy
         return self._registry.choose(reference, candidates, legacy_pick=legacy)
+
+    def _field_predicates_of(self, class_iri: str) -> dict[str, tuple[str, ...]]:
+        """The predicates each field of a class can mean; empty if it is unknown."""
+        try:
+            return self._ontology.field_predicates_for(class_iri)
+        except (ValueError, KeyError):
+            return {}
+
+    def _field_predicate(
+        self, class_iri: str | None, name: str, held: Sequence[str] = ()
+    ) -> str | None:
+        """The predicate the short name `name` means on a class.
+
+        A name that only one predicate can mean is that predicate; a field of
+        another namespace than its class's needs no prefix. A choice arises only
+        on a real conflict: several predicates of that name, in different
+        namespaces, all applicable to the class. `held` are the predicates the
+        object already states for it; one of them is the value being read or
+        replaced, so it is kept (an alias of a declared predicate counts). Only
+        when the object holds none, or several that conflict, does the
+        ``ambiguity`` policy choose: ``warn`` and ``order`` take the first of the
+        search order, else what the name meant before namespaces were told
+        apart, and ``strict`` raises.
+
+        Returns
+        -------
+        str | None
+            The predicate, or None when no predicate is known for the name.
+        """
+        candidates = (
+            self._field_predicates_of(class_iri).get(name, ()) if class_iri else ()
+        )
+        legacy = candidates[-1] if candidates else None
+        pool = self._held_for(candidates, tuple(dict.fromkeys(held)))
+        if len(pool) == 1:
+            return pool[0]
+        if not pool:
+            pool = candidates
+        if not pool:
+            return None
+        if candidates and len({self._registry.split(p)[0] for p in pool}) > 1:
+            return self._registry.choose(
+                name, pool, legacy_pick=legacy if legacy in pool else None
+            )
+        if legacy in pool:
+            return legacy
+        # Predicates of no known class: the default namespace's, else the last.
+        in_default = [
+            p
+            for p in pool
+            if self.default_namespace and p.startswith(self.default_namespace)
+        ]
+        return in_default[-1] if in_default else max(pool)
+
+    def _held_for(
+        self, candidates: Sequence[str], held: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """The held predicates that stand for a field: declared ones, or aliases of them.
+
+        With no declared predicate every held one stands for the field, as the
+        data is all there is to go by.
+        """
+        if not held or not candidates:
+            return held
+        direct = tuple(p for p in held if p in candidates)
+        if direct or not held:
+            return direct
+        equivalents = {e for c in candidates for e in self._registry.equivalents(c)}
+        return tuple(p for p in held if p in equivalents)
+
+    def _settle_shared_names(
+        self, values: dict[str, Any], by_predicate: dict[str, Any], rdf_types: list[str]
+    ) -> None:
+        """Make a short name that two predicates state read one of them, by policy.
+
+        Reading a resource folds each predicate into the field of its local
+        name, and the last one stated used to win, so which did depended on row
+        order. The value is now the one :meth:`_field_predicate` picks: the
+        policy's choice between namespaces, else the ancestor's (what the name
+        has always meant). Links of one namespace are the exception: they stay
+        one collection of every link stated.
+        """
+        grouped: dict[str, list[str]] = {}
+        for predicate in by_predicate:
+            grouped.setdefault(property_name(predicate), []).append(predicate)
+        for name, predicates in grouped.items():
+            if len(predicates) < 2:
+                continue
+            across = len({self._registry.split(p)[0] for p in predicates}) > 1
+            if not across and any(
+                isinstance(by_predicate[p], (LazyObject, LazyList)) for p in predicates
+            ):
+                continue
+            class_iri = (
+                self._ontology.resolve_rdf_type(rdf_types) if rdf_types else None
+            )
+            picked = self._field_predicate(class_iri, name, predicates)
+            if picked in by_predicate:
+                values[name] = by_predicate[picked]
 
     def _can_stamp(self) -> bool:
         """Whether an object of a known type is stamped with its ontology fields.
@@ -1572,6 +1680,7 @@ class CIMRepository:
                 # guard every unset collection would be written to the graph as
                 # the literal "<LazyList count=0>".
                 continue
+            predicate = self._field_predicate(rdf_type, field_name) or predicate
             operations.append(
                 ("add", (uri, predicate, self._term_for(value, predicate)))
             )
@@ -1592,7 +1701,12 @@ class CIMRepository:
         ontology = self._ontology.ontology_schema_for(rdf_type)
         if field_name not in ontology:
             return []
-        _field_type, predicate = ontology[field_name]
+        # The predicate the object already states for the field if it does,
+        # else the one the field means on this class.
+        held = [p for p in obj._terms if property_name(p) == field_name]
+        predicate = (
+            self._field_predicate(rdf_type, field_name, held) or ontology[field_name][1]
+        )
 
         # What the object holds is the coerced Python value, while the store
         # holds a term -- "0.050"^^xsd:double, or a plain "true" -- that never
@@ -1834,11 +1948,13 @@ class CIMRepository:
         *,
         field_predicates: dict[str, set[str]] | None = None,
         reverse_fields: set[str] | None = None,
-    ) -> tuple[dict[str, Any], list[str], dict[str, tuple[Term, ...]]]:
+    ) -> tuple[dict[str, Any], list[str], dict[str, tuple[Term, ...]], dict[str, Any]]:
         """Turn one resource's rows into field values, rdf:type candidates and terms.
 
         The decisions are made by the pure functions in `lazycim._rows`; this
-        only wraps the references they find in lazy proxies.
+        only wraps the references they find in lazy proxies, and settles a
+        short name that two namespaces both state on the resource. The last
+        result is what each predicate holds, by predicate IRI.
 
         When given, `field_predicates` is filled with the predicates each field
         was read from -- for a reverse collection, the forward predicate -- and
@@ -1853,6 +1969,14 @@ class CIMRepository:
                 if len(targets) == 1
                 else LazyList(self, targets)
             )
+        by_predicate: dict[str, Any] = dict(forward.literals_by_predicate)
+        for predicate, targets in forward.references_by_predicate.items():
+            by_predicate[predicate] = (
+                LazyObject(self, targets[0])
+                if len(targets) == 1
+                else LazyList(self, targets)
+            )
+        self._settle_shared_names(values, by_predicate, forward.rdf_types)
         if field_predicates is not None:
             for name, predicates in forward.predicates.items():
                 field_predicates.setdefault(name, set()).update(predicates)
@@ -1864,4 +1988,4 @@ class CIMRepository:
                     field_predicates[name] = reverse_predicates[name]
                 if reverse_fields is not None:
                     reverse_fields.add(name)
-        return values, forward.rdf_types, forward.terms
+        return values, forward.rdf_types, forward.terms, by_predicate

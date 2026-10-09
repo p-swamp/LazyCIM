@@ -279,3 +279,14 @@ def bound_multi_namespace_graph() -> Graph:
     for prefix, uri in (("cim", CIM), ("eu", EU), ("nc", NC), ("cu", CU)):
         graph.bind(prefix, uri)
     return graph
+
+
+def eu_only_short_name_graph() -> Graph:
+    """The bound graph where only ``eu:`` declares ``shortName``, as CGMES 3.0 does.
+
+    Nothing conflicts: on a ``cim:`` object the field of another namespace is
+    just a field, to be read, written and filtered by its short name.
+    """
+    graph = bound_multi_namespace_graph()
+    graph.remove((URIRef(f"{CIM}IdentifiedObject.shortName"), None, None))
+    return graph
