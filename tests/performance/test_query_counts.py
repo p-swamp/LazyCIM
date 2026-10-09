@@ -147,10 +147,10 @@ def test_count_is_a_single_query_at_any_size(synthetic_repository):
     """count() is already aggregate-only; this must not regress."""
     for n_lines in (SMALL, LARGE):
         repo, store = synthetic_repository(n_lines, default_namespace=CIM)
-        # Which namespace declares ACLineSegment is looked up once, on the first
-        # query, and costs one query of its own; see
+        # Steady state: the namespaces, the class hierarchy and the aliases are
+        # each read once, on the first query; see
         # test_the_first_query_pays_for_namespace_discovery_once.
-        repo.namespaces
+        repo.query(L.ACLineSegments).count()
         store.reset_counts()
 
         repo.query(L.ACLineSegments).count()
@@ -161,7 +161,8 @@ def test_count_is_a_single_query_at_any_size(synthetic_repository):
 def test_exists_is_a_single_query_at_any_size(synthetic_repository):
     for n_lines in (SMALL, LARGE):
         repo, store = synthetic_repository(n_lines, default_namespace=CIM)
-        repo.namespaces  # Discovery is a one-off; see the count() test above.
+        # Discovery is a one-off, read on the first query; see the count() test.
+        repo.query(L.ACLineSegments).exists()
         store.reset_counts()
 
         assert repo.query(L.ACLineSegments).exists() is True
@@ -169,7 +170,12 @@ def test_exists_is_a_single_query_at_any_size(synthetic_repository):
 
 
 def test_the_first_query_pays_for_namespace_discovery_once(synthetic_repository):
-    """One extra ontology query per repository, however many queries follow."""
+    """Reading the store's namespaces, hierarchy and aliases is paid once.
+
+    The first query costs the discovery query, the one that reads the class
+    hierarchy (a class stands for its subclasses) and the predicate catalog
+    (which tells whether a namespace is an alias of another), beside its own.
+    """
     for n_lines in (SMALL, LARGE):
         repo, store = synthetic_repository(n_lines, default_namespace=CIM)
         store.reset_counts()
@@ -179,9 +185,11 @@ def test_the_first_query_pays_for_namespace_discovery_once(synthetic_repository)
         with repo.measure() as second:
             repo.query(L.ACLineSegments).count()
 
-        assert (first.queries, second.queries) == (2, 1)
-        assert first.by_kind["ontology"] == 1
+        assert (first.queries, second.queries) == (4, 1)
+        assert first.by_kind["ontology"] == 2
+        assert first.by_kind["catalog"] == 1
         assert second.by_kind.get("ontology", 0) == 0
+        assert second.by_kind.get("catalog", 0) == 0
 
 
 def test_first_does_not_pay_for_the_rows_it_skips(synthetic_repository):

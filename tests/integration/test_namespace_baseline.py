@@ -129,11 +129,6 @@ def test_nordic44_equipment_is_counted_by_its_exact_type(nordic44_repository):
     assert repo.query(L.Equipments).count() > 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR E: a query matches the exact rdf:type, so an abstract "
-    "class such as ConductingEquipment has no instances",
-)
 def test_nordic44_conducting_equipment_counts_its_subclasses(nordic44_repository):
     repo, _ = nordic44_repository
 

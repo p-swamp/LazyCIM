@@ -32,6 +32,7 @@ from ..fixtures.namespaces import (
     EQUIPMENT,
     EU,
     LINE,
+    LINE_2,
     NODE,
     bound_multi_namespace_graph,
 )
@@ -416,7 +417,9 @@ def test_a_class_only_another_namespace_declares_is_found_by_its_short_name():
 
 
 def test_naming_the_namespace_skips_the_lookup():
-    repo, store = make()
+    # Looking for aliases is what else reads the store's namespaces, so it is
+    # off here: only the lookup of the class's namespace is being measured.
+    repo, store = make(namespace_aliases="off")
 
     repo.query(L.BoundaryPoints, namespace=EU).count()
 
@@ -438,7 +441,8 @@ def test_a_name_two_namespaces_declare_queries_the_default_one():
         warnings.simplefilter("error")
         equipment = repo.query(L.Equipments).all()
 
-    assert [e.uri for e in equipment] == [EQUIPMENT]
+    # cim:Equipment, and the lines that are cim:Equipment too; not cu:Equipment.
+    assert {e.uri for e in equipment} == {EQUIPMENT, LINE, LINE_2}
 
 
 def test_a_search_order_settles_the_class_of_a_query():

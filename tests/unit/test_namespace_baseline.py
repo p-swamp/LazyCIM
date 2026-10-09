@@ -153,18 +153,23 @@ def test_a_filter_after_a_collection_hop_binds_every_name_predicate(mixed):
 
 
 def test_two_collection_hops_in_a_row_each_bind_their_own_namespace(mixed):
-    """The first hop is in ``eu:``, the second in ``cim:``; neither is the root's."""
+    """The first hop is in ``eu:``, the second in ``cim:``; neither is the root's.
+
+    The members of the first hop are typed in ``eu:`` or in the namespace the
+    data states it under (the alias), which is what makes it a VALUES.
+    """
     repo, _ = mixed
 
     query = repo.query(L.ConnectivityNodes).BoundaryPoints.Terminals
 
     assert plan_text(query) == (
         "?root <rdf:type> <cim:ConnectivityNode> . "
-        f"?node_1 a <{EU}BoundaryPoint> . "
+        f"VALUES ?type_3 {{ <{EU}BoundaryPoint> <{EU_DATA}BoundaryPoint> }} "
+        "?node_1 a ?type_3 . "
         f"?node_1 <{EU}BoundaryPoint.ConnectivityNode> ?root . "
-        "?node_3 a <cim:Terminal> . "
-        "VALUES ?predicate_4 { <cim:Terminal.ConductingEquipment> <cim:Terminal.name> } "
-        "?node_3 ?predicate_4 ?node_1 ."
+        "?node_4 a <cim:Terminal> . "
+        "VALUES ?predicate_5 { <cim:Terminal.ConductingEquipment> <cim:Terminal.name> } "
+        "?node_4 ?predicate_5 ?node_1 ."
     )
 
 
@@ -259,7 +264,9 @@ def test_a_class_is_queried_in_a_namespace_given_explicitly(mixed):
     assert repo.query(L.BoundaryPoints, namespace=EU).count() == 1
     assert repo.query(L.OperationalLimitTypes, namespace=EU_DATA).count() == 1
     assert repo.query(L.Equipments, namespace=CU).count() == 1
-    assert repo.query(L.Equipments).count() == 1
+    # The default namespace's own Equipment, not cu:'s (and, exactly typed, not
+    # the lines, which a polymorphic query would count as well).
+    assert repo.query(L.Equipments, polymorphic=False).count() == 1
 
 
 def test_a_default_namespace_object_is_found_by_its_mrid(mixed):
@@ -648,11 +655,6 @@ def test_a_field_is_read_by_a_qualified_key():
 # ======================================================
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR E: a query matches the exact rdf:type, so an abstract "
-    "class has no instances",
-)
 def test_an_abstract_class_counts_its_subclasses(mixed):
     repo, _ = mixed
 

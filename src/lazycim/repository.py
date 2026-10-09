@@ -1043,7 +1043,11 @@ class CIMRepository:
         self._extensions.register(cim_class, methods, accepts_filters=accepts_filters)
 
     def query(
-        self, cim_class: CIMClass | str, namespace: str | None = None
+        self,
+        cim_class: CIMClass | str,
+        namespace: str | None = None,
+        *,
+        polymorphic: bool = True,
     ) -> CIMQuery:
         """Create a lazy query rooted in all instances of a CIM class.
 
@@ -1052,6 +1056,12 @@ class CIMRepository:
         its namespace: ``"eu:BoundaryPoint"`` or a full IRI. A bare string such
         as ``"ACLineSegment"`` is not accepted. `namespace` is a prefix or an
         IRI; naming a different one than the class's own is a ``ValueError``.
+
+        A class stands for its subclasses too: ``L.ConductingEquipments`` is
+        every conducting equipment, whatever concrete class the data types it
+        with, and the same goes for the collections the query steps through.
+        ``polymorphic=False`` matches only the exact ``rdf:type`` the data
+        states.
         """
         if isinstance(cim_class, str):
             cim_class = self._class_token(cim_class)
@@ -1066,6 +1076,7 @@ class CIMRepository:
             # Only with a default namespace to start from: without one the
             # class is matched in any namespace, as before.
             _root_inferred=not explicit and self.default_namespace is not None,
+            polymorphic=polymorphic,
         )
 
     def _class_token(self, text: str) -> CIMClass:

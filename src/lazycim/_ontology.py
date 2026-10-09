@@ -46,6 +46,8 @@ class Ontology:
         self._ontology_schemas: dict[str, dict[str, tuple[type, str]]] = {}
         self._field_predicates: dict[str, dict[str, tuple[str, ...]]] = {}
         self._chains: dict[str, tuple[str, ...]] = {}
+        #: Parent class -> its direct subclasses; None until the one query ran.
+        self._children: dict[str, tuple[str, ...]] | None = None
         self._ranges: dict[str, str | None] = {}
         self._domains: dict[str, list[tuple[str, str | None]]] = {}
         #: Properties that declare a ``cims:dataType``: attributes, not links.
@@ -59,6 +61,7 @@ class Ontology:
         self._ontology_schemas.clear()
         self._field_predicates.clear()
         self._chains.clear()
+        self._children = None
         self._ranges.clear()
         self._domains.clear()
         self._datatypes.clear()
@@ -146,6 +149,48 @@ class Ontology:
         if complete:
             self._chains[rdf_type] = resolved
         return resolved, complete
+
+    def descendants(self, class_iri: str) -> tuple[str, ...]:
+        """The class and every class beneath it, however deep.
+
+        The whole hierarchy is read once, in one query, and every later answer
+        is served from it: the downward counterpart of :meth:`chain`, which
+        walks up one class at a time. The class itself is first and the rest
+        sorted, so the same store always gives the same list. A class the
+        ontology does not mention has only itself, and a cyclic
+        ``rdfs:subClassOf`` terminates, listing each class once.
+        """
+        children = self._subclasses()
+        seen = {class_iri}
+        frontier = [class_iri]
+        while frontier:
+            next_frontier = []
+            for parent in frontier:
+                for child in children.get(parent, ()):
+                    if child not in seen:
+                        seen.add(child)
+                        next_frontier.append(child)
+            frontier = next_frontier
+        return (class_iri, *sorted(seen - {class_iri}))
+
+    def _subclasses(self) -> dict[str, tuple[str, ...]]:
+        """Parent -> direct subclasses, read once. Empty when the store cannot say."""
+        if self._children is not None:
+            return self._children
+        try:
+            rows = self._query(
+                f"SELECT ?child ?parent WHERE {{ ?child <{RDFS_SUBCLASS_OF}> ?parent . }}",
+                kind="ontology",
+            )
+        except (ValueError, KeyError):
+            # Not cached: a store that failed is asked again, not taken to
+            # have no hierarchy.
+            return {}
+        grouped: dict[str, set[str]] = {}
+        for row in rows:
+            grouped.setdefault(row["parent"], set()).add(row["child"])
+        self._children = {parent: tuple(sorted(c)) for parent, c in grouped.items()}
+        return self._children
 
     # ======================================================
     # Properties
