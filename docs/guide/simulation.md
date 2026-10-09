@@ -40,6 +40,10 @@ ps = dps.PowerSystemModel(model=sim.model)
 ps.init_dyn_sim()
 ```
 
+The notebook `examples/Nordic44 TOPS Simulation.ipynb` walks through the whole chain on
+Nordic44: it adds the machine dynamics, exports them as a CIM DY file, builds the TOPS model,
+trips a line and plots the response.
+
 ## Options
 
 Pass them to `get_exporter`, after the repository.
