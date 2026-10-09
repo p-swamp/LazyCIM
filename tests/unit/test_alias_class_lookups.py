@@ -260,3 +260,34 @@ def test_a_store_with_no_ontology_is_never_scanned_for_aliases():
     repo.from_uri("http://grid/x")
 
     assert not any("DISTINCT ?predicate" in query for query in store.queries)
+
+
+def test_without_looking_for_aliases_nothing_is_read_for_a_class_chain():
+    repo, store = make(namespace_aliases="off")
+
+    repo._ontology.chain(f"{CIM}IdentifiedObject")
+
+    assert not any("UNION" in query for query in store.queries)
+
+
+def test_a_data_namespace_named_by_the_user_is_still_an_alias():
+    repo, _ = make(namespaces={"eud": EU_DATA})
+
+    chain = repo._ontology.chain(DATA_CLASS)
+
+    assert chain[:2] == [DATA_CLASS, CLASS]
+
+
+def test_the_chain_of_a_class_with_no_parent_is_cached():
+    queries = []
+
+    def query(text, **_kwargs):
+        queries.append(text)
+        return []
+
+    ontology = Ontology(query, canonical=lambda iri: iri)
+
+    ontology.chain("X")
+    ontology.chain("X")
+
+    assert len(queries) == 1

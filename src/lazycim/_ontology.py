@@ -301,7 +301,11 @@ class Ontology:
 
     def _known_twin(self, predicate_uri: str) -> str:
         """The ontology's name for a predicate, if it is already known to have one."""
-        if predicate_uri in self._declared_ranges or self._canonical_if_known is None:
+        # A fast path only: a predicate the ontology declared is not an alias.
+        if (
+            predicate_uri in self._declared_ranges  # pragma: no mutate
+            or self._canonical_if_known is None
+        ):
             return predicate_uri
         return self._canonical_if_known(predicate_uri)
 

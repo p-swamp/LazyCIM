@@ -960,7 +960,7 @@ class _SparqlCompiler:
         family = dict.fromkeys(classes)
         if self._polymorphic and classes:
             ontology = self._repository._ontology
-            for seed in {e for c in classes for e in registry.equivalents(c)}:
+            for seed in sorted({e for c in classes for e in registry.equivalents(c)}):
                 family.update(dict.fromkeys(ontology.descendants(seed)))
         for member in list(family):
             family.update(dict.fromkeys(registry.equivalents(member)))

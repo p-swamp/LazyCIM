@@ -20,6 +20,8 @@ from ..fixtures.namespaces import (
     BOUNDARY_POINT,
     CIM,
     EQUIPMENT,
+    EU,
+    EU_DATA,
     LIMIT_TYPE,
     LINE,
     LINE_2,
@@ -298,3 +300,51 @@ def test_without_the_alias_the_data_namespace_is_not_the_ontologys():
     repo, _ = make(namespace_aliases="off")
 
     assert repo.query(L.OperationalLimitTypes).count() == 0
+
+
+# ======================================================
+# The names an alias gives each class of the family
+# ======================================================
+
+
+def test_the_exact_type_is_found_under_the_data_namespace_too():
+    repo, _ = make()
+
+    assert repo.query(L.OperationalLimitTypes, polymorphic=False).count() == 1
+
+
+def test_a_subclass_typed_in_the_data_namespace_is_counted():
+    graph = multi_namespace_graph()
+    type_as(graph, BOUNDARY_POINT, f"{EU_DATA}BoundaryPoint")
+    graph.remove(
+        (URIRef(BOUNDARY_POINT), URIRef(RDF_TYPE), URIRef(f"{EU}BoundaryPoint"))
+    )
+    repo, _ = make(graph)
+
+    found = {obj.uri for obj in repo.query(L.PowerSystemResources).all()}
+
+    assert BOUNDARY_POINT in found
+
+
+def test_a_class_named_in_the_data_namespace_finds_the_subclasses_of_the_ontologys():
+    graph = multi_namespace_graph()
+    special = "http://grid/Special_1"
+    graph.add(
+        (
+            URIRef(f"{EU}SpecialPoint"),
+            URIRef(RDFS_SUBCLASS_OF),
+            URIRef(f"{EU}BoundaryPoint"),
+        )
+    )
+    type_as(graph, special, f"{EU}SpecialPoint")
+    repo, _ = make(graph)
+
+    found = {obj.uri for obj in repo.query(f"{EU_DATA}BoundaryPoint").all()}
+
+    assert found == {BOUNDARY_POINT, special}
+
+
+def test_the_hierarchy_is_listed_with_the_class_first():
+    ontology = Ontology(Hierarchy([("A", "Z"), ("B", "Z")]))
+
+    assert ontology.descendants("Z") == ("Z", "A", "B")
