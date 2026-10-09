@@ -50,3 +50,21 @@ Consequences:
   present, overrides them.
 - Svedala is node-breaker, so buses are computed by merging ConnectivityNodes
   through closed switches rather than read from the TP profile.
+
+## Dynamics for the Nordic44 demo
+
+`load_nordic44(create_dynamic=True)` loads the CGMES Dynamics profile and gives
+every synchronous machine a `SynchronousMachineTimeConstantReactance`. The
+parameters come from the Nordic44 model in TOPS (18 distinct generator sets,
+per unit on the machine base): each CIM machine takes the set whose `S_n` is
+nearest its `ratedS`, the first listed when two are equally near. TOPS names
+machines by bus number, which the CIM model does not carry, so names cannot be
+matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
+
+| TOPS | CIM attribute |
+|---|---|
+| `H`, `D` | `inertia`, `damping` |
+| `X_d`, `X_d_t`, `X_d_st` | `xDirectSync`, `xDirectTrans`, `xDirectSubtrans` |
+| `X_q`, `X_q_t`, `X_q_st` | `xQuadSync`, `xQuadTrans`, `xQuadSubtrans` |
+| `T_d0_t`, `T_d0_st` | `tpdo`, `tppdo` |
+| `T_q0_t`, `T_q0_st` | `tpqo`, `tppqo` |
