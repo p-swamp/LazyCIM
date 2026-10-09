@@ -589,6 +589,36 @@ class NamespaceRegistry:
                 return f"{alias.canonical_uri}{local}"
         return iri
 
+    def ontology_form(self, iri: str) -> str:
+        """The IRI the ontology declares `iri` under.
+
+        `iri` itself unless it is in a namespace the data states beside the
+        ontology's (an applied alias). Meant for what the ontology does not
+        mention: a name in a namespace the ontology declares is answered
+        without looking for aliases, which costs the predicate catalog.
+        """
+        if self._alias_policy == "off" or self._mode == "explicit":
+            return iri
+        self._ensure()
+        # An alias is a namespace that stands for one of the ontology's, so a
+        # store with no ontology has none, and a name the ontology declares is
+        # not one.
+        if not self.has_ontology() or self._is_ontology_name(iri):
+            return iri
+        return self.canonical(iri)
+
+    def known_ontology_form(self, iri: str) -> str:
+        """:meth:`ontology_form` from what is already known: never reads the store."""
+        if self._alias_cache is None:
+            return iri
+        return self.canonical(iri)
+
+    def _is_ontology_name(self, iri: str) -> bool:
+        namespace = self.split(iri)[0]
+        return any(
+            info.is_ontology and info.uri == namespace for info in self._infos.values()
+        )
+
     @staticmethod
     def _members(canonical: str, applied: Sequence[NamespaceAlias]) -> list[str]:
         """A namespace and every namespace aliased to it."""

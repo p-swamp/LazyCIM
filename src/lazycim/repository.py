@@ -145,7 +145,11 @@ class CIMRepository:
         self.db = cim_db
         self.batch_size = batch_size
         self.models = DynamicModelFactory()
-        self._ontology = Ontology(self._query)
+        self._ontology = Ontology(
+            self._query,
+            canonical=lambda iri: self._registry.ontology_form(iri),
+            canonical_if_known=lambda iri: self._registry.known_ontology_form(iri),
+        )
         self.object_cache: dict[str, DynamicCIMObject] = {}
         self._predicates = PredicateCatalog(
             self._query,

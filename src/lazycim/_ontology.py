@@ -39,8 +39,20 @@ def python_type(range_uri: str | None) -> type:
 class Ontology:
     """Class hierarchy, properties and schemas, as declared in RDFS."""
 
-    def __init__(self, query: QueryFunction) -> None:
+    def __init__(
+        self,
+        query: QueryFunction,
+        canonical: Callable[[str], str] | None = None,
+        canonical_if_known: Callable[[str], str] | None = None,
+    ) -> None:
         self._query = query
+        #: The IRI the ontology declares a class or predicate under, for one
+        #: the data states under another namespace that is an alias of it. May
+        #: read the store (to find the aliases); only asked about what the
+        #: ontology itself does not mention.
+        self._canonical = canonical
+        #: The same, from what is already known: never reads the store.
+        self._canonical_if_known = canonical_if_known
         #: rdf:type -> field types, including fields discovered on instances.
         self.schemas: dict[str, dict[str, type]] = {}
         self._ontology_schemas: dict[str, dict[str, tuple[type, str]]] = {}
@@ -136,10 +148,15 @@ class Ontology:
                 f"SELECT ?parent WHERE {{ <{rdf_type}> <{RDFS_SUBCLASS_OF}> ?parent . }}",
                 kind="ontology",
             )
-            for row in rows:
-                ancestors, ancestors_complete = self._resolve_chain(
-                    row["parent"], visited
-                )
+            parents = [row["parent"] for row in rows]
+            if not parents and self._canonical is not None:
+                # No parent declared: a class of a namespace the data states
+                # beside the ontology's has its hierarchy under the ontology's
+                # name. (A class that is not an alias has the same IRI.)
+                twin = self._canonical(rdf_type)
+                parents = [twin] if twin != rdf_type else []
+            for parent in parents:
+                ancestors, ancestors_complete = self._resolve_chain(parent, visited)
                 chain.extend(ancestors)
                 complete = complete and ancestors_complete
         except (ValueError, KeyError):
@@ -259,6 +276,10 @@ class Ontology:
             kind="ontology",
         )
         declared = rows[0]["range"] if rows else None
+        if declared is None and self._canonical is not None:
+            twin = self._canonical(predicate_uri)
+            if twin != predicate_uri:
+                declared = self.range_of(twin)
         self._ranges[predicate_uri] = declared
         return declared
 
@@ -269,13 +290,20 @@ class Ontology:
         answers from what the domain queries already read, so it never costs a
         query, and is False for a predicate whose class has not been read.
         """
+        predicate_uri = self._known_twin(predicate_uri)
         return predicate_uri in self._datatypes or is_xsd(
             self._declared_ranges.get(predicate_uri)
         )
 
     def declared_range(self, predicate_uri: str) -> str | None:
         """The range read with ``predicate_uri``'s class, without a query of its own."""
-        return self._declared_ranges.get(predicate_uri)
+        return self._declared_ranges.get(self._known_twin(predicate_uri))
+
+    def _known_twin(self, predicate_uri: str) -> str:
+        """The ontology's name for a predicate, if it is already known to have one."""
+        if predicate_uri in self._declared_ranges or self._canonical_if_known is None:
+            return predicate_uri
+        return self._canonical_if_known(predicate_uri)
 
     def range_matches(self, range_uri: str | None, concrete_rdf_type: str) -> bool:
         """Return True if `concrete_rdf_type` is (or is a subclass of) `range_uri`.

@@ -225,6 +225,9 @@ def test_loading_an_object_traces_its_queries_and_materialization(captured_logs)
         "Executing instance query:",
         "Executing ontology query:",
         "Executing ontology query:",
+        # The namespaces, read once: the top of the chain asks whether it is
+        # the alias of another class.
+        "Executing ontology query:",
     ]
     assert "SELECT ?s ?p ?o" in executed[0][2]
 

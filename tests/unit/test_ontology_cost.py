@@ -117,8 +117,10 @@ def test_ontology_lookups_are_reported_as_ontology_work(cim_model):
         repo._ontology.ontology_schema("ACLineSegment", CIM)
         repo._ontology.range_of(f"{CIM}Terminal.ConductingEquipment")
 
-    # One subClassOf query per class, one domain query, one range query.
-    assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN) + 2}
+    # One subClassOf query per class, one domain query, one range query, and
+    # the one-off read of the store's namespaces (the top of the chain asks
+    # whether it is an alias of another class).
+    assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN) + 3}
 
 
 def test_domain_properties_carry_their_range_for_every_class_asked(cim_model):

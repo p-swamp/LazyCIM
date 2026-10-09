@@ -127,6 +127,10 @@ def test_the_chain_is_cached(deep_hierarchy):
 def test_resolving_a_chain_costs_one_query_per_class(deep_hierarchy):
     """Each class is asked for its parents exactly once, however deep it sits."""
     repo, store = deep_hierarchy
+    # The top of the chain has no parent, so it asks whether it is the alias of
+    # another class, which needs the namespaces: read once per repository, and
+    # not part of what each class costs.
+    repo.namespaces
     store.reset_counts()
 
     repo._ontology.chain(f"{CIM}ACLineSegment")
@@ -181,7 +185,9 @@ def test_hierarchy_queries_are_reported_as_ontology_work(deep_hierarchy):
     with repo.measure() as work:
         repo._ontology.chain(f"{CIM}ACLineSegment")
 
-    assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN)}
+    # One per class, and the one-off read of the store's namespaces that the
+    # top of the chain needs to tell it is no alias of another class.
+    assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN) + 1}
 
 
 def test_the_cache_returns_an_isolated_list(deep_hierarchy):
