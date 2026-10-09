@@ -31,6 +31,8 @@ CIMS_DATATYPE: Final[str] = (
     "http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#dataType"
 )
 UML_CONCRETE: Final[str] = "http://iec.ch/TC57/NonStandard/UML#concrete"
+# The stereotype of a class whose values are named individuals (``LimitKind``).
+UML_ENUMERATION: Final[str] = "http://iec.ch/TC57/NonStandard/UML#enumeration"
 
 # The IEC 61970-552 model header every CIM/XML exchange file opens with.
 MD_NS: Final[str] = "http://iec.ch/TC57/61970-552/ModelDescription/1#"

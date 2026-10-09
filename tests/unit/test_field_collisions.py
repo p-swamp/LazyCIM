@@ -38,6 +38,9 @@ def make(graph=None, **options):
     graph = graph if graph is not None else bound_multi_namespace_graph()
     store = RecordingRDFStore(graph)
     options.setdefault("default_namespace", CIM)
+    # The graph states eu: under a second IRI too, which has its own warning
+    # (test_namespace_aliases.py); these are about the short name alone.
+    options.setdefault("namespace_aliases", "off")
     return CIMRepository(store, **options), store
 
 

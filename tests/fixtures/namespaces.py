@@ -25,6 +25,8 @@ from __future__ import annotations
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import XSD
 
+from lazycim.constants import CIMS_STEREOTYPE, UML_ENUMERATION
+
 from .graphs import (
     RDF_TYPE,
     XSD_BOOLEAN,
@@ -155,13 +157,28 @@ def add_multi_namespace_schema(graph: Graph) -> None:
     add_property(
         graph, f"{EU}BoundaryPoint.fromEndName", f"{EU}BoundaryPoint", XSD_STRING
     )
-    # An enumeration in the European namespace.
+    # An enumeration in the European namespace, with one of its values.
+    graph.add(
+        (
+            URIRef(f"{EU}LimitKind"),
+            URIRef(CIMS_STEREOTYPE),
+            URIRef(UML_ENUMERATION),
+        )
+    )
+    _is_a(graph, f"{EU}LimitKind.highVoltage", f"{EU}LimitKind")
     add_property(
         graph,
         f"{EU}OperationalLimitType.kind",
         f"{EU}OperationalLimitType",
         f"{EU}LimitKind",
     )
+    for attribute in ("acceptableDuration", "direction"):
+        add_property(
+            graph,
+            f"{EU}OperationalLimitType.{attribute}",
+            f"{EU}OperationalLimitType",
+            XSD_STRING,
+        )
     add_property(
         graph,
         f"{CU}ContingencyElement.Contingency",
@@ -234,6 +251,13 @@ def add_multi_namespace_instances(graph: Graph) -> None:
         LIMIT_TYPE,
         f"{EU_DATA}OperationalLimitType.kind",
         URIRef(f"{EU_DATA}LimitKind.highVoltage"),
+    )
+    _add(graph, LIMIT_TYPE, f"{EU_DATA}OperationalLimitType.direction", Literal("high"))
+    _add(
+        graph,
+        LIMIT_TYPE,
+        f"{EU_DATA}OperationalLimitType.acceptableDuration",
+        Literal("5"),
     )
 
     # Network Code: a contingency in nc:, its element and equipment in cu:.

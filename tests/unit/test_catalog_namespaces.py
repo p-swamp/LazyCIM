@@ -108,6 +108,8 @@ def test_the_names_the_data_states_are_grouped_by_namespace(mixed):
         "IdentifiedObject.shortName",
         "OperationalLimitType",
         "OperationalLimitType.kind",
+        "OperationalLimitType.direction",
+        "OperationalLimitType.acceptableDuration",
         "LimitKind.highVoltage",
     }
     assert names[EU] == {
@@ -115,6 +117,8 @@ def test_the_names_the_data_states_are_grouped_by_namespace(mixed):
         "BoundaryPoint.ConnectivityNode",
         "BoundaryPoint.fromEndName",
         "IdentifiedObject.shortName",
+        # The graph holds its own RDFS, whose enumeration value is typed.
+        "LimitKind",
     }
     assert "ContingencyElement.Contingency" in names[CU]
     assert "Contingency" in names[NC]

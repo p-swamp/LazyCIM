@@ -160,6 +160,7 @@ class CIMRepository:
             mode=namespace_mode,
             ambiguity=ambiguity,
             aliases=namespace_aliases,
+            data_names=self._predicates.data_namespaces,
         )
         # Only ever read for its truth, so False and None are the same here.
         self._namespace_warning_emitted = False  # pragma: no mutate
@@ -1276,7 +1277,6 @@ class CIMRepository:
                         modification_removals.append(operation)
                     else:
                         _kind, (subject, predicate, _value) = operation
-                        modification_additions.pop((subject, predicate), None)
                         modification_additions[subject, predicate] = operation
         operations.extend(modification_removals)
         operations.extend(modification_additions.values())
@@ -1917,8 +1917,6 @@ class CIMRepository:
         # Values set by predicate (``obj["eu:X.y"] = ...``) that no field carries.
         written = {(predicate, value) for _kind, (_s, predicate, value) in operations}
         for predicate, value in obj._values_by_predicate.items():
-            if value is None or isinstance(value, LazyList):
-                continue
             term = self._term_for(value, predicate)
             if (predicate, term) not in written:
                 operations.append(("add", (uri, predicate, term)))

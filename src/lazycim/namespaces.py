@@ -13,7 +13,7 @@ any of it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -73,11 +73,18 @@ class NamespaceAliasWarning(NamespaceWarning):
 
     def __init__(self, alias: NamespaceAlias) -> None:
         self.alias = alias
+        same_prefix = "yes" if alias.same_prefix else "no"
+        if alias.applied:
+            outcome = "so they are treated as the same namespace"
+        else:
+            outcome = (
+                "so they are probably the same namespace (namespace_aliases="
+                "'apply' would treat them as one)"
+            )
         super().__init__(
             f"{alias.data_uri} is used in the data and {alias.canonical_uri} in "
-            f"the ontology; {alias.matched} of {alias.total} names match, so "
-            f"they are treated as the same namespace "
-            f"({'applied' if alias.applied else 'suggested only'})."
+            f"the ontology; {alias.matched} of {alias.total} names match "
+            f"(same prefix: {same_prefix}), {outcome}."
         )
 
 
@@ -173,13 +180,22 @@ class NamespaceView(Mapping):
 
     def __init__(
         self,
-        infos: Sequence[NamespaceInfo],
-        search_order: Sequence[str] = (),
-        aliases: Sequence[NamespaceAlias] = (),
+        infos: Sequence[NamespaceInfo] | Callable[[], Sequence[NamespaceInfo]],
+        search_order: Sequence[str] | Callable[[], Sequence[str]] = (),
+        aliases: Sequence[NamespaceAlias] | Callable[[], Sequence[NamespaceAlias]] = (),
     ) -> None:
-        self._infos = MappingProxyType({info.prefix: info for info in infos})
-        self._search_order = tuple(search_order)
-        self._aliases = tuple(aliases)
+        # Each may be given as a function: the view then reads it afresh, which
+        # is how it shows a prefix the repository relabelled once it knew two
+        # namespaces to be one.
+        self._source_infos = infos
+        self._source_order = search_order
+        self._source_aliases = aliases
+
+    @property
+    def _infos(self) -> Mapping[str, NamespaceInfo]:
+        source = self._source_infos
+        infos = source() if callable(source) else source
+        return MappingProxyType({info.prefix: info for info in infos})
 
     @property
     def prefixes(self) -> dict[str, str]:
@@ -189,12 +205,20 @@ class NamespaceView(Mapping):
     @property
     def search_order(self) -> tuple[str, ...]:
         """The prefixes tried first when a short name is ambiguous."""
-        return self._search_order
+        source = self._source_order
+        return tuple(source() if callable(source) else source)
 
     @property
     def aliases(self) -> tuple[NamespaceAlias, ...]:
-        """Namespaces detected to be the same, as ``NamespaceAlias`` objects."""
-        return self._aliases
+        """Namespaces detected to be the same, as ``NamespaceAlias`` objects.
+
+        Looking for them reads what the data states, which is done on the
+        first look at this, not when the view is made.
+        """
+        source = self._source_aliases
+        if callable(source):
+            self._source_aliases = source = tuple(source())
+        return tuple(source)
 
     def __getitem__(self, key: str) -> NamespaceInfo:
         if key in self._infos:
@@ -214,16 +238,19 @@ class NamespaceView(Mapping):
         return len(self._infos)
 
     def __repr__(self) -> str:
-        if not self._infos:
+        # Looked for first: finding an alias can relabel a prefix.
+        aliases = self.aliases
+        infos = self._infos
+        if not infos:
             return "<NamespaceView: no namespaces>"
-        width = max(len(prefix) for prefix in self._infos)
+        width = max(len(prefix) for prefix in infos)
         lines = [
             f"{prefix:<{width}}  {info.uri}  [{', '.join(info.sources)}]"
-            for prefix, info in self._infos.items()
+            for prefix, info in infos.items()
         ]
-        if self._search_order:
-            lines.append(f"search order: {', '.join(self._search_order)}")
-        for alias in self._aliases:
+        if self.search_order:
+            lines.append(f"search order: {', '.join(self.search_order)}")
+        for alias in aliases:
             lines.append(f"alias: {alias.data_uri} -> {alias.canonical_uri}")
         return "\n".join(lines)
 

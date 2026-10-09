@@ -33,6 +33,7 @@ from ..fixtures.graphs import RDF_TYPE
 from ..fixtures.namespaces import (
     BOUNDARY_POINT,
     CIM,
+    CU,
     EU,
     LINE,
     LINE_2,
@@ -51,6 +52,9 @@ def make(graph=None, **options):
     graph = graph if graph is not None else bound_multi_namespace_graph()
     store = RecordingRDFStore(graph)
     options.setdefault("default_namespace", CIM)
+    # The graph states eu: under a second IRI too, which has its own warning
+    # (test_namespace_aliases.py); these are about the short name alone.
+    options.setdefault("namespace_aliases", "off")
     return CIMRepository(store, **options), store
 
 
@@ -816,3 +820,67 @@ def test_the_suggested_form_settles_the_conflict_without_a_warning():
         repo.commit()
 
     assert stated(store, NODE, EU_SHORT) == {Literal("N")}
+
+
+# ======================================================
+# Edges
+# ======================================================
+
+
+def test_a_collection_is_stepped_through_by_its_qualified_name(transparent):
+    repo, _ = transparent
+
+    nodes = repo.query(L.ConnectivityNodes).where(
+        F["eu:BoundaryPoints"]["eu:fromEndName"] == "North"
+    )
+
+    assert [node.uri for node in nodes.all()] == [NODE]
+
+
+def test_a_collection_in_another_namespace_is_stepped_through_unqualified(transparent):
+    repo, _ = transparent
+
+    nodes = repo.query(L.ConnectivityNodes).where(
+        F.BoundaryPoints.fromEndName == "North"
+    )
+
+    assert [node.uri for node in nodes.all()] == [NODE]
+
+
+def test_a_predicate_in_another_namespace_can_be_set_by_naming_it(transparent):
+    repo, store = transparent
+    line = repo.from_uri(LINE)
+
+    line["cu:IdentifiedObject.name"] = "in cu"
+    repo.commit()
+
+    assert stated(store, LINE, f"{CU}IdentifiedObject.name") == {Literal("in cu")}
+    assert stated(store, LINE, CIM_NAME) == {Literal("Line 1")}
+
+
+def test_an_edit_by_a_predicate_the_class_has_no_field_for_writes_nothing(transparent):
+    repo, store = transparent
+
+    operations = repo._modification_operations(LINE, f"{CIM}Nothing.field", None, "x")
+
+    assert operations == []
+    assert not stated(store, LINE, f"{CIM}Nothing.field")
+
+
+def test_a_field_the_ontology_fails_to_read_has_no_predicates(transparent):
+    repo, _ = transparent
+
+    def failing(_class_iri):
+        raise KeyError("no such class")
+
+    repo._ontology.field_predicates_for = failing
+
+    assert repo._field_predicates_of(f"{CIM}ACLineSegment") == {}
+
+
+def test_a_new_object_reads_by_predicate_the_field_it_was_made_with(transparent):
+    repo, _ = transparent
+
+    line = repo.L.ACLineSegment(name="New", shortName="S")
+
+    assert line["eu:IdentifiedObject.shortName"] == "S"

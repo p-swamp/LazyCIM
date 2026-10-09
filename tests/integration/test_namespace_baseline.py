@@ -11,12 +11,15 @@ land without flipping its test.
 
 from __future__ import annotations
 
+import warnings
 from contextlib import contextmanager
 
 import pytest
 from rdflib import Literal, URIRef
 
-from lazycim import L
+from lazycim import CIMRepository, F, L, NamespaceAliasWarning
+
+from ..conftest import RecordingRDFStore
 
 CIM = "http://iec.ch/TC57/CIM100#"
 NC = "https://cim4.eu/ns/nc#"
@@ -151,3 +154,99 @@ def test_editing_a_nordic44_resistance_leaves_one_plain_literal(nordic44_reposit
         assert len(values) == 1
         assert isinstance(values[0], Literal)
         assert values[0].datatype is None
+
+
+# ======================================================
+# Aliases: the namespace the data states beside the one the ontology declares
+# ======================================================
+
+EU = "http://iec.ch/TC57/CIM100-European#"
+EU_DATA = "http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#"
+
+
+KIND = f"{EU}OperationalLimitType.kind"
+KIND_DATA = f"{EU_DATA}OperationalLimitType.kind"
+
+
+def test_nordic44_states_the_european_extension_under_an_alias(nordic44_repository):
+    repo, _ = nordic44_repository
+
+    with pytest.warns(NamespaceAliasWarning, match="6 of 6 names match") as caught:
+        [alias] = repo.namespaces.aliases
+
+    assert (alias.data_uri, alias.canonical_uri) == (EU_DATA, EU)
+    assert (alias.matched, alias.total) == (6, 6)
+    assert alias.applied is True
+    # The data file and the RDFS both bind eu, so the store numbered one apart.
+    assert alias.same_prefix is True
+    assert len(caught) == 1
+    # The ontology's eu was numbered apart (eu1) by the store; once it is known
+    # to be the data's eu, it takes the plain prefix the data's files use.
+    assert repo.namespaces.prefixes["eu"] == EU
+    assert "eu1" not in repo.namespaces.prefixes
+    # The names are read in the one catalog query, whatever namespaces there are.
+    assert repo.stats.by_kind["catalog"] == 1
+
+
+def test_a_nordic44_filter_by_the_ontologys_name_matches_the_data(nordic44_repository):
+    repo, _ = nordic44_repository
+    with pytest.warns(NamespaceAliasWarning):
+        repo.namespaces.aliases
+
+    limits = repo.query(L.OperationalLimitTypes).where(
+        F["eu:OperationalLimitType.kind"].has()
+    )
+
+    assert limits.count() == 13
+    assert f"<{KIND_DATA}>" in limits._compile_plan().patterns
+
+
+def test_without_the_alias_a_nordic44_filter_by_the_ontologys_name_finds_nothing(
+    nordic44_graph,
+):
+    repo = CIMRepository(
+        RecordingRDFStore(nordic44_graph),
+        default_namespace=CIM,
+        namespaces={"eu": EU},
+        namespace_aliases="off",
+    )
+
+    limits = repo.query(L.OperationalLimitTypes).where(
+        F["eu:OperationalLimitType.kind"].has()
+    )
+
+    assert limits.count() == 0
+
+
+def test_editing_a_nordic44_limit_kind_keeps_the_predicate_the_data_states(
+    nordic44_repository,
+):
+    repo, store = nordic44_repository
+    with pytest.warns(NamespaceAliasWarning):
+        repo.namespaces.aliases
+    limit = (
+        repo.query(L.OperationalLimitTypes)
+        .where(F["eu:OperationalLimitType.kind"].has())
+        .first()
+    )
+    low = f"{EU_DATA}LimitKind.lowVoltage"
+    high = f"{EU_DATA}LimitKind.highVoltage"
+    subject = URIRef(limit.uri)
+
+    with restored(store.graph, limit.uri):
+        limit["eu:OperationalLimitType.kind"] = low
+        repo.commit()
+
+        assert set(store.graph.objects(subject, URIRef(KIND_DATA))) == {URIRef(low)}
+        assert not set(store.graph.objects(subject, URIRef(KIND)))
+        assert URIRef(high) not in set(store.graph.objects(subject, URIRef(KIND_DATA)))
+
+
+def test_svedala_has_no_alias(svedala_repository):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        aliases = svedala_repository.namespaces.aliases
+
+    # CIM100 and the CIM18 namespace declare the same names, and are never merged.
+    assert aliases == ()
+    assert not [w for w in caught if issubclass(w.category, NamespaceAliasWarning)]

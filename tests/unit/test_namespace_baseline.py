@@ -19,7 +19,7 @@ import pytest
 from rdflib import Literal, URIRef
 from rdflib.namespace import XSD
 
-from lazycim import CIMRepository, F, L
+from lazycim import CIMRepository, F, L, NamespaceAliasWarning
 from lazycim._names import local_name
 
 from ..conftest import RecordingRDFStore
@@ -601,15 +601,11 @@ def test_a_filter_binds_the_predicates_of_every_namespace(mixed):
     assert f"<{EU}IdentifiedObject.shortName>" in plan.patterns
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR D: no alias is detected between the eu: namespace the "
-    "ontology declares and the one Nordic44's data states",
-)
 def test_a_data_namespace_is_aliased_to_its_ontology_namespace(mixed):
     repo, _ = mixed
 
-    aliases = {a.data_uri: a.canonical_uri for a in repo.namespaces.aliases}
+    with pytest.warns(NamespaceAliasWarning, match="treated as the same namespace"):
+        aliases = {a.data_uri: a.canonical_uri for a in repo.namespaces.aliases}
 
     assert aliases == {EU_DATA: EU}
 
