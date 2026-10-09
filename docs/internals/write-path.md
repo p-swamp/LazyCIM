@@ -72,17 +72,50 @@ assert repo.status().has_changes is False
 
 A field edited five times commits as one write.
 
+The key is the field's short name, or the predicate IRI when the edit came
+through a qualified key (`line["eu:IdentifiedObject.shortName"] = ...`). Both
+can exist for one predicate; the commit keeps one addition for each
+`(subject, predicate)`, the last edit's, and a rollback restores the latest
+edit first so a field edited both ways ends at its original value.
+
+## Which predicate, which term
+
+An edit is a removal of what the store holds and an addition of the new value.
+Both are decided from what was *read*, not from the Python value:
+
+- **The predicate.** A field's own predicate: the one the object already states
+  for it if it states one (an alias of the declared predicate counts), else the
+  one the ontology declares. A new value in a namespace that is an alias uses
+  the ontology's namespace; stored data is never rewritten. A short name that
+  two namespaces declare on the class is settled by the `ambiguity` policy,
+  unless the object holds one of them. A qualified key names it.
+- **The removal.** The exact RDF term that was read — `"0.05"` plain or
+  `"0.05"^^xsd:double` — kept on the object (`_terms`) when it was
+  materialised. Removing the Python value's own spelling would leave a typed
+  literal behind and the store with two values. With no term to go by (an
+  object not read from the store) it falls back to the value's spellings.
+- **The addition.** A stored reference stays a reference and a stored literal
+  keeps its datatype and language. With nothing stored, an XSD range types the
+  value, a `cims:dataType` attribute is written plain (CIM/XML has no
+  datatypes), and a string with a URI scheme becomes an IRI only when the field
+  is not an attribute: a URL in a description is text.
+
 ## Creating
 
 `repo.L.VoltageLevel(name=..., Substation=sub)` goes through `_create_object`:
 
-1. Resolve the namespace, from the argument or `default_namespace`. Neither
-   means a `ValueError` — there is nowhere to mint a URI.
-2. Validate every field name against the ontology schema.
+1. Resolve the class IRI. A namespace you name wins (`repo.L.eu.X(...)`, an IRI
+   or a registered prefix). Otherwise the name is settled among the namespaces
+   whose ontology declares a class of that name, `default_namespace` being the
+   pick where it is one of them, under the repository's `ambiguity` policy. No
+   class and no default is a `ValueError` — there is nowhere to mint a URI.
+2. Validate every field name against the ontology schema of that class.
 3. Build the class from **ontology fields only**, never discovered ones.
 4. Generate an `mRID` (a uuid4) unless given, and derive the URI as
    `urn:uuid:<mRID>`.
-5. Register in `_created` and in the object cache, under both keys.
+5. Remember the class IRI as the object's `rdf:type`, so commit types it in the
+   namespace it was created in, whatever the default is.
+6. Register in `_created` and in the object cache, under both keys.
 
 ## Relating
 

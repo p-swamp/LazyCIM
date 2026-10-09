@@ -28,7 +28,20 @@ import and nothing to generate. Singular and plural both name the same class:
 assert repo.query(L.ACLineSegment).count() == repo.query(L.ACLineSegments).count()
 ```
 
-Passing anything other than an `L` token is refused, rather than guessed at:
+A class stands for its subclasses too, so a query for an abstract class finds
+its concrete ones. `polymorphic=False` asks for the exact `rdf:type` instead:
+
+```python
+assert repo.query(L.ConductingEquipments).count() > 0
+assert repo.query(L.ConductingEquipments, polymorphic=False).count() == 0
+```
+
+A model that mixes namespaces can name the class's namespace too
+(`L.eu.BoundaryPoints`, `repo.query("eu:BoundaryPoint")`); see
+[Namespaces](namespaces.md).
+
+Passing a bare class name, or anything other than an `L` token or a qualified
+name, is refused, rather than guessed at:
 
 ```python
 try:
