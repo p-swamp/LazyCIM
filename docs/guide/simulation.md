@@ -44,6 +44,9 @@ The notebook `examples/Nordic44 TOPS Simulation.ipynb` walks through the whole c
 Nordic44: it adds the machine dynamics, exports them as a CIM DY file, builds the TOPS model,
 trips a line and plots the response.
 
+`examples/A small grid in TOPS.ipynb` starts from nothing instead: it creates a three-bus grid
+in an empty repository, simulates it, then edits the graph and simulates again.
+
 ## Options
 
 Pass them to `get_exporter`, after the repository.
