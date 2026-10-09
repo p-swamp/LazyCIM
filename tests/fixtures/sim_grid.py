@@ -1,0 +1,182 @@
+"""A three-bus grid small enough to check a simulator model by hand.
+
+::
+
+    G1 -- A1 --[B1]-- A2 --L1-- B --T1-- C -- LD1      400 kV: A, B    132 kV: C
+                                 |        |
+                                SH1      LD2 (disconnected)
+
+``A1`` and ``A2`` are two ConnectivityNodes of one bus, joined by the closed
+breaker ``B1``. Nothing here is a profile: the schema is inferred from the data.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from lazycim import CIMRepository
+from lazycim.backends.memory import InMemoryGraphBackend
+
+from .graphs import CIM, RDF_TYPE, graph_from_triples
+
+ID = f"{CIM}IdentifiedObject.mRID"
+NAME = f"{CIM}IdentifiedObject.name"
+
+
+def uri(mrid: str) -> str:
+    return f"http://grid/{mrid}"
+
+
+class Grid:
+    """Collects triples, one object at a time."""
+
+    def __init__(self) -> None:
+        self.triples: list[tuple[str, str, Any]] = []
+
+    def add(self, kind: str, mrid: str, name: str | None = None, **props: Any) -> None:
+        """An object; ``props`` keys are ``Class_property``, values references
+        when they are another object's :func:`uri`."""
+        self.triples += [(uri(mrid), RDF_TYPE, f"{CIM}{kind}"), (uri(mrid), ID, mrid)]
+        if name:
+            self.triples.append((uri(mrid), NAME, name))
+        for key, value in props.items():
+            self.triples.append((uri(mrid), f"{CIM}{key.replace('_', '.', 1)}", value))
+
+    def terminal(self, equipment: str, number: int, node: str, **props: Any) -> str:
+        mrid = f"T-{equipment}-{number}"
+        self.add(
+            "Terminal",
+            mrid,
+            Terminal_ConductingEquipment=uri(equipment),
+            Terminal_ConnectivityNode=uri(node),
+            Terminal_sequenceNumber=number,
+            **{"ACDCTerminal_connected": True, **props},
+        )
+        return mrid
+
+    def repository(self) -> CIMRepository:
+        backend = InMemoryGraphBackend("sim", graph=graph_from_triples(self.triples))
+        return CIMRepository(backend, default_namespace=CIM)
+
+
+def tiny_grid(
+    *,
+    with_dynamics: bool = True,
+    line_connected: bool = True,
+    line_z: tuple[float, float] = (1.6, 16.0),
+    line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
+) -> CIMRepository:
+    g = Grid()
+
+    for kv, mrid in ((400, "BV-400"), (132, "BV-132")):
+        g.add("BaseVoltage", mrid, BaseVoltage_nominalVoltage=kv)
+    for mrid, base in (("VL-400", "BV-400"), ("VL-132", "BV-132")):
+        g.add("VoltageLevel", mrid, VoltageLevel_BaseVoltage=uri(base))
+    for node, level in (
+        ("A1", "VL-400"),
+        ("A2", "VL-400"),
+        ("B", "VL-400"),
+        ("C", "VL-132"),
+    ):
+        g.add(
+            "ConnectivityNode",
+            f"CN-{node}",
+            node,
+            ConnectivityNode_ConnectivityNodeContainer=uri(level),
+        )
+
+    # A1 -- breaker -- A2
+    g.add("Breaker", "B1", "B1", Switch_open=False)
+    g.terminal("B1", 1, "CN-A1")
+    g.terminal("B1", 2, "CN-A2")
+
+    # A2 -- line -- B
+    g.add(
+        "ACLineSegment",
+        "L1",
+        "L1",
+        ACLineSegment_r=line_z[0],
+        ACLineSegment_x=line_z[1],
+        ACLineSegment_bch=0.0001,
+        ConductingEquipment_BaseVoltage=uri("BV-400"),
+    )
+    g.terminal("L1", 1, line_ends[0])
+    g.terminal("L1", 2, line_ends[1], ACDCTerminal_connected=line_connected)
+
+    # B -- transformer -- C, tapped on the C side
+    g.add("PowerTransformer", "T1", "T1")
+    t1 = g.terminal("T1", 1, "CN-B")
+    t2 = g.terminal("T1", 2, "CN-C")
+    for number, terminal, rated_u, r, x in (
+        (1, t1, 400, 0.4, 24.0),
+        (2, t2, 132, 0.0, 0.0),
+    ):
+        g.add(
+            "PowerTransformerEnd",
+            f"T1-E{number}",
+            PowerTransformerEnd_endNumber=number,
+            PowerTransformerEnd_ratedU=rated_u,
+            PowerTransformerEnd_ratedS=300.0,
+            PowerTransformerEnd_r=r,
+            PowerTransformerEnd_x=x,
+            PowerTransformerEnd_PowerTransformer=uri("T1"),
+            TransformerEnd_Terminal=uri(terminal),
+        )
+    g.add(
+        "RatioTapChanger",
+        "T1-TAP",
+        RatioTapChanger_step=11,
+        RatioTapChanger_neutralStep=10,
+        RatioTapChanger_stepVoltageIncrement=1.25,
+        RatioTapChanger_neutralU=132.0,
+        RatioTapChanger_TransformerEnd=uri("T1-E2"),
+    )
+
+    # Loads at C
+    g.add("ConformLoad", "LD1", "LD1", EnergyConsumer_p=50.0, EnergyConsumer_q=10.0)
+    g.terminal("LD1", 1, "CN-C")
+    g.add("ConformLoad", "LD2", "LD2", EnergyConsumer_p=7.0, EnergyConsumer_q=1.0)
+    g.terminal("LD2", 1, "CN-C", ACDCTerminal_connected=False)
+
+    # Shunt at B
+    g.add(
+        "LinearShuntCompensator",
+        "SH1",
+        "SH1",
+        LinearShuntCompensator_bPerSection=0.001,
+        ShuntCompensator_sections=2,
+    )
+    g.terminal("SH1", 1, "CN-B")
+
+    # Generator at A1
+    g.add("RegulatingControl", "RC-G1", RegulatingControl_targetValue=404.0)
+    g.add(
+        "SynchronousMachine",
+        "G1",
+        "G1",
+        RotatingMachine_ratedS=500.0,
+        RotatingMachine_p=-300.0,
+        RotatingMachine_q=-20.0,
+        RegulatingCondEq_RegulatingControl=uri("RC-G1"),
+    )
+    g.terminal("G1", 1, "CN-A1")
+    if with_dynamics:
+        g.add(
+            "SynchronousMachineTimeConstantReactance",
+            "DYN-G1",
+            SynchronousMachineDynamics_SynchronousMachine=uri("G1"),
+            RotatingMachineDynamics_inertia=4.5,
+            RotatingMachineDynamics_damping=0.0,
+            SynchronousMachineTimeConstantReactance_xDirectSync=1.8,
+            SynchronousMachineTimeConstantReactance_xQuadSync=1.7,
+            SynchronousMachineTimeConstantReactance_xDirectTrans=0.3,
+            SynchronousMachineTimeConstantReactance_xQuadTrans=0.55,
+            SynchronousMachineTimeConstantReactance_xDirectSubtrans=0.2,
+            SynchronousMachineTimeConstantReactance_xQuadSubtrans=0.25,
+            SynchronousMachineTimeConstantReactance_tpdo=8.0,
+            SynchronousMachineTimeConstantReactance_tpqo=0.4,
+            SynchronousMachineTimeConstantReactance_tppdo=0.03,
+            SynchronousMachineTimeConstantReactance_tppqo=0.05,
+        )
+
+    return g.repository()

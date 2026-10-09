@@ -99,3 +99,20 @@ def test_a_failed_build_leaves_no_model_and_no_stale_problems():
 def test_a_target_must_implement_convert():
     with pytest.raises(NotImplementedError, match=r"^Exporter\.convert$"):
         Exporter(object()).build()
+
+
+def test_a_row_name_is_the_name_or_else_the_mrid():
+    assert base.unique_names(["a", "b"], ["Line 1", None]) == {
+        "a": "Line 1",
+        "b": "b",
+    }
+
+
+def test_objects_that_share_a_name_get_a_short_mrid_suffix():
+    names = base.unique_names(["12345678-aaaa", "87654321-bbbb", "c"], ["X", "X", "Y"])
+
+    assert names == {
+        "12345678-aaaa": "X [12345678]",
+        "87654321-bbbb": "X [87654321]",
+        "c": "Y",
+    }

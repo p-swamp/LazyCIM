@@ -21,7 +21,8 @@ offender at once.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -141,3 +142,17 @@ def get_exporter(name: str, repo: CIMRepository, **options: Any) -> Exporter:
         raise KeyError(f'No exporter named "{name}"; known: {known}') from None
 
     return cls(repo, **options)
+
+
+def unique_names(mrids: Iterable[str], names: Iterable[str | None]) -> dict[str, str]:
+    """A distinct row name for each object: its own name, else its mRID.
+
+    Objects that share a name get a short mRID suffix, so the name still reads.
+    """
+    named = [(m, str(n).strip() if n else m) for m, n in zip(mrids, names, strict=True)]
+    count = Counter(name for _, name in named)
+
+    return {
+        mrid: name if count[name] == 1 else f"{name} [{mrid[:8]}]"
+        for mrid, name in named
+    }
