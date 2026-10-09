@@ -100,9 +100,7 @@ shown = io.StringIO()
 with contextlib.redirect_stdout(shown):
     debug_object(line)
 
-assert any(
-    row.startswith("shortName  [eu]") for row in shown.getvalue().splitlines()
-)
+assert any(row.startswith("shortName  [eu]") for row in shown.getvalue().splitlines())
 ```
 
 ## When a short name is ambiguous
