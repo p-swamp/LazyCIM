@@ -141,6 +141,7 @@ nav:
       - The write path: internals/write-path.md
       - Profile export: internals/profile-export.md
       - Writing a backend: internals/backend-protocol.md
+      - Simulator exporters: internals/sim.md
   - API reference:
       - Overview: api/index.md
       - Repository: api/repository.md
