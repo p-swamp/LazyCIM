@@ -366,7 +366,10 @@ whatever the size of the graph and however many classes follow:
 After that a `count()` is one query again. `namespace_mode="explicit"` skips the
 first, and `namespace_aliases="off"` the predicate catalog's part in aliasing.
 On a very large GraphDB store the catalog is a `DISTINCT` over every triple, the
-most expensive of the three. See [Performance](performance.md).
+most expensive of the three: on the 120,000-triple Svedala graph held in
+rdflib it took about two minutes. If your store has no alias (the data and the
+RDFS state each namespace under the same IRI), `namespace_aliases="off"`
+spares it on queries that do not filter. See [Performance](performance.md).
 
 → [Querying](querying.md) · [Filtering with F](filtering.md) ·
 [Creating and editing](writing.md) · [Troubleshooting](troubleshooting.md)
