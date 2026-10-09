@@ -34,7 +34,8 @@ def _nodes_per_bus(repo):
 
 def test_nordic44_buses_are_its_topological_nodes():
     """One bus per node, apart from the buses whose terminals are all
-    disconnected, which the TP leaves with no node at all."""
+    disconnected, which the TP leaves with no node at all, and the one where a
+    zero-impedance line joins two nodes the TP keeps apart."""
     found = _nodes_per_bus(load_nordic44())
 
     owners = defaultdict(int)
@@ -42,9 +43,9 @@ def test_nordic44_buses_are_its_topological_nodes():
         for node in topological:
             owners[node] += 1
 
-    assert all(len(topological) == 1 for topological in found.values())
+    assert sorted(len(topological) for topological in found.values()) == [1] * 45 + [2]
     assert set(owners.values()) == {1}
-    assert len(found) == len(owners)
+    assert len(owners) == len(found) + 1
 
 
 def test_svedala_buses_never_split_a_topological_node():
