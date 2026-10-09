@@ -29,6 +29,13 @@ from ..fixtures.namespaces import (
     bound_multi_namespace_graph,
 )
 
+# The synthetic graph states ``eu:`` under a second IRI, as Nordic44 does, so the
+# first look at the namespaces says so once (by design, never silently). These
+# tests are about something else; test_namespace_aliases.py is about the alias.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore::lazycim.namespaces.NamespaceAliasWarning"
+)
+
 
 def bound_store():
     """The multi-namespace model, with the prefixes a CIM/XML file would bind."""
