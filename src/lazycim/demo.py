@@ -57,7 +57,7 @@ from typing import TYPE_CHECKING, Any
 
 from rdflib import Graph, Literal, URIRef
 
-from lazycim import L, _corpora
+from lazycim import F, L, _corpora
 from lazycim._corpora import CorpusUnavailable
 from lazycim._nordic44_dynamics import machine_dynamics
 from lazycim.backends.memory import InMemoryGraphBackend
@@ -72,6 +72,7 @@ __all__ = [
     "CIM_NC",
     "NC",
     "CorpusUnavailable",
+    "add_nordic44_dynamics",
     "cache_dir",
     "cgmes_profile_files",
     "describe",
@@ -352,13 +353,39 @@ def load_nordic44(
     repo = CIMRepository(backend, **repository_kwargs)
 
     if create_dynamic:
-        for machine in repo.query(L.SynchronousMachines).all():
+        add_nordic44_dynamics(repo)
+
+    return repo
+
+
+def add_nordic44_dynamics(repo: CIMRepository) -> int:
+    """Give every synchronous machine without one a ``SynchronousMachineTimeConstantReactance``.
+
+    The parameters are those of the Nordic44 model in TOPS with the nearest
+    rated power; see ``load_nordic44(create_dynamic=True)``, which calls this.
+    The repository needs the Dynamics profile in its ontology, which is
+    ``cgmes_profile_files(dynamics=True)``. The result is committed.
+
+    Returns
+    -------
+    int
+        How many were added.
+    """
+    have = set(
+        repo.query(L.SynchronousMachineTimeConstantReactances)
+        .to_dataframe(machine=F.SynchronousMachine.mRID)
+        .get("machine", ())
+    )
+    added = 0
+    for machine in repo.query(L.SynchronousMachines).all():
+        if machine.mRID not in have:
             repo.L.SynchronousMachineTimeConstantReactance(
                 SynchronousMachine=machine, **machine_dynamics(float(machine.ratedS))
             )
-        repo.commit()
+            added += 1
+    repo.commit()
 
-    return repo
+    return added
 
 
 # ======================================================

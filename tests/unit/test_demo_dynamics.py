@@ -2,7 +2,7 @@
 
 import pytest
 
-from lazycim import F, L, demo
+from lazycim import CIMRepository, F, L, demo
 from lazycim._nordic44_dynamics import machine_dynamics
 
 CIM = "http://iec.ch/TC57/CIM100#"
@@ -226,3 +226,27 @@ def test_dynamics_need_a_private_copy_of_the_graph(fake_nordic):
         match=r"^create_dynamic writes to the graph, so it needs fresh=True$",
     ):
         demo.load_nordic44(fresh=False, create_dynamic=True)
+
+
+# ======================================================
+# add_nordic44_dynamics
+# ======================================================
+
+
+def test_dynamics_can_be_added_to_a_repository_of_ones_own(fake_nordic):
+    repo = CIMRepository(
+        demo.nordic44_backend(dynamics=True), default_namespace=demo.CIM100
+    )
+
+    added = demo.add_nordic44_dynamics(repo)
+
+    assert added == 2
+    assert sorted(_dynamics(repo)["machine"]) == ["M1", "M2"]
+    assert repo.status().created == []
+
+
+def test_adding_dynamics_twice_adds_nothing_the_second_time(fake_nordic):
+    repo = demo.load_nordic44(create_dynamic=True)
+
+    assert demo.add_nordic44_dynamics(repo) == 0
+    assert repo.query(L.SynchronousMachineTimeConstantReactances).count() == 2
