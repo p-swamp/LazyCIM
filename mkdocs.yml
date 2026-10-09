@@ -129,6 +129,7 @@ nav:
       - CGMES profiles: guide/profiles.md
       - Transactions: guide/transactions.md
       - Exporting: guide/exporting.md
+      - Simulator models: guide/simulation.md
       - Performance: guide/performance.md
       - Troubleshooting: guide/troubleshooting.md
   - Internals:

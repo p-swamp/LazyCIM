@@ -68,3 +68,34 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
 | `X_q`, `X_q_t`, `X_q_st` | `xQuadSync`, `xQuadTrans`, `xQuadSubtrans` |
 | `T_d0_t`, `T_d0_st` | `tpdo`, `tppdo` |
 | `T_q0_t`, `T_q0_st` | `tpqo`, `tppqo` |
+
+## How the TOPS tables are filled
+
+- **Buses.** `connectivity_buses` merges ConnectivityNodes through closed
+  switches and through lines with no impedance, which TOPS cannot take as a
+  branch. A bus is named after its smallest node mRID's name, with a short mRID
+  suffix when two buses share a name. Its `V_n` is the nominal voltage of the
+  node's container.
+- **Lines.** Unit `Ohm`: `r` and `x` in ohm, `bch` in siemens, over the whole
+  line. CIM `length` is not used; Nordic44 carries 0.
+- **Transformers.** `R` and `X` are per unit on the first winding's `ratedU`
+  and `ratedS`, the second winding referred across. The ratio is
+  `(U2 / Vn_to) / (U1 / Vn_from)` where `U` is the winding's rated voltage moved
+  by the tap changer, `neutralU * (1 + (step - neutralStep) * increment / 100)`,
+  and `Vn` is the nominal voltage of the bus. It goes in `ratio_from`.
+- **Loads.** `p` and `q` as the graph has them, in MW and Mvar.
+- **Shunts.** `Q = b * sections * V_n^2` in Mvar; positive is capacitive.
+- **Generators.** CIM `p` is negative when generating, so `P = -p`. `V` is the
+  `RegulatingControl.targetValue` over the bus voltage. The dynamics are the
+  `SynchronousMachineTimeConstantReactance` of the machine over the `defaults`.
+- **Slack.** The bus of the in-service machine with the largest `ratedS`.
+
+## Checked against
+
+The Nordic44 model with `create_dynamic=True` runs in TOPS: the initial state is
+an equilibrium, an undisturbed simulation stays there, and a line trip is
+survived (`tests/integration/test_sim_tops.py`). Voltages of the power flow
+match the state variables of the model exactly on the buses with a machine and
+within 3% on the others. Ignoring the tap changers makes that 4.3%, and
+reversing them 6%, so the tap handling is right and what is left comes from the
+source data.
