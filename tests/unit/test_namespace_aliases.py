@@ -318,6 +318,20 @@ def test_a_new_value_is_written_with_the_ontologys_predicate(eu_only):
     assert not stated(store, node.uri, DATA_SHORT)
 
 
+def test_a_new_value_set_by_the_data_iri_is_written_with_the_ontologys_predicate(
+    eu_only,
+):
+    repo, store = eu_only
+    node = repo.from_mRID("CN-1")
+    find_aliases(repo)
+
+    node[DATA_SHORT] = "N"
+    repo.commit()
+
+    assert stated(store, node.uri, EU_SHORT) == {Literal("N")}
+    assert not stated(store, node.uri, DATA_SHORT)
+
+
 def test_a_new_object_is_written_with_the_ontologys_predicate(eu_only):
     repo, store = eu_only
 
