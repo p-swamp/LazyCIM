@@ -145,6 +145,27 @@ class DynamicCIMObject(BaseModel):
         if repo is not None:
             repo._record_modification(self, name, old_value, value)
 
+    def __getitem__(self, key: str) -> Any:
+        """The value a name that states its namespace refers to.
+
+        ``obj["eu:IdentifiedObject.shortName"]``, a full IRI, or
+        ``obj["IdentifiedObject.shortName"]``. Short names keep reading as
+        attributes; this settles a name two namespaces share.
+        """
+        if not isinstance(key, str):
+            raise TypeError("A CIM object is indexed by a field name or predicate.")
+        if self._repo is None:
+            return self._values_by_predicate[key]
+        return self._repo._read_by_key(self, key)
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        """Set the value a qualified name refers to; the edit is tracked by its IRI."""
+        if not isinstance(key, str):
+            raise TypeError("A CIM object is indexed by a field name or predicate.")
+        if self._repo is None:
+            raise ValueError("Object is not attached to a repository.")
+        self._repo._write_by_key(self, key, value)
+
     def delete(self) -> None:
         """Mark this object for deletion; takes effect on the next `repo.commit()`."""
         if self._repo is None:

@@ -455,14 +455,30 @@ class NamespaceRegistry:
         prefix, colon, local = name.partition(":")
         if not colon:
             return None
+        return f"{self.prefix_namespace(prefix, name)}{local}"
+
+    def prefix_namespace(self, prefix: str, written: str | None = None) -> str:
+        """The namespace IRI a registered prefix stands for.
+
+        Raises
+        ------
+        KeyError
+            For a prefix no namespace has; the message lists the known ones.
+        """
         self._ensure()
         info = self._infos.get(prefix)
         if info is None:
+            where = f" in {written!r}" if written else ""
             raise KeyError(
-                f"Unknown namespace prefix {prefix!r} in {name!r}; known prefixes: "
+                f"Unknown namespace prefix {prefix!r}{where}; known prefixes: "
                 f"{', '.join(self._infos) or 'none'}"
             )
-        return f"{info.uri}{local}"
+        return info.uri
+
+    def prefix_of(self, namespace: str) -> str:
+        """The prefix a namespace is written with; one is derived when it has none."""
+        self._ensure()
+        return self._by_uri.get(namespace) or derive_prefix(namespace)
 
     def namespace_for(self, text: str) -> str | None:
         """The namespace IRI a user wrote as a prefix or an IRI, else ``None``."""

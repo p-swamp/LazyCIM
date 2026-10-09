@@ -40,7 +40,11 @@ class Path:
             raise AttributeError(name)
         return Path((*self.segments, name), self.root, (*self.indices, None))
 
-    def __getitem__(self, index: int) -> Path:
+    def __getitem__(self, index: int | str) -> Path:
+        if isinstance(index, str) and _is_qualified(index):
+            # A name that carries its namespace (``eu:Terminals``, or a full
+            # IRI) is one more step of the path, as ``.name`` would be.
+            return Path((*self.segments, index), self.root, (*self.indices, None))
         if not isinstance(index, int) or isinstance(index, bool):
             raise TypeError("CIM relationship indexes must be integers.")
         if not self.segments:
@@ -158,8 +162,22 @@ class AnyExpression(Expression):
     expression: Expression
 
 
+def _is_qualified(name: str) -> bool:
+    """Whether a name states its namespace: ``prefix:local`` or a full IRI."""
+    return ":" in name
+
+
 class FieldBuilder:
-    """Entry point for an expression path, exported as :data:`F`."""
+    """Entry point for an expression path, exported as :data:`F`.
+
+    ``F.shortName`` names a field by its short name. ``F["eu:IdentifiedObject.shortName"]``
+    names it with its namespace, which settles a name two namespaces share.
+    """
+
+    def __getitem__(self, name: str) -> Path:
+        if not isinstance(name, str) or not name:
+            raise TypeError("F[...] expects a field name such as 'eu:X.y'.")
+        return Path((name,))
 
     def __getattr__(self, name: str) -> Path:
         if name == "_root":

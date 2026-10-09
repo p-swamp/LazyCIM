@@ -17,7 +17,7 @@ from rdflib import URIRef
 
 from lazycim._catalog import PredicateCatalog
 from lazycim._names import local_name, property_name
-from lazycim._namespaces import NamespaceRegistry
+from lazycim._namespaces import NamespaceRegistry, is_iri
 from lazycim._ontology import Ontology
 from lazycim._rdf import Term, decode, encode, lexical_form, to_term
 from lazycim._rows import (
@@ -1030,11 +1030,23 @@ class CIMRepository:
         """
         self._extensions.register(cim_class, methods, accepts_filters=accepts_filters)
 
-    def query(self, cim_class: CIMClass, namespace: str | None = None) -> CIMQuery:
-        """Create a lazy query rooted in all instances of a CIM class."""
+    def query(
+        self, cim_class: CIMClass | str, namespace: str | None = None
+    ) -> CIMQuery:
+        """Create a lazy query rooted in all instances of a CIM class.
+
+        The class is a token from ``L`` (``L.ACLineSegments``, or
+        ``L.eu.BoundaryPoints`` for one in a namespace), or a name that states
+        its namespace: ``"eu:BoundaryPoint"`` or a full IRI. A bare string such
+        as ``"ACLineSegment"`` is not accepted. `namespace` is a prefix or an
+        IRI; naming a different one than the class's own is a ``ValueError``.
+        """
+        if isinstance(cim_class, str):
+            cim_class = self._class_token(cim_class)
         if not isinstance(cim_class, CIMClass):
             raise TypeError("query() expects a CIM class token from L.")
-        explicit = self._normalize_namespace(namespace)
+        chained = self._chained_namespace(cim_class.namespace, namespace)
+        explicit = self._query_namespace(chained)
         return CIMQuery(
             self,
             root_class=cim_class.class_name,
@@ -1042,6 +1054,61 @@ class CIMRepository:
             # Only with a default namespace to start from: without one the
             # class is matched in any namespace, as before.
             _root_inferred=not explicit and self.default_namespace is not None,
+        )
+
+    def _class_token(self, text: str) -> CIMClass:
+        """The token for a class written with its namespace (``eu:X``, or an IRI).
+
+        Raises
+        ------
+        TypeError
+            For a bare name, which names no namespace.
+        KeyError
+            For a prefix no namespace has.
+        """
+        iri = self._registry.expand(text)
+        if iri is None:
+            raise TypeError("query() expects a CIM class token from L.")
+        namespace, local = self._registry.split(iri)
+        return CIMClass(requested_name=local, class_name=local, namespace=namespace)
+
+    def _chained_namespace(
+        self, prefix: str | None, namespace: str | None
+    ) -> str | None:
+        """The namespace a class token or ``namespace=`` names, the two agreeing.
+
+        `prefix` is the one a token carries (``L.eu.X``): a registered prefix or
+        an IRI. Without it, `namespace` is returned as it was written.
+
+        Raises
+        ------
+        ValueError
+            When both are given and name different namespaces.
+        KeyError
+            For a prefix no namespace has.
+        """
+        if prefix is None:
+            return namespace
+        chained = self._registry.namespace_for(
+            prefix
+        ) or self._registry.prefix_namespace(prefix)
+        if namespace:
+            given = self._registry.namespace_for(
+                namespace
+            ) or self._normalize_namespace(namespace)
+            if given != chained:
+                raise ValueError(
+                    f"The class is in {chained} but namespace={namespace!r} names "
+                    f"{given}; give one or the other."
+                )
+        return chained
+
+    def _query_namespace(self, namespace: str | None) -> str | None:
+        """A namespace given as a prefix or an IRI, as an IRI; None stays None."""
+        if namespace is None:
+            return None
+        return self._registry.namespace_for(namespace) or self._normalize_namespace(
+            namespace
         )
 
     # ======================================================
@@ -1196,20 +1263,23 @@ class CIMRepository:
         # the same uri and predicate is modified at most once, so it cannot
         # match an addition made for another field or another object.
         modification_removals: list[tuple[str, tuple]] = []
-        modification_additions: list[tuple[str, tuple]] = []
+        # A predicate can be edited under its short name and under its IRI
+        # (``line.shortName`` and ``line["eu:IdentifiedObject.shortName"]``);
+        # the later edit is the value, so one addition is kept per predicate.
+        modification_additions: dict[tuple[str, str], tuple[str, tuple]] = {}
         for uri, field_changes in list(self._modified.items()):
             for name, (old_value, new_value) in field_changes.items():
                 for operation in self._modification_operations(
                     uri, name, old_value, new_value
                 ):
-                    target = (
-                        modification_removals
-                        if operation[0] == "remove"
-                        else modification_additions
-                    )
-                    target.append(operation)
+                    if operation[0] == "remove":
+                        modification_removals.append(operation)
+                    else:
+                        _kind, (subject, predicate, _value) = operation
+                        modification_additions.pop((subject, predicate), None)
+                        modification_additions[subject, predicate] = operation
         operations.extend(modification_removals)
-        operations.extend(modification_additions)
+        operations.extend(modification_additions.values())
 
         for obj in list(self._deleted.values()):
             operations.extend(self._deletion_operations(obj))
@@ -1363,8 +1433,13 @@ class CIMRepository:
             obj = self.object_cache.get(uri)
             if obj is None:
                 continue
-            for name, (old_value, _new_value) in field_changes.items():
-                self._set_field_untracked(obj, name, old_value)
+            # Latest first, so a field edited twice (by its short name and by
+            # its IRI) ends at the value it had before the first.
+            for name, (old_value, _new_value) in reversed(list(field_changes.items())):
+                if is_iri(name):
+                    self._restore_qualified(obj, name, old_value)
+                else:
+                    self._set_field_untracked(obj, name, old_value)
 
         for obj in self._created.values():
             self._uncache(obj)
@@ -1561,6 +1636,160 @@ class CIMRepository:
         else:
             field_changes[name] = (old_value, new_value)
 
+    # ------------------------------------------------------
+    # Access by qualified name: obj["eu:IdentifiedObject.shortName"]
+    # ------------------------------------------------------
+
+    def _predicate_for_key(self, obj: DynamicCIMObject, key: str) -> str | None:
+        """The predicate a key on an object names, or None for a bare field name.
+
+        A key is ``prefix:Owner.field`` or a full IRI, or ``Owner.field`` when
+        the class (or the object's own data) has one predicate of that name;
+        several, in different namespaces, go through the ``ambiguity`` policy.
+        A predicate the data states under an alias is the one the object holds.
+
+        Raises
+        ------
+        KeyError
+            For a prefix no namespace has, or an ``Owner.field`` nothing has.
+        """
+        expanded = self._registry.expand(key)
+        if expanded is None:
+            if "." not in key:
+                return None
+            expanded = self._predicate_of_owner_field(obj, key)
+        for equivalent in self._registry.equivalents(expanded):
+            if equivalent in obj._terms or equivalent in obj._values_by_predicate:
+                return equivalent
+        return self._registry.canonical(expanded)
+
+    def _predicate_of_owner_field(self, obj: DynamicCIMObject, key: str) -> str:
+        """The predicate ``Owner.field`` names on `obj`; see :meth:`_predicate_for_key`."""
+        class_iri = obj._type_iri()
+        declared = (
+            {
+                p
+                for predicates in self._field_predicates_of(class_iri).values()
+                for p in predicates
+            }
+            if class_iri
+            else set()
+        )
+        found = sorted(p for p in declared | set(obj._terms) if local_name(p) == key)
+        if not found:
+            raise KeyError(
+                f"{key!r} names no predicate this object has; qualify it with "
+                "its namespace, e.g. 'eu:IdentifiedObject.shortName'."
+            )
+        return self._registry.choose(key, found) or found[0]
+
+    def _predicate_shown(
+        self, obj: DynamicCIMObject, name: str, value: Any
+    ) -> str | None:
+        """The predicate the field `name` of `obj` shows, without asking any policy.
+
+        The one the object holds for it; of several, the one holding the field's
+        value; else the one the class declares last (what the name has always
+        meant). None when nothing is known for the name.
+        """
+        held = [p for p in obj._values_by_predicate if property_name(p) == name]
+        if len(held) > 1:
+            same = [p for p in held if obj._values_by_predicate[p] is value]
+            held = same or held
+        if held:
+            return held[0]
+        class_iri = obj._type_iri()
+        declared = (
+            self._field_predicates_of(class_iri).get(name, ()) if class_iri else ()
+        )
+        return declared[-1] if declared else None
+
+    def _predicates_named(self, obj: DynamicCIMObject, name: str) -> set[str]:
+        """Every predicate the short name `name` can mean for `obj`, aliases folded."""
+        pool = {
+            p
+            for p in (*obj._terms, *obj._values_by_predicate)
+            if property_name(p) == name
+        }
+        class_iri = obj._type_iri()
+        if class_iri:
+            pool.update(self._field_predicates_of(class_iri).get(name, ()))
+        return {self._registry.canonical(p) for p in pool}
+
+    def _field_is_predicate(self, obj: DynamicCIMObject, predicate: str) -> bool:
+        """Whether the field of `predicate`'s short name can only mean that predicate."""
+        name = property_name(predicate)
+        return self._predicates_named(obj, name) <= {
+            self._registry.canonical(predicate)
+        }
+
+    def _read_by_key(self, obj: DynamicCIMObject, key: str) -> Any:
+        """The value `key` names on `obj`: ``obj["eu:IdentifiedObject.shortName"]``.
+
+        Raises
+        ------
+        KeyError
+            When the object has no such predicate and its class does not declare it.
+        """
+        predicate = self._predicate_for_key(obj, key)
+        if predicate is None:
+            try:
+                return getattr(obj, key)
+            except AttributeError:
+                raise KeyError(key) from None
+        name = property_name(predicate)
+        pending = obj.uri in self._created or name in self._modified.get(obj.uri, {})
+        if pending and self._field_is_predicate(obj, predicate):
+            # The short name stands for this predicate alone: the field is
+            # the value, edits not yet committed included.
+            return obj._field_values().get(name)
+        if predicate in obj._values_by_predicate:
+            return obj._values_by_predicate[predicate]
+        class_iri = obj._type_iri()
+        if class_iri and any(
+            predicate in self._registry.equivalents(declared)
+            for declared in self._field_predicates_of(class_iri).get(name, ())
+        ):
+            return None
+        raise KeyError(f"{obj!r} has no {key!r} ({predicate})")
+
+    def _write_by_key(self, obj: DynamicCIMObject, key: str, value: Any) -> None:
+        """Set the value `key` names on `obj`, tracked under the predicate's IRI."""
+        predicate = self._predicate_for_key(obj, key)
+        if predicate is None:
+            setattr(obj, key, value)
+            return
+        name = property_name(predicate)
+        fields = type(obj)._ontology_fields
+        if fields and name not in fields:
+            raise AttributeError(
+                f"'{type(obj).__name__}' has no ontology field '{name}'; only "
+                "ontology-defined fields may be created or modified."
+            )
+        try:
+            old_value = self._read_by_key(obj, predicate)
+        except KeyError:
+            old_value = None
+        self._store_by_predicate(obj, predicate, value)
+        self._record_modification(obj, predicate, old_value, value)
+
+    def _store_by_predicate(
+        self, obj: DynamicCIMObject, predicate: str, value: Any
+    ) -> None:
+        """Hold `value` for `predicate`, and show it in the field it alone stands for."""
+        if value is None:
+            obj._values_by_predicate.pop(predicate, None)
+        else:
+            obj._values_by_predicate[predicate] = value
+        if self._field_is_predicate(obj, predicate):
+            self._set_field_untracked(obj, property_name(predicate), value)
+
+    def _restore_qualified(
+        self, obj: DynamicCIMObject, predicate: str, old_value: Any
+    ) -> None:
+        """Undo a change made by predicate: what `rollback` does for an IRI key."""
+        self._store_by_predicate(obj, predicate, old_value)
+
     @staticmethod
     def _set_field_untracked(obj: DynamicCIMObject, name: str, value: Any) -> None:
         """Restore a field value on `obj` without recording it as a further change."""
@@ -1685,6 +1914,15 @@ class CIMRepository:
                 ("add", (uri, predicate, self._term_for(value, predicate)))
             )
 
+        # Values set by predicate (``obj["eu:X.y"] = ...``) that no field carries.
+        written = {(predicate, value) for _kind, (_s, predicate, value) in operations}
+        for predicate, value in obj._values_by_predicate.items():
+            if value is None or isinstance(value, LazyList):
+                continue
+            term = self._term_for(value, predicate)
+            if (predicate, term) not in written:
+                operations.append(("add", (uri, predicate, term)))
+
         self._cache(obj)
         return operations
 
@@ -1699,14 +1937,22 @@ class CIMRepository:
         if rdf_type is None:
             return []
         ontology = self._ontology.ontology_schema_for(rdf_type)
-        if field_name not in ontology:
+        qualified = is_iri(field_name)
+        name = property_name(field_name) if qualified else field_name
+        if name not in ontology:
             return []
-        # The predicate the object already states for the field if it does,
-        # else the one the field means on this class.
-        held = [p for p in obj._terms if property_name(p) == field_name]
-        predicate = (
-            self._field_predicate(rdf_type, field_name, held) or ontology[field_name][1]
-        )
+        if qualified:
+            # An edit by predicate names it: the field's own choice is not asked.
+            predicate = field_name
+        else:
+            # The predicate the object already states for the field if it does,
+            # else the one the field means on this class.
+            held = [p for p in obj._terms if property_name(p) == name]
+            predicate = self._field_predicate(rdf_type, name, held) or ontology[name][1]
+        if new_value is None:
+            obj._values_by_predicate.pop(predicate, None)
+        else:
+            obj._values_by_predicate[predicate] = new_value
 
         # What the object holds is the coerced Python value, while the store
         # holds a term -- "0.050"^^xsd:double, or a plain "true" -- that never

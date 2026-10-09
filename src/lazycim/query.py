@@ -1011,14 +1011,24 @@ class _SparqlCompiler:
     ) -> tuple[str, ...]:
         """The predicates a property name can mean, in any namespace.
 
-        A qualified name is exactly its predicate (and its aliases). A short
-        name is every predicate of that name the data states, narrowed to those
-        the data states for the owner's class when that is known: ``name`` on a
-        line is not ``Terminal.name``.
+        A qualified name is exactly its predicate (and its aliases); with no
+        owner (``eu:shortName``, which is ``F.eu.shortName``) it is every
+        predicate of that short name in that namespace. A short name is every
+        predicate of that name the data states, narrowed to those the data
+        states for the owner's class when that is known: ``name`` on a line is
+        not ``Terminal.name``.
         """
         if self._is_qualified(name):
-            iri = self._registry.expand(name)
-            return tuple(sorted(self._registry.equivalents(iri)))
+            equivalents = self._registry.equivalents(self._registry.expand(name))
+            local = self._registry.split(equivalents[0])[1]
+            if "." in local:
+                return tuple(sorted(equivalents))
+            namespaces = {self._registry.split(e)[0] for e in equivalents}
+            return tuple(
+                p
+                for p in self._catalog.named_any(local)
+                if self._registry.split(p)[0] in namespaces
+            )
         if self._legacy:
             return ()
         candidates = self._catalog.named_any(name)

@@ -614,13 +614,14 @@ def test_a_data_namespace_is_aliased_to_its_ontology_namespace(mixed):
     assert aliases == {EU_DATA: EU}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR D: a field is reached by its short name only; there "
-    "is no qualified key",
-)
-def test_a_field_is_read_by_a_qualified_key(mixed):
-    repo, _ = mixed
+def test_a_field_is_read_by_a_qualified_key():
+    # The graph binds no prefixes, so the one the key uses is named, as a user
+    # whose files bind none would.
+    repo = CIMRepository(
+        RecordingRDFStore(multi_namespace_graph()),
+        default_namespace=CIM,
+        namespaces={"eu": EU},
+    )
 
     assert repo.from_uri(LINE)["eu:IdentifiedObject.shortName"] == "L1"
 
