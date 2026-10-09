@@ -192,6 +192,37 @@ def test_the_first_query_pays_for_namespace_discovery_once(synthetic_repository)
         assert second.by_kind.get("catalog", 0) == 0
 
 
+def test_namespace_discovery_is_a_bounded_one_off_cost(synthetic_repository):
+    """What namespaces cost is three reads, however large the graph and however
+    many classes and queries follow.
+
+    The three are the store's namespaces, the class hierarchy (a class stands
+    for its subclasses) and the predicate catalog (which also says whether a
+    namespace is an alias). Each is read once per repository.
+    """
+    firsts = []
+    for n_lines in (SMALL, LARGE):
+        repo, _store = synthetic_repository(n_lines, default_namespace=CIM)
+
+        with repo.measure() as first:
+            repo.query(L.ACLineSegments).count()
+        with repo.measure() as later:
+            # Other classes, a deeper hierarchy walk, a filter: no new reads.
+            repo.query(L.Terminals).count()
+            repo.query(L.ConductingEquipments).count()
+            repo.query(L.ACLineSegments).where(F.name == "x").count()
+
+        namespace_reads = first.by_kind["ontology"] + first.by_kind["catalog"]
+        firsts.append((first.queries, namespace_reads))
+        assert namespace_reads == 3
+        assert later.by_kind.get("ontology", 0) == 0
+        assert later.by_kind.get("catalog", 0) == 0
+        assert later.queries == 3
+
+    # The same at any size.
+    assert firsts[0] == firsts[1]
+
+
 def test_first_does_not_pay_for_the_rows_it_skips(synthetic_repository):
     """first() applies LIMIT 1, so only one object is ever materialized."""
     small = measure(
