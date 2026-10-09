@@ -2,6 +2,7 @@
 
 import difflib
 import hashlib
+from pathlib import Path
 
 import pytest
 from rdflib import Graph, Literal, URIRef
@@ -31,6 +32,8 @@ from ..fixtures.cgmes_mini import (
 )
 
 INSTANCE_NAMES = {"mini_EQ.xml", "mini_SSH.xml", "mini_TP.xml"}
+
+RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 
 
 def cim(name: str) -> URIRef:
@@ -407,3 +410,128 @@ def test_export_defaults_are_the_conservative_ones(exchange, monkeypatch):
         "clock": None,
         "create_missing_profiles": False,
     }
+
+
+# ======================================================
+# Network Code files beside the grid
+# ======================================================
+
+
+@pytest.fixture
+def nc_exchange(tmp_path):
+    """The mini exchange plus the CO file, each under a private copy."""
+    import shutil
+
+    from ..fixtures.nc_mini import CO_DESCRIPTOR, CO_FILE, CO_VOCABULARY, nc_backend
+
+    instances, vocabularies = copy_mini(tmp_path / "source")
+    extra = [
+        Path(shutil.copy2(path, tmp_path / "source"))
+        for path in (CO_FILE, CO_VOCABULARY, CO_DESCRIPTOR)
+    ]
+    backend = nc_backend(
+        files=[*instances, extra[0]], ontology=[*vocabularies, *extra[1:]]
+    )
+    return mini_repository(backend), tmp_path / "out"
+
+
+def test_an_unedited_network_code_file_is_written_back_byte_identical(nc_exchange):
+    repo, target = nc_exchange
+
+    report = repo.export(target)
+
+    co = next(path for path in report.files if path.name == "mini_CO.xml")
+    assert report.files[co].rewritten is False
+    assert (target / "mini_CO.xml").read_bytes() == co.read_bytes()
+
+
+def test_a_network_code_file_can_be_rewritten_whole(nc_exchange):
+    repo, target = nc_exchange
+
+    repo.export(target, mode="rewrite")
+
+    written = load_cimxml_graph(target / "mini_CO.xml")
+    dataset = URIRef("http://www.w3.org/ns/dcat#Dataset")
+    assert len(set(written.subjects(URIRef(RDF_TYPE), dataset))) == 1
+
+
+def test_a_new_contingency_element_is_patched_into_the_co_file(nc_exchange):
+    from ..fixtures.nc_mini import CONTINGENCY, CU
+
+    repo, target = nc_exchange
+    repo.L.ContingencyEquipment(
+        namespace=CU,
+        name="LINE-1 again",
+        Contingency=repo.from_uri(CONTINGENCY),
+        Equipment=repo.from_uri(LINE),
+    )
+    repo.commit()
+
+    report = repo.export(target)
+
+    changed = {f.source.name: f for f in report.changed}
+    assert set(changed) == {"mini_CO.xml"}
+    assert changed["mini_CO.xml"].rewritten is False
+    text = (target / "mini_CO.xml").read_text(encoding="utf-8")
+    assert text.count("<cim:ContingencyEquipment ") == 2
+    assert "LINE-1 again" in text
+
+
+def test_a_bumped_network_code_file_gets_a_new_dcat_identity(nc_exchange):
+    from ..fixtures.nc_mini import CO_HEADER
+
+    repo, target = nc_exchange
+
+    repo.export(target, bump_header=True)
+
+    text = (target / "mini_CO.xml").read_text(encoding="utf-8")
+    assert f'<dcat:previousVersion rdf:resource="{CO_HEADER}"/>' in text
+    assert "<dcat:version>1.0.1</dcat:version>" in text
+    assert "md:" not in text
+
+
+def test_an_object_created_in_a_namespace_is_typed_in_it(nc_exchange):
+    from ..fixtures.nc_mini import CU, NC
+
+    repo, _target = nc_exchange
+    element = repo.L.ContingencyEquipment(namespace=CU, name="typed in CU")
+    contingency = repo.L.OrdinaryContingency(namespace=NC, name="typed in NC")
+    repo.commit()
+
+    graph = repo.db.graph
+    assert (
+        URIRef(element.uri),
+        URIRef(RDF_TYPE),
+        URIRef(f"{CU}ContingencyEquipment"),
+    ) in graph
+    assert (
+        URIRef(contingency.uri),
+        URIRef(RDF_TYPE),
+        URIRef(f"{NC}OrdinaryContingency"),
+    ) in graph
+    assert not list(
+        graph.triples(
+            (URIRef(element.uri), URIRef(RDF_TYPE), cim("ContingencyEquipment"))
+        )
+    )
+    # IdentifiedObject lives in the cim namespace, not in nc: the mRID is still stated.
+    mrid = URIRef(f"{CU}IdentifiedObject.mRID")
+    assert (URIRef(contingency.uri), mrid, None) in graph
+
+
+def test_a_loaded_object_in_another_namespace_can_be_edited(nc_exchange):
+    from ..fixtures.nc_mini import CONTINGENCY_EQUIPMENT, CU
+
+    repo, target = nc_exchange
+    element = repo.from_uri(CONTINGENCY_EQUIPMENT)
+
+    element.name = "LINE-1 out, reviewed"
+    repo.commit()
+
+    graph = repo.db.graph
+    name = URIRef(f"{CU}IdentifiedObject.name")
+    assert set(graph.objects(URIRef(CONTINGENCY_EQUIPMENT), name)) == {
+        Literal("LINE-1 out, reviewed")
+    }
+    report = repo.export(target)
+    assert [f.source.name for f in report.changed] == ["mini_CO.xml"]

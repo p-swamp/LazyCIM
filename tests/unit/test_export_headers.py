@@ -160,3 +160,119 @@ def test_a_statement_about_another_subject_keeps_that_subject(instances):
     headers = plan_headers(instances, bump=True, clock=lambda: NOW)
 
     assert (other, md("Model.version"), Literal("kept")) in headers[instances[0]]
+
+
+# ======================================================
+# W3C headers
+#
+# A Network Code file's dcat:Dataset is bumped in its own vocabulary: DCAT and
+# Dublin Core terms, never md: ones.
+# ======================================================
+
+DCAT = "http://www.w3.org/ns/dcat#"
+DCTERMS = "http://purl.org/dc/terms/"
+
+
+@pytest.fixture
+def nc_instances():
+    from ..fixtures.nc_mini import nc_backend
+
+    return [s for s in nc_backend().sources if s.kind == "instance"]
+
+
+def test_a_bumped_dcat_header_stays_dcat(nc_instances):
+    from ..fixtures.nc_mini import CO_HEADER
+
+    headers = by_name(
+        plan_headers(
+            nc_instances, bump=True, clock=lambda: NOW, new_id=sequential_ids()
+        )
+    )
+
+    co = headers["mini_CO.xml"]
+    (new,) = set(co.subjects())
+    assert new != URIRef(CO_HEADER)
+    assert co.value(new, URIRef(f"{DCAT}previousVersion")) == URIRef(CO_HEADER)
+    assert co.value(new, URIRef(f"{DCTERMS}issued")) == Literal("2026-09-28T12:30:00Z")
+    assert len(list(co.objects(new, URIRef(f"{DCTERMS}issued")))) == 1
+    assert not [p for p in co.predicates() if str(p).startswith(MD)]
+
+
+def test_a_dotted_version_moves_its_last_number(nc_instances):
+    headers = by_name(plan_headers(nc_instances, bump=True, clock=lambda: NOW))
+
+    assert set(headers["mini_CO.xml"].objects(None, URIRef(f"{DCAT}version"))) == {
+        Literal("1.0.1")
+    }
+
+
+def test_a_dcat_requirement_follows_the_exported_model(nc_instances):
+    headers = by_name(
+        plan_headers(
+            nc_instances, bump=True, clock=lambda: NOW, new_id=sequential_ids()
+        )
+    )
+
+    new_eq = next(iter(set(headers["mini_EQ.xml"].subjects())))
+    assert set(headers["mini_CO.xml"].objects(None, URIRef(f"{DCTERMS}requires"))) == {
+        new_eq
+    }
+
+
+def test_md_headers_are_still_bumped_in_md_beside_a_dcat_one(nc_instances):
+    headers = by_name(plan_headers(nc_instances, bump=True, clock=lambda: NOW))
+
+    eq = headers["mini_EQ.xml"]
+    assert set(eq.objects(None, md("Model.Supersedes"))) == {URIRef(EQ_HEADER)}
+    assert not [p for p in eq.predicates() if str(p).startswith((DCAT, DCTERMS))]
+
+
+# ======================================================
+# The header of a file export creates
+# ======================================================
+
+RDF_TYPE = URIRef("http://www.w3.org/1999/02/22-rdf-syntax-ns#type")
+
+
+def test_a_new_file_without_a_template_gets_a_w3c_header(tmp_path):
+    from lazycim.export import _new_profile_source
+
+    from ..fixtures.nc_mini import CO_VOCABULARY_IRI
+
+    source = _new_profile_source(
+        tmp_path / "x_CO.xml", CO_VOCABULARY_IRI, "CO", None, clock=lambda: NOW
+    )
+
+    subject = source.header_subject
+    assert (subject, RDF_TYPE, URIRef(f"{DCAT}Dataset")) in source.header
+    assert source.header.value(subject, URIRef(f"{DCTERMS}conformsTo")) == URIRef(
+        CO_VOCABULARY_IRI
+    )
+    assert source.header.value(subject, URIRef(f"{DCTERMS}issued")) == Literal(
+        "2026-09-28T12:30:00Z"
+    )
+    assert not [p for p in source.header.predicates() if str(p).startswith(MD)]
+
+
+@pytest.mark.parametrize(
+    ("template_name", "header_type"),
+    [("mini_CO.xml", f"{DCAT}Dataset"), ("mini_EQ.xml", f"{MD}FullModel")],
+)
+def test_a_new_file_follows_its_templates_vocabulary(
+    nc_instances, tmp_path, template_name, header_type
+):
+    from lazycim.export import _new_profile_source
+
+    template = next(s for s in nc_instances if s.path.name == template_name)
+
+    source = _new_profile_source(
+        tmp_path / "x_OP.xml",
+        "http://example.org/OP/1.0",
+        "OP",
+        template,
+        clock=lambda: NOW,
+    )
+
+    types = set(source.header.objects(source.header_subject, RDF_TYPE))
+    assert types == {URIRef(header_type)}
+    assert source.header_subject != template.header_subject

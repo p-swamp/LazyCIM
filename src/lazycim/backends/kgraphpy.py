@@ -13,13 +13,14 @@ from loguru import logger
 from rdflib import Graph, URIRef
 from rdflib.exceptions import ParserError
 
+from lazycim._header import find_header
 from lazycim._rdf import result_to_sparql_json, to_term
 from lazycim.config import (
     EnvSetting,
     env_list,
     env_required,
 )
-from lazycim.constants import MD_FULL_MODEL, MD_NS, RDF_TYPE
+from lazycim.constants import MD_NS
 from lazycim.export import Qualifier, SourceFile, vocabulary_source
 
 from ..backend import GraphBackendModel, SparqlJsonResult
@@ -41,6 +42,24 @@ _CIMXML_BASE = "http://lazycim.invalid/cimxml"
 
 #: The identifier on a subject element: ``rdf:ID="_x"`` or ``rdf:about="..."``.
 _SUBJECT_ID = re.compile(r'rdf:(?:ID|about)\s*=\s*"([^"]*)"')
+
+
+#: How a non-UUID ``rdf:ID="_x"`` comes out of the parser: under the parse base.
+_RELATIVE = f"{_CIMXML_BASE}#_"
+
+
+def _as_qualified(term: Node) -> Node:
+    """A parsed ``_x`` identifier kgraphpy left relative, as one it writes back.
+
+    kgraphpy turns a UUID identifier into ``urn:uuid:x``, and writes that back
+    as ``_x``/``#_x``. An identifier that is not a UUID -- Svedala's 32-hex
+    base voltages -- stays under the parse base, and the serializer would
+    prefix ``_`` to the whole URI. Handing it over in ``urn:uuid:`` form makes
+    it write the identifier the file had; reading it back gives this term again.
+    """
+    if isinstance(term, URIRef) and str(term).startswith(_RELATIVE):
+        return URIRef(f"urn:uuid:{str(term)[len(_RELATIVE) :]}")
+    return term
 
 
 def _qualifier(text: str, header_subject: object) -> Qualifier:
@@ -77,6 +96,17 @@ def _parse_cimxml(path: Path, data: bytes) -> CIMGraph | None:
     return graph
 
 
+def _profiles_of(graph: Graph, fallback: object) -> frozenset[str]:
+    """What a file conforms to: W3C ``dcterms:conformsTo`` first, then ``md:Model.profile``.
+
+    kgraphpy's own reading is kept only for a file LazyCIM finds no header in.
+    """
+    found = find_header(graph)
+    if found is not None:
+        return found.profiles
+    return frozenset(str(profile) for profile in (fallback or ()))
+
+
 def _instance_source(path: Path, graph: Graph, data: bytes) -> SourceFile:
     """Record one parsed CIM/XML file, with its model header set apart."""
     header = create_header_attribute(graph)
@@ -93,7 +123,7 @@ def _instance_source(path: Path, graph: Graph, data: bytes) -> SourceFile:
         triples=triples,
         header_subject=header.subject,
         header=header.graph,
-        profiles=frozenset(header.profiles or ()),
+        profiles=_profiles_of(graph, header.profiles),
         qualifier=_qualifier(data.decode("utf-8", errors="replace"), header.subject),
         sha256=hashlib.sha256(data).hexdigest(),
     )
@@ -204,13 +234,25 @@ class KGraphPyBackend(GraphBackendModel):
         document = CIMGraph()
         for prefix, namespace in self.graph.namespace_manager.namespaces():
             document.namespace_manager.bind(prefix, namespace)
-        document += triples
+        for triple in triples:
+            document.add(tuple(_as_qualified(term) for term in triple))
 
         header_graph = Graph(bind_namespaces="none")
         header_graph.namespace_manager.bind("md", MD_NS)
         header_graph.namespace_manager.bind("rdf", RDF_NS)
+        # A W3C header is in dcat:, dcterms:, prov:, ...: keep the model's own
+        # prefixes for them rather than letting rdflib invent ns1, ns2.
+        for prefix, namespace in self.graph.namespace_manager.namespaces():
+            if prefix not in ("md", "rdf"):
+                header_graph.namespace_manager.bind(prefix, namespace)
         header_graph += header
-        subject = next(header_graph.subjects(URIRef(RDF_TYPE), URIRef(MD_FULL_MODEL)))
+        found = find_header(header_graph)
+        if found is None:
+            raise ValueError(
+                f"The header for {Path(path).name} has neither a dcat:Dataset "
+                "nor an md:FullModel subject."
+            )
+        subject = found.subject
         document.metadata_header = CIMMetadataHeader(
             subject=subject, graph=header_graph
         )

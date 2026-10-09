@@ -16,8 +16,10 @@ records and on graphs, so it can be tested without any file format involved.
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,19 +30,22 @@ from rdflib import Graph, URIRef
 from rdflib import Literal as RdfLiteral
 from rdflib.term import Node
 
+from lazycim._header import CIM as CIM_HEADER
+from lazycim._header import W3C as W3C_HEADER
+from lazycim._header import HeaderVocabulary, find_header
 from lazycim.cimxml_text import Unpatchable, patch, scan, verify
 from lazycim.constants import (
     CIMS_STEREOTYPE,
     DCAT_KEYWORD,
-    MD_CREATED,
-    MD_DEPENDENT_ON,
-    MD_DESCRIPTION,
-    MD_FULL_MODEL,
-    MD_PROFILE,
-    MD_SUPERSEDES,
-    MD_VERSION,
+    DCTERMS_REFERENCES,
     OWL_ONTOLOGY,
+    OWL_PRIOR_VERSION,
     OWL_VERSION_IRI,
+    PROF_HAS_ARTIFACT,
+    PROF_HAS_RESOURCE,
+    PROF_HAS_ROLE,
+    PROF_PROFILE,
+    PROF_ROLE_VOCABULARY,
     RDF_PROPERTY,
     RDF_TYPE,
     RDFS_CLASS,
@@ -186,6 +191,11 @@ class SourceFile:
         what ties data to the vocabulary that declares it.
     keyword : str | None
         A vocabulary's short profile name (``dcat:keyword``), such as ``"EQ"``.
+    profile_vocabularies : Mapping[str, frozenset[str]]
+        For a W3C DX-PROF descriptor: each IRI that names one of its profiles
+        -- the profile, its ``owl:versionIRI``, its ``owl:priorVersion`` --
+        with the vocabularies the profile is made of, each given both as its
+        resource IRI and as its artifact's file name. Empty for anything else.
     qualifier : {"underscore", "urn"}
         How the file wrote identifiers: ``_x``/``#_x`` or ``urn:uuid:x``. The
         parser normalises both to ``urn:uuid:x``, so this is the only record of
@@ -202,6 +212,7 @@ class SourceFile:
     header: Graph = field(default_factory=Graph)
     profiles: frozenset[str] = frozenset()
     keyword: str | None = None
+    profile_vocabularies: Mapping[str, frozenset[str]] = field(default_factory=dict)
     qualifier: Qualifier = "underscore"
     sha256: str = ""
 
@@ -212,6 +223,10 @@ def vocabulary_source(path: str | Path) -> SourceFile:
     A CGMES vocabulary states its short name (``dcat:keyword``) and the
     versioned IRI instance headers conform to (``owl:versionIRI``). A file
     without them is still recorded; it simply cannot claim any data.
+
+    A W3C DX-PROF descriptor is read the same way, and records which
+    vocabulary each of its profiles is made of (``prof:hasResource`` with
+    ``prof:hasRole role:vocabulary``).
 
     Parameters
     ----------
@@ -241,8 +256,37 @@ def vocabulary_source(path: str | Path) -> SourceFile:
         triples=graph,
         profiles=frozenset(profiles),
         keyword=None if keyword is None else str(keyword),
+        profile_vocabularies=_profile_vocabularies(graph),
         sha256=hashlib.sha256(data).hexdigest(),
     )
+
+
+def _profile_vocabularies(graph: Graph) -> dict[str, frozenset[str]]:
+    """Each name of each ``prof:Profile`` in ``graph``, with its vocabularies."""
+    rdf_type = URIRef(RDF_TYPE)
+    vocabulary_role = URIRef(PROF_ROLE_VOCABULARY)
+    found: dict[str, frozenset[str]] = {}
+    for profile in graph.subjects(rdf_type, URIRef(PROF_PROFILE)):
+        vocabularies: set[str] = set()
+        for resource in graph.objects(profile, URIRef(PROF_HAS_RESOURCE)):
+            if (resource, URIRef(PROF_HAS_ROLE), vocabulary_role) not in graph:
+                continue
+            vocabularies.add(str(resource))
+            for artifact in graph.objects(resource, URIRef(PROF_HAS_ARTIFACT)):
+                vocabularies.add(_file_name(str(artifact)))
+        if not vocabularies:
+            continue
+        names = {profile}
+        names.update(graph.objects(profile, URIRef(OWL_VERSION_IRI)))
+        names.update(graph.objects(profile, URIRef(OWL_PRIOR_VERSION)))
+        for name in names:
+            found[str(name)] = found.get(str(name), frozenset()) | vocabularies
+    return found
+
+
+def _file_name(reference: str) -> str:
+    """The last path segment of an artifact reference, relative or absolute."""
+    return reference.rstrip("/").rsplit("/", 1)[-1]
 
 
 class ProfileIndex:
@@ -265,6 +309,11 @@ class ProfileIndex:
     concrete : dict[str, frozenset[URIRef]]
         Classes each profile stereotypes concrete. A profile absent here states
         no stereotypes, and every class it declares counts as instantiable.
+    aliases : dict[str, frozenset[str]]
+        The vocabulary profile IRIs each application profile IRI names, from
+        the DX-PROF descriptors loaded.
+    vocabularies : frozenset[str]
+        Every vocabulary profile IRI, so that one can be named directly.
     """
 
     def __init__(
@@ -274,12 +323,19 @@ class ProfileIndex:
         keywords: dict[str, str],
         parents: dict[URIRef, frozenset[URIRef]] | None = None,
         concrete: dict[str, frozenset[URIRef]] | None = None,
+        aliases: dict[str, frozenset[str]] | None = None,
+        vocabularies: frozenset[str] | None = None,
     ) -> None:
         self._predicates = predicates
         self._classes = classes
         self._keywords = keywords
         self._parents = parents or {}
         self._concrete = concrete or {}
+        self._aliases = aliases or {}
+        self._vocabularies = (
+            frozenset(keywords) if vocabularies is None else vocabularies
+        )
+        self._resolved: dict[frozenset[str], frozenset[str]] = {}
 
     @classmethod
     def from_sources(cls, sources: Iterable[SourceFile]) -> ProfileIndex:
@@ -293,11 +349,20 @@ class ProfileIndex:
         keywords: dict[str, str] = {}
         parents: dict[URIRef, set[URIRef]] = defaultdict(set)
         concrete: dict[str, set[URIRef]] = defaultdict(set)
+        by_name: dict[str, set[str]] = defaultdict(set)
+        descriptors: list[Mapping[str, frozenset[str]]] = []
+        vocabularies: set[str] = set()
 
         rdf_type = URIRef(RDF_TYPE)
         for source in sources:
             if source.kind != "vocabulary":
                 continue
+            if source.profile_vocabularies:
+                descriptors.append(source.profile_vocabularies)
+            vocabularies.update(source.profiles)
+            for profile in source.profiles:
+                by_name[profile].add(profile)
+                by_name[source.path.name].add(profile)
             graph = source.triples
             declared_properties = set(graph.subjects(rdf_type, URIRef(RDF_PROPERTY)))
             declared_properties.update(graph.subjects(URIRef(RDFS_DOMAIN), None))
@@ -317,13 +382,42 @@ class ProfileIndex:
                 if source.keyword is not None:
                     keywords[profile] = source.keyword
 
+        # A descriptor names a vocabulary by its IRI or by its file's name;
+        # either way it resolves only to a vocabulary actually loaded.
+        aliases: dict[str, set[str]] = defaultdict(set)
+        for descriptor in descriptors:
+            for name, references in descriptor.items():
+                for reference in references:
+                    aliases[name].update(by_name.get(reference, ()))
+
         return cls(
             {key: frozenset(value) for key, value in predicates.items()},
             {key: frozenset(value) for key, value in classes.items()},
             keywords,
             {key: frozenset(value) for key, value in parents.items()},
             {key: frozenset(value) for key, value in concrete.items()},
+            {key: frozenset(value) for key, value in aliases.items() if value},
+            frozenset(vocabularies),
         )
+
+    def resolve(self, profiles: Iterable[str]) -> frozenset[str]:
+        """The vocabulary profile IRIs that ``profiles`` name.
+
+        W3C first: a DX-PROF descriptor maps an application profile -- what a
+        Network Code file conforms to -- to its vocabulary. Otherwise a profile
+        names a vocabulary by being its versionIRI, as a CGMES
+        ``md:Model.profile`` does. What names neither is ignored.
+        """
+        key = frozenset(str(profile) for profile in profiles)
+        if key not in self._resolved:
+            resolved: set[str] = set()
+            for profile in key:
+                if profile in self._aliases:
+                    resolved.update(self._aliases[profile])
+                elif profile in self._vocabularies:
+                    resolved.add(profile)
+            self._resolved[key] = frozenset(resolved)
+        return self._resolved[key]
 
     def profiles_of_predicate(self, predicate: str | URIRef) -> frozenset[str]:
         """The profile IRIs whose vocabulary declares ``predicate``."""
@@ -334,8 +428,16 @@ class ProfileIndex:
         return self._classes.get(URIRef(cls), frozenset())
 
     def keyword(self, profile: str) -> str | None:
-        """The short name of a profile IRI, or ``None`` if no vocabulary names it."""
-        return self._keywords.get(str(profile))
+        """The short name of a profile IRI, or ``None`` if no vocabulary names it.
+
+        An application profile IRI gets the keyword of the vocabulary it names.
+        """
+        if str(profile) in self._keywords:
+            return self._keywords[str(profile)]
+        for vocabulary in sorted(self.resolve({profile})):
+            if vocabulary in self._keywords:
+                return self._keywords[vocabulary]
+        return None
 
     def most_specific(
         self, classes: Iterable[str | URIRef], profile: str
@@ -553,7 +655,7 @@ def _stated_type(
     source: SourceFile, classes: set[Node], index: ProfileIndex
 ) -> URIRef | None:
     """The type ``source`` would state for a subject of ``classes``."""
-    for profile in sorted(source.profiles):
+    for profile in sorted(index.resolve(source.profiles)):
         stated = index.most_specific(classes, profile)
         if stated is not None:
             return stated
@@ -574,7 +676,9 @@ def _by_profile(
     Only an untyped subject is left to the predicate alone.
     """
     declaring = index.profiles_of_predicate(predicate)
-    candidates = [source for source in instances if source.profiles & declaring]
+    candidates = [
+        source for source in instances if index.resolve(source.profiles) & declaring
+    ]
     if not classes:
         return candidates
     return [
@@ -598,7 +702,9 @@ def _break_tie(
         return candidates
 
     def rank(source: SourceFile) -> int:
-        keywords = {index.keyword(profile) for profile in source.profiles}
+        keywords = {
+            index.keyword(profile) for profile in index.resolve(source.profiles)
+        }
         ranks = [i for i, keyword in enumerate(precedence) if keyword in keywords]
         return min(ranks, default=len(precedence))
 
@@ -648,13 +754,18 @@ def plan_headers(
     """The model header each exported file is written with.
 
     By default a header is written back exactly as read. With ``bump``, every
-    exported file becomes a new version of its model:
+    exported file becomes a new version of its model, stated in the header's
+    own vocabulary -- W3C (``dcat:Dataset``) or CIM (``md:FullModel``):
 
-    * a fresh ``urn:uuid`` identity, which ``md:Model.Supersedes`` the old one;
-    * ``md:Model.created`` set to now;
-    * ``md:Model.version`` incremented, when it is a whole number;
-    * ``md:Model.DependentOn`` redirected from each exported model's old
-      identity to its new one, so the exported set stays consistent. A
+    * a fresh ``urn:uuid`` identity, which supersedes the old one
+      (``dcat:previousVersion`` / ``md:Model.Supersedes``);
+    * issued set to now (``dcterms:issued`` / ``md:Model.created``);
+    * the version's last number incremented, keeping its width -- ``1`` to
+      ``2``, ``001`` to ``002``, ``1.0.0`` to ``1.0.1``; any other version is
+      left alone;
+    * dependencies redirected from each exported model's old identity to its
+      new one (``dcterms:requires`` and ``dcterms:references`` /
+      ``md:Model.DependentOn``), so the exported set stays consistent. A
       dependency on a model outside the export is kept as it was.
 
     Parameters
@@ -664,7 +775,7 @@ def plan_headers(
     bump : bool
         Make each file a new model version rather than keeping its header.
     clock : Callable[[], datetime] | None
-        Current time, for ``md:Model.created``. Defaults to UTC now.
+        Current time, for the issued date. Defaults to UTC now.
     new_id : Callable[[], str] | None
         A new model UUID. Defaults to ``uuid4``.
 
@@ -678,13 +789,17 @@ def plan_headers(
 
     clock = clock or (lambda: datetime.now(UTC))
     new_id = new_id or (lambda: str(uuid.uuid4()))
-    created = RdfLiteral(clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    issued = RdfLiteral(clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     renamed = {
         source.header_subject: URIRef(f"urn:uuid:{new_id()}")
         for source in instances
         if source.header_subject is not None
     }
+    # Every dependency term either vocabulary may use, so a W3C file that
+    # requires a CIM one -- an NC dataset on its grid -- follows it too.
+    dependencies = {CIM_HEADER.depends_on, W3C_HEADER.depends_on}
+    dependencies.add(URIRef(DCTERMS_REFERENCES))
 
     headers: dict[SourceFile, Graph] = {}
     for source in instances:
@@ -693,23 +808,45 @@ def plan_headers(
             headers[source] = _copy(source.header)
             continue
         new = renamed[old]
+        vocabulary = _header_vocabulary(source.header)
         header = Graph()
         for subject, predicate, obj in source.header:
             subject = new if subject == old else subject
-            if predicate == URIRef(MD_DEPENDENT_ON):
+            if predicate in dependencies:
                 obj = renamed.get(obj, obj)
             header.add((subject, predicate, obj))
 
-        header.set((new, URIRef(MD_CREATED), created))
-        header.set((new, URIRef(MD_SUPERSEDES), old))
-        version = header.value(new, URIRef(MD_VERSION))
-        digits = "" if version is None else str(version).strip()
-        if digits.isdigit():
-            # Keep the file's own width: "001" becomes "002", not "2".
-            bumped = str(int(digits) + 1).zfill(len(digits))
-            header.set((new, URIRef(MD_VERSION), RdfLiteral(bumped)))
+        header.set((new, vocabulary.issued, issued))
+        header.set((new, vocabulary.supersedes, old))
+        version = header.value(new, vocabulary.version)
+        bumped = _next_version(None if version is None else str(version))
+        if bumped is not None:
+            header.set((new, vocabulary.version, RdfLiteral(bumped)))
         headers[source] = header
     return headers
+
+
+def _header_vocabulary(header: Graph) -> HeaderVocabulary:
+    """The vocabulary ``header`` is written in; CIM when it names neither."""
+    found = find_header(header)
+    return CIM_HEADER if found is None else found.vocabulary
+
+
+#: A version whose last dot-separated part is a number: ``2``, ``001``, ``1.0.0``.
+_NUMBERED_VERSION = re.compile(r"(?P<head>(?:\d+\.)*)(?P<last>\d+)")
+
+
+def _next_version(version: str | None) -> str | None:
+    """The version after ``version``, or ``None`` when it is not numbered.
+
+    The last number moves on and keeps its width: ``"001"`` becomes ``"002"``,
+    not ``"2"``, and ``"1.0.0"`` becomes ``"1.0.1"``.
+    """
+    matched = _NUMBERED_VERSION.fullmatch((version or "").strip())
+    if matched is None:
+        return None
+    last = matched["last"]
+    return f"{matched['head']}{str(int(last) + 1).zfill(len(last))}"
 
 
 def _copy(graph: Graph) -> Graph:
@@ -779,7 +916,9 @@ def export_files(
     generated: list[SourceFile] = []
     if create_missing_profiles:
         loaded_profiles = {
-            profile for source in instances for profile in source.profiles
+            profile
+            for source in instances
+            for profile in index.resolve(source.profiles)
         }
         template = next(
             (source for source in instances if source.header_subject is not None),
@@ -882,7 +1021,7 @@ def _missing_profile_path(
 ) -> Path:
     """Name a new profile file alongside the loaded exchange files."""
     for source in instances:
-        for profile in source.profiles:
+        for profile in sorted(index.resolve(source.profiles)):
             loaded_keyword = index.keyword(profile)
             suffix = f"_{loaded_keyword}" if loaded_keyword else ""
             if suffix and source.path.stem.endswith(suffix):
@@ -899,15 +1038,21 @@ def _new_profile_source(
     *,
     clock: Callable[[], datetime] | None,
 ) -> SourceFile:
-    """Make an empty instance source with a fresh model identity and header."""
+    """Make an empty instance source with a fresh model identity and header.
+
+    The header copies the template's, in the template's vocabulary. Without a
+    template it is a W3C ``dcat:Dataset``.
+    """
     subject = URIRef(f"urn:uuid:{uuid.uuid4()}")
     header = Graph()
+    vocabulary = W3C_HEADER
     if template is not None and template.header_subject is not None:
+        vocabulary = _header_vocabulary(template.header)
         replaced = {
-            URIRef(MD_CREATED),
-            URIRef(MD_DESCRIPTION),
-            URIRef(MD_PROFILE),
-            URIRef(MD_SUPERSEDES),
+            vocabulary.issued,
+            vocabulary.description,
+            vocabulary.profile,
+            vocabulary.supersedes,
         }
         for old_subject, predicate, obj in template.header:
             if old_subject == template.header_subject and predicate in replaced:
@@ -920,16 +1065,18 @@ def _new_profile_source(
                 )
             )
 
-    created = (clock or (lambda: datetime.now(UTC)))().astimezone(UTC)
-    header.add((subject, URIRef(RDF_TYPE), URIRef(MD_FULL_MODEL)))
+    issued = (clock or (lambda: datetime.now(UTC)))().astimezone(UTC)
+    header.add((subject, URIRef(RDF_TYPE), vocabulary.type))
     header.add(
         (
             subject,
-            URIRef(MD_CREATED),
-            RdfLiteral(created.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            vocabulary.issued,
+            RdfLiteral(issued.strftime("%Y-%m-%dT%H:%M:%SZ")),
         )
     )
-    header.add((subject, URIRef(MD_PROFILE), RdfLiteral(profile)))
+    # dcterms:conformsTo names a resource; md:Model.profile states a literal.
+    conforms = URIRef(profile) if vocabulary is W3C_HEADER else RdfLiteral(profile)
+    header.add((subject, vocabulary.profile, conforms))
     triples = Graph()
     return SourceFile(
         path=path,

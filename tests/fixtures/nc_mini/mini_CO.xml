@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:cim="https://cim.ucaiug.io/ns#"
+	xmlns:dcat="http://www.w3.org/ns/dcat#"
+	xmlns:dcterms="http://purl.org/dc/terms/"
+	xmlns:nc="https://cim4.eu/ns/nc#"
+	xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	>
+	<dcat:Dataset rdf:about="urn:uuid:0a000000-0000-4000-8000-000000000004">
+		<dcterms:conformsTo rdf:resource="https://ap.cim4.eu/Contingency/2.3"/>
+		<dcterms:conformsTo rdf:resource="https://cim4.eu/ns/nc/2.4#"/>
+		<dcterms:description>Contingency (CO) part of the LazyCIM mini test model.</dcterms:description>
+		<dcterms:issued>2025-02-14T12:00:00Z</dcterms:issued>
+		<dcterms:requires rdf:resource="urn:uuid:0a000000-0000-4000-8000-000000000001"/>
+		<dcat:version>1.0.0</dcat:version>
+	</dcat:Dataset>
+	<nc:OrdinaryContingency rdf:ID="_6a000000-0000-4000-8000-000000000001">
+		<cim:IdentifiedObject.mRID>6a000000-0000-4000-8000-000000000001</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>LINE-1 trip</cim:IdentifiedObject.name>
+	</nc:OrdinaryContingency>
+	<cim:ContingencyEquipment rdf:ID="_7a000000-0000-4000-8000-000000000001">
+		<cim:ContingencyElement.Contingency rdf:resource="#_6a000000-0000-4000-8000-000000000001"/>
+		<cim:ContingencyEquipment.Equipment rdf:resource="#_1a000000-0000-4000-8000-000000000001"/>
+		<cim:ContingencyEquipment.contingentStatus rdf:resource="https://cim.ucaiug.io/ns#ContingencyEquipmentStatusKind.outOfService"/>
+		<cim:IdentifiedObject.mRID>7a000000-0000-4000-8000-000000000001</cim:IdentifiedObject.mRID>
+		<cim:IdentifiedObject.name>LINE-1 out</cim:IdentifiedObject.name>
+	</cim:ContingencyEquipment>
+</rdf:RDF>

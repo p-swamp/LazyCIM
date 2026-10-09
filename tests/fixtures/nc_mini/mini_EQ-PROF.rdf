@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Laid out like ENTSO-E's CGMES PROF descriptors: the vocabulary resource has
+     an IRI of its own, and is tied to the RDFS file only by the artifact's name. -->
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:owl="http://www.w3.org/2002/07/owl#"
+         xmlns:prof="http://www.w3.org/ns/dx/prof/">
+	<rdf:Description rdf:about="http://iec.ch/TC57/ns/CIM/CoreEquipment-EU#Ontology">
+		<rdf:type rdf:resource="http://www.w3.org/ns/dx/prof/Profile"/>
+		<owl:versionIRI rdf:resource="http://lazycim.test/mini/Equipment/3.0"/>
+		<prof:hasResource rdf:resource="http://lazycim.test/mini/Equipment/3.0/vocabulary"/>
+	</rdf:Description>
+	<rdf:Description rdf:about="http://lazycim.test/mini/Equipment/3.0/vocabulary">
+		<prof:hasRole rdf:resource="http://www.w3.org/ns/dx/prof/role/vocabulary"/>
+		<prof:hasArtifact rdf:resource="mini_EQ.rdf"/>
+	</rdf:Description>
+</rdf:RDF>

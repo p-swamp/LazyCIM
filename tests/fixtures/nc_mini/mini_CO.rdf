@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+xmlns:cims="http://iec.ch/TC57/1999/rdf-schema-extensions-19990926#"
+xmlns:dcat="http://www.w3.org/ns/dcat#"
+xmlns:dcterms="http://purl.org/dc/terms/"
+xmlns:owl="http://www.w3.org/2002/07/owl#"
+xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+>
+<rdf:Description rdf:about="https://ap-voc.cim4.eu/Contingency#Ontology">
+	<dcat:keyword>CO</dcat:keyword>
+	<owl:versionIRI rdf:resource="https://ap-voc.cim4.eu/Contingency/2.3"/>
+	<owl:priorVersion rdf:resource="http://entsoe.eu/ns/CIM/Contingency-EU/2.2"/>
+	<dcterms:title xml:lang="en">Contingency Vocabulary (LazyCIM mini)</dcterms:title>
+	<rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Ontology"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#String">
+	<cims:stereotype>Primitive</cims:stereotype>
+	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#IdentifiedObject">
+	<rdfs:label xml:lang="en">IdentifiedObject</rdfs:label>
+	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#Equipment">
+	<rdfs:label xml:lang="en">Equipment</rdfs:label>
+	<rdfs:subClassOf rdf:resource="https://cim.ucaiug.io/ns#IdentifiedObject"/>
+	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim4.eu/ns/nc#Contingency">
+	<rdfs:label xml:lang="en">Contingency</rdfs:label>
+	<rdfs:subClassOf rdf:resource="https://cim.ucaiug.io/ns#IdentifiedObject"/>
+	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim4.eu/ns/nc#OrdinaryContingency">
+	<rdfs:label xml:lang="en">OrdinaryContingency</rdfs:label>
+	<rdfs:subClassOf rdf:resource="https://cim4.eu/ns/nc#Contingency"/>
+	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
+	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#ContingencyElement">
+	<rdfs:label xml:lang="en">ContingencyElement</rdfs:label>
+	<rdfs:subClassOf rdf:resource="https://cim.ucaiug.io/ns#IdentifiedObject"/>
+	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#ContingencyEquipment">
+	<rdfs:label xml:lang="en">ContingencyEquipment</rdfs:label>
+	<rdfs:subClassOf rdf:resource="https://cim.ucaiug.io/ns#ContingencyElement"/>
+	<cims:stereotype rdf:resource="http://iec.ch/TC57/NonStandard/UML#concrete"/>
+	<rdf:type rdf:resource="http://www.w3.org/2000/01/rdf-schema#Class"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#IdentifiedObject.mRID">
+	<rdfs:domain rdf:resource="https://cim.ucaiug.io/ns#IdentifiedObject"/>
+	<cims:dataType rdf:resource="https://cim.ucaiug.io/ns#String"/>
+	<rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#IdentifiedObject.name">
+	<rdfs:domain rdf:resource="https://cim.ucaiug.io/ns#IdentifiedObject"/>
+	<cims:dataType rdf:resource="https://cim.ucaiug.io/ns#String"/>
+	<rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#ContingencyElement.Contingency">
+	<rdfs:domain rdf:resource="https://cim.ucaiug.io/ns#ContingencyElement"/>
+	<rdfs:range rdf:resource="https://cim4.eu/ns/nc#Contingency"/>
+	<rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#ContingencyEquipment.Equipment">
+	<rdfs:domain rdf:resource="https://cim.ucaiug.io/ns#ContingencyEquipment"/>
+	<rdfs:range rdf:resource="https://cim.ucaiug.io/ns#Equipment"/>
+	<rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+</rdf:Description>
+<rdf:Description rdf:about="https://cim.ucaiug.io/ns#ContingencyEquipment.contingentStatus">
+	<rdfs:domain rdf:resource="https://cim.ucaiug.io/ns#ContingencyEquipment"/>
+	<rdf:type rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"/>
+</rdf:Description>
+</rdf:RDF>

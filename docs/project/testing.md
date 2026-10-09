@@ -11,7 +11,7 @@ uv sync --extra tests --extra kgraphpy --extra validation --extra docs
 | --- | --- | --- |
 | unit | `uv run pytest` | Everything, against in-memory fixtures. The default. |
 | performance | included above | Query-count slopes. |
-| integration | `uv run pytest -m integration` | Real Nordic44, MicroGrid and CGMES corpora, plus SHACL. |
+| integration | `uv run pytest -m integration` | Real Nordic44, MicroGrid, Svedala and CGMES/NC corpora, plus SHACL. |
 | docs | `uv run pytest -m docs` | Every example in `docs/` and `README.md`. |
 | mutation | `uv run mutmut run` | Whether the unit tier notices when the code is wrong. |
 
@@ -99,6 +99,28 @@ uv run pytest -m integration -k microgrid
 It needs the `kgraphpy` and `validation` extras, and the network on a cold
 cache: the CIM JSON-LD context KGVerifyPy types literals with is fetched
 online.
+
+The Svedala tier makes the same promise about **Network Code** data.
+`tests/integration/test_svedala.py` loads ReliCapGrid's Svedala — a CGMES 3.0
+grid and the NC datasets pointing into it — with the NC vocabularies and the
+W3C DX-PROF descriptors that tie each NC file to its vocabulary. It checks
+navigation across namespaces both ways (a contingency's equipment is a grid
+transformer; a remedial action's switch is a grid disconnector), then:
+
+- edits a line and a load (EQ, SSH) and re-describes a remedial action (RA);
+- creates a contingency in `nc:` and its element in `cim.ucaiug.io`, on the
+  edited line;
+- withdraws a contingency that names equipment outside the model.
+
+It exports with bumped headers — `md:` ones stay `md:`, `dcat:Dataset` ones
+stay DCAT — and validates against the CGMES and NC shapes. Svedala fails five
+of its own shape sets, so the rule is stricter than MicroGrid's: nothing
+LazyCIM did not touch may gain a violation, and what it created or edited may
+only show the kinds of violation its class already shows in the source.
+
+```bash
+uv run pytest -m integration -k svedala
+```
 
 Tests skip rather than fail when a corpus cannot be obtained, so the tier
 degrades gracefully offline.

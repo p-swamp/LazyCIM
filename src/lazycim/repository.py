@@ -273,10 +273,14 @@ class CIMRepository:
         model_cls = self.models.get_or_create(
             class_name, schema, ontology_field_names=ontology_field_names
         )
+        # The fields are the class's own, in its own namespace: a Network Code
+        # object is not described by the default one.
         if self.default_namespace and rdf_type:
             self.models.stamp_ontology_fields(
                 class_name,
-                self._ontology.ontology_schema(class_name, self.default_namespace),
+                self._ontology.ontology_schema(
+                    class_name, self._namespace_of(rdf_type, class_name)
+                ),
             )
 
         obj = model_cls.model_validate(values)
@@ -285,6 +289,12 @@ class CIMRepository:
         obj._rdf_type = rdf_type
         logger.trace("Materialized {} as {}", uri, class_name)
         self._cache(obj)
+
+    def _namespace_of(self, rdf_type: str | None, class_name: str) -> str | None:
+        """The namespace ``rdf_type`` names ``class_name`` in; else the default."""
+        if rdf_type and rdf_type.endswith(class_name):
+            return rdf_type[: -len(class_name)]
+        return self.default_namespace
 
     def _warn_if_no_namespace(self, class_name: str) -> None:
         """Warn, once, that the ontology was found but cannot be stamped.
@@ -607,6 +617,9 @@ class CIMRepository:
         obj = model_cls.model_validate({"mRID": mrid, **fields})
         obj._repo = self
         obj._uri = uri
+        # Remembered so commit types it in the namespace it was created in --
+        # a Network Code class need not live in the default one.
+        obj._rdf_type = f"{resolved_namespace}{class_name}"
 
         self._created[uri] = obj
         self._cache(obj)
@@ -748,18 +761,20 @@ class CIMRepository:
     ) -> list[tuple[str, tuple]]:
         """Return the additions that persist a newly created object."""
         class_name = type(obj).__name__
-        namespace = self.default_namespace
+        rdf_type = obj._rdf_type or f"{self.default_namespace}{class_name}"
+        namespace = rdf_type[: -len(class_name)]
         ontology = self._ontology.ontology_schema(class_name, namespace)
 
-        operations: list[tuple[str, tuple]] = [
-            ("add", (uri, RDF_TYPE, f"{namespace}{class_name}"))
-        ]
-        obj._rdf_type = f"{namespace}{class_name}"
+        operations: list[tuple[str, tuple]] = [("add", (uri, RDF_TYPE, rdf_type))]
+        obj._rdf_type = rdf_type
         # Every object gets an mRID -- it is how LazyCIM names and caches it --
         # but only an IdentifiedObject has one to state. A PositionPoint or a
         # CurveData stating one would carry an attribute its profile lacks.
-        identified = f"{namespace}IdentifiedObject" in self._ontology.chain(
-            f"{namespace}{class_name}"
+        # Matched by local name: a Network Code class in nc: inherits the
+        # IdentifiedObject of the cim namespace.
+        identified = any(
+            ancestor.rsplit("#", 1)[-1] == "IdentifiedObject"
+            for ancestor in self._ontology.chain(rdf_type)
         )
         for field_name, (_field_type, predicate) in ontology.items():
             if field_name == "mRID" and not identified:
@@ -785,9 +800,9 @@ class CIMRepository:
         obj = self.object_cache.get(uri)
         if obj is None or self.default_namespace is None:
             return []
-        ontology = self._ontology.ontology_schema(
-            type(obj).__name__, self.default_namespace
-        )
+        class_name = type(obj).__name__
+        namespace = self._namespace_of(obj._rdf_type, class_name)
+        ontology = self._ontology.ontology_schema(class_name, namespace)
         if field_name not in ontology:
             return []
         _field_type, predicate = ontology[field_name]

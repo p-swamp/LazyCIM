@@ -1,7 +1,7 @@
 # The demo models
 
 `lazycim.demo` exists so you can try LazyCIM, and so every example in this
-documentation can be executed by the test suite. It offers three models.
+documentation can be executed by the test suite. It offers four models.
 
 ## The toy model
 
@@ -139,6 +139,56 @@ assert [path.name.split("_")[-2] for path in microgrid_files()] == [
 ]
 ```
 
+## The Svedala model
+
+```python
+from lazycim.demo import CIM_NC, NC, load_svedala
+
+svedala = load_svedala()
+
+assert svedala.query(L.ACLineSegments).count() == 97
+assert svedala.query(L.Substations).count() == 56
+assert svedala.query(L.OrdinaryContingencys, namespace=NC).count() == 89
+assert svedala.query(L.ContingencyEquipments, namespace=CIM_NC).count() == 95
+```
+
+*Svedala*, from ENTSO-E's ReliCapGrid test configuration, is the one demo model
+with **Network Code** data: a CGMES 3.0 grid together with the datasets that
+point into it — contingencies, remedial actions, assessed elements, schedules.
+Grid classes are in the default namespace; Network Code classes are queried in
+their own, `NC` (`https://cim4.eu/ns/nc#`) for most and `CIM_NC`
+(`https://cim.ucaiug.io/ns#`) for the few shared with CIM itself.
+
+References cross between the two like any other:
+
+```python
+from lazycim import F
+
+element = (
+    svedala.query(L.ContingencyEquipments, namespace=CIM_NC)
+    .where(F.name == "T1")
+    .first()
+)
+
+assert element.Equipment.name == "DALBO_G1_TRAFO"
+assert element.Contingency.name == "CO1"
+```
+
+| Part | Source | Terms |
+| --- | --- | --- |
+| Grid: EQ, SSH, TP, SV, with the boundary and common data they depend on | [entsoe/relicapgrid](https://github.com/entsoe/relicapgrid/tree/cgmes-3.0_ncp-2.5_tc-2.0) | **CC BY-SA 4.0**, IPR with ENTSO-E; reference ENTSO-E |
+| Network Codes: AE, AS, CO, ER, RA, RAS, SIS, SSI | same | same |
+| Ontology: 7 CGMES and 9 Network Code RDFS profiles | [entsoe/application-profiles-library](https://github.com/entsoe/application-profiles-library) | Apache-2.0 |
+
+Network Code files open with a W3C `dcat:Dataset` header, and conform to an
+*application profile* — `https://ap.cim4.eu/Contingency/2.3` — rather than to
+their vocabulary's IRI. To export Svedala as its own files, load
+`svedala_files()` through `KGraphPyBackend` with `svedala_profile_files()` as
+its ontology: that adds the W3C DX-PROF descriptors which tie each application
+profile to its vocabulary. The example notebook
+[`examples/Svedala Grid.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Svedala%20Grid.ipynb)
+walks through it.
+
 ## Licensing
 
 !!! warning "Nordic44 is non-commercial"
@@ -154,6 +204,13 @@ assert [path.name.split("_")[-2] for path in microgrid_files()] == [
     The test configuration is owned by ENTSO-E and provided "as is"; any use of
     it must include a reference to ENTSO-E, whose web site is its only official
     source. LazyCIM does not redistribute it either.
+
+!!! note "Svedala is CC BY-SA 4.0, with ENTSO-E's terms"
+
+    Attribution and share-alike apply; the intellectual property rights remain
+    with ENTSO-E, it is provided "as is", and any use must reference ENTSO-E.
+    It is based on Svenska kraftnät's *Svedala* model. LazyCIM does not
+    redistribute it.
 
 The first download of each logs a warning naming its terms and where the files
 landed, so this cannot happen silently. See
@@ -184,10 +241,11 @@ Fill the cache while you have a network:
 python -m lazycim.demo
 ```
 
-That downloads every corpus — Nordic44, MicroGrid and the CGMES profiles —
-and prints the provenance. Afterwards, or on a machine with
-`LAZYCIM_DOWNLOAD=0`, `load_nordic44()` and `load_microgrid()` work from the
-cache and raise `CorpusUnavailable` if something is missing:
+That downloads every corpus — Nordic44, MicroGrid, Svedala, and the CGMES and
+Network Code profiles — and prints the provenance. Afterwards, or on a machine
+with `LAZYCIM_DOWNLOAD=0`, `load_nordic44()`, `load_microgrid()` and
+`load_svedala()` work from the cache and raise `CorpusUnavailable` if something
+is missing:
 
 ```python
 from lazycim.demo import CorpusUnavailable
@@ -199,8 +257,8 @@ assert issubclass(CorpusUnavailable, RuntimeError)
 
 ## Reading without copying
 
-Every `load_nordic44()` and `load_microgrid()` hands back its own copy of the
-graph, so one example cannot disturb another. The parse itself happens once per process. If you are
+Every `load_nordic44()`, `load_microgrid()` and `load_svedala()` hands back
+its own copy of the graph, so one example cannot disturb another. The parse itself happens once per process. If you are
 only reading and want to skip even the copy:
 
 ```python
