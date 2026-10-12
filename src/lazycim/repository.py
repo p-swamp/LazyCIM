@@ -835,9 +835,45 @@ class CIMRepository:
         token : ChangeToken
             From :meth:`change_token`.
         """
+        return self._probe_since(token, "changed_since") != token
+
+    def refresh_if_changed(self, token: ChangeToken) -> ChangeToken:
+        """Reload every loaded object, but only if the store changed since `token`.
+
+        The polling form of :meth:`refresh_all`: one probe when nothing changed,
+        the probe plus one reload batch when something did. Keep the returned
+        token and pass it to the next call::
+
+            token = repo.change_token()
+            while True:
+                token = repo.refresh_if_changed(token)
+
+        The token returned is the one probed *before* reloading, so a write
+        landing during the reload is noticed by the next call rather than lost.
+
+        Parameters
+        ----------
+        token : ChangeToken
+            From :meth:`change_token`, or a previous call to this method. A
+            scoped token only decides *whether* to reload; everything loaded
+            is reloaded, as with :meth:`refresh_all`.
+
+        Returns
+        -------
+        ChangeToken
+            `token` itself when nothing changed, else the new fingerprint.
+        """
+        current = self._probe_since(token, "refresh_if_changed")
+        if current == token:
+            return token
+        self.refresh_all()
+        return current
+
+    def _probe_since(self, token: ChangeToken, caller: str) -> ChangeToken:
+        """Probe the scope `token` covers, after checking it is a token."""
         if not isinstance(token, ChangeToken):
-            raise TypeError(f"changed_since() expects a ChangeToken, got {token!r}")
-        return self._probe(token.scope) != token
+            raise TypeError(f"{caller}() expects a ChangeToken, got {token!r}")
+        return self._probe(token.scope)
 
     def _probe(self, scope: tuple[str, str] | None) -> ChangeToken:
         """Run the fingerprint query for `scope` and wrap its one row."""

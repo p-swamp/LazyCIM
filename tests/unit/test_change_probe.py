@@ -187,3 +187,111 @@ def test_a_token_is_hashable_and_frozen(repo):
 def test_changed_since_rejects_what_is_not_a_token(repo):
     with pytest.raises(TypeError, match="ChangeToken"):
         repo.changed_since("yesterday")
+
+
+# ======================================================
+# Refreshing only when something changed
+# ======================================================
+
+
+def test_refresh_if_changed_does_nothing_when_nothing_changed(repo):
+    repo.from_uri(LINE_URI)
+    token = repo.change_token()
+
+    with repo.measure() as work:
+        newer = repo.refresh_if_changed(token)
+
+    assert newer == token
+    assert work.queries == 1
+    assert work.by_kind["probe"] == 1
+    assert work.objects_refreshed == 0
+
+
+def test_refresh_if_changed_refreshes_loaded_objects_in_place(repo, store):
+    line = repo.from_uri(LINE_URI)
+    token = repo.change_token()
+    set_literal(store, LINE_URI, R, "0.071")
+
+    repo.refresh_if_changed(token)
+
+    assert line.r == 0.071
+    assert repo.from_uri(LINE_URI) is line
+
+
+def test_refresh_if_changed_returns_the_token_to_pass_next_time(repo, store):
+    repo.from_uri(LINE_URI)
+    token = repo.change_token()
+    set_literal(store, LINE_URI, R, "0.071")
+
+    newer = repo.refresh_if_changed(token)
+
+    assert newer != token
+    assert newer == repo.change_token()
+    with repo.measure() as work:
+        assert repo.refresh_if_changed(newer) == newer
+    assert work.objects_refreshed == 0
+
+
+def test_refresh_if_changed_costs_one_probe_and_one_batch(repo, store):
+    repo.from_uris([LINE_URI, TERM_1_URI])
+    token = repo.change_token()
+    set_literal(store, LINE_URI, R, "0.071")
+
+    with repo.measure() as work:
+        repo.refresh_if_changed(token)
+
+    assert work.by_kind["probe"] == 1
+    assert work.by_kind["refresh"] == 2
+    assert work.objects_refreshed == 2
+
+
+def test_refresh_if_changed_keeps_pending_edits(repo, store):
+    line = repo.from_uri(LINE_URI)
+    token = repo.change_token()
+    line.r = 0.99
+    set_literal(store, LINE_URI, R, "0.071")
+
+    repo.refresh_if_changed(token)
+
+    assert line.r == 0.99
+    assert repo.status().modified
+
+
+def test_refresh_if_changed_honours_the_scope_of_the_token(repo, store):
+    repo.from_uri(TERM_1_URI)
+    token = repo.change_token(L.ACLineSegment)
+    set_literal(store, TERM_1_URI, NAME, "Line1_T9")
+
+    with repo.measure() as work:
+        assert repo.refresh_if_changed(token) == token
+
+    assert work.objects_refreshed == 0
+
+
+def test_refresh_if_changed_rejects_what_is_not_a_token(repo):
+    with pytest.raises(TypeError, match="ChangeToken"):
+        repo.refresh_if_changed("yesterday")
+
+
+# ======================================================
+# Another repository's commit, end to end
+# ======================================================
+
+
+def test_another_repositorys_commit_reaches_a_dataframe_only_when_asked(store):
+    from lazycim import F
+
+    mine = CIMRepository(store, default_namespace=CIM)
+    theirs = CIMRepository(store, default_namespace=CIM)
+    mine.query(L.ACLineSegment).to_dataframe(r=F.r)
+    token = mine.change_token()
+
+    theirs.from_uri(LINE_URI).r = 0.071
+    theirs.commit()
+
+    assert mine.changed_since(token)
+    assert list(mine.query(L.ACLineSegment).to_dataframe(r=F.r)["r"]) == [0.052]
+    assert list(mine.query(L.ACLineSegment).to_dataframe(fresh=True, r=F.r)["r"]) == [
+        0.071
+    ]
+    assert not mine.changed_since(mine.change_token())
