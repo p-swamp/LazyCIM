@@ -177,3 +177,16 @@ def test_the_sv_fallback_regulates_machines_without_a_target_to_the_solved_volta
     assert got.keys() == wanted.keys()
     # The targets and the solved state agree to within a few per cent.
     assert max(abs(got[n] - wanted[n]) for n in got) < 0.05
+
+
+def test_plls_measure_the_frequency_at_every_bus():
+    repo = load_nordic44(create_dynamic=True)
+    sim = get_exporter("tops", repo, plls=True).build()
+    ps = dps.PowerSystemModel(model=deepcopy(sim.model))
+    ps.init_dyn_sim()
+
+    pll = ps.pll["PLL1"]
+    assert len(sim.model["pll"]["PLL1"]) - 1 == 44
+    assert list(pll.par["bus"]) == list(ps.buses["name"])
+    # At the load flow the angles are steady, so no bus sees a frequency offset.
+    assert np.abs(pll.freq_est(ps.x_0, ps.v_0)).max() < 1e-9

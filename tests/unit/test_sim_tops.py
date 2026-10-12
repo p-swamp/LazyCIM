@@ -429,3 +429,52 @@ def test_a_zero_solved_voltage_is_no_state_at_all():
     sim = get_exporter("tops", repo, voltage_fallback="sv").build()
 
     assert _v(sim) == 1.0
+
+
+# ----------------------------------------------------------------------
+# plls
+# ----------------------------------------------------------------------
+
+
+def test_plls_adds_one_pll_per_bus_named_after_it():
+    sim = get_exporter("tops", tiny_grid(), plls=True).build()
+
+    assert sim.model["pll"] == {
+        "PLL1": [
+            ["name", "T_filter", "bus"],
+            ["A1", 0.1, "A1"],
+            ["B", 0.1, "B"],
+            ["C", 0.1, "C"],
+        ]
+    }
+    assert sim.ids["plls"] == {"A1": "CN-A1", "B": "CN-B", "C": "CN-C"}
+
+
+def test_there_are_no_plls_by_default(sim):
+    assert "pll" not in sim.model
+    assert "plls" not in sim.ids
+
+
+def test_the_pll_parameters_can_be_given_as_a_dict():
+    sim = get_exporter("tops", tiny_grid(), plls={"T_filter": 0.05}).build()
+
+    assert {row[1] for row in sim.model["pll"]["PLL1"][1:]} == {0.05}
+
+
+def test_an_unknown_pll_parameter_is_an_error():
+    with pytest.raises(ValueError, match="plls"):
+        get_exporter("tops", tiny_grid(), plls={"K_p": 1}).build()
+
+
+def test_plls_follow_the_buses_of_switches_as_branches():
+    sim = get_exporter(
+        "tops", tiny_grid(), plls=True, switches_as_branches=True
+    ).build()
+
+    assert [row[0] for row in sim.model["pll"]["PLL1"][1:]] == ["A1", "A2", "B", "C"]
+
+
+def test_plls_false_adds_none():
+    sim = get_exporter("tops", tiny_grid(), plls=False).build()
+
+    assert "pll" not in sim.model

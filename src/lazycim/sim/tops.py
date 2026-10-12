@@ -34,6 +34,10 @@ open_switches : str
     simulation is initialised. Either way ``sim.ids["open_switches"]`` lists them.
 open_impedance : float
     The reactance of an open switch branch, per unit. Default 1e6.
+plls : bool | dict[str, float]
+    Add a ``PLL1`` to every bus, named after it, to measure the frequency there.
+    A dict overrides its parameters; the only one is ``T_filter``, the filter time
+    constant in seconds (default 0.1). Default ``False``.
 voltage_fallback : str | None
     What a machine with no ``RegulatingControl.targetValue`` regulates to.
     ``None`` (default) reports it as an error. ``"sv"`` takes the voltage the
@@ -100,6 +104,7 @@ _GEN_HEADER = ["name", "bus", "S_n", "V_n", "P", "V", *_DYNAMICS]
 
 _OPEN_SWITCHES = ("impedance", "post_init")
 _VOLTAGE_FALLBACKS = (None, "sv", "nominal")
+_PLL_DEFAULTS = {"T_filter": 0.1}
 
 
 def _missing(value: Any) -> bool:
@@ -127,6 +132,11 @@ class TopsExporter(Exporter):
                 f"voltage_fallback must be one of {_VOLTAGE_FALLBACKS}, "
                 f"not {self.options['voltage_fallback']!r}"
             )
+        plls = self.options.get("plls")
+        pll = {**_PLL_DEFAULTS, **(plls if isinstance(plls, dict) else {})}
+        if pll.keys() != _PLL_DEFAULTS.keys():
+            unknown = sorted(pll.keys() - _PLL_DEFAULTS.keys())
+            raise ValueError(f"plls has no parameter {', '.join(unknown)}")
         if as_branches:
             self.ids["open_switches"] = {}
 
@@ -144,6 +154,9 @@ class TopsExporter(Exporter):
         buses = sorted(self.used)
         self.rows["buses"] = [[name, self.kv[name]] for name in buses]
         self.ids["buses"] = {name: self.bus_id[name] for name in buses}
+        if plls:
+            self.rows["plls"] = [[name, pll["T_filter"], name] for name in buses]
+            self.ids["plls"] = dict(self.ids["buses"])
         # The other way round: a node's mRID to its bus, since ids["buses"]
         # only names the node a bus is called after.
         self.ids["node_to_bus"] = {
@@ -216,6 +229,8 @@ class TopsExporter(Exporter):
         for component, header in _HEADERS.items():
             model[component] = [header, *self.rows[component]]
         model["generators"] = {"GEN": [_GEN_HEADER, *self.rows["generators"]]}
+        if self.rows["plls"]:
+            model["pll"] = {"PLL1": [["name", "T_filter", "bus"], *self.rows["plls"]]}
 
         return model
 
