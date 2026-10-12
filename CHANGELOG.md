@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.6](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.5...lazycim-v0.1.6) (2026-10-12)
+
+
+### Features
+
+* add a PLL to every bus with plls=True ([42297c2](https://github.com/p-swamp/LazyCIM/commit/42297c2d7a50529d044b1179b026eb7470976fba))
+* add change_token and changed_since probe ([355bca1](https://github.com/p-swamp/LazyCIM/commit/355bca10da9604c2d6967f8de64593e655f96b21))
+* add fresh option to query results ([f6ce1b1](https://github.com/p-swamp/LazyCIM/commit/f6ce1b193cce8549db3242f8defd6e3d4b8ac30d))
+* add refresh_if_changed ([ffe953d](https://github.com/p-swamp/LazyCIM/commit/ffe953da68ab0cce373d29f11addc3397d784a3d))
+* add repository.refresh_all() ([5c05cb1](https://github.com/p-swamp/LazyCIM/commit/5c05cb1b1ffab5dc75de5f5956ea2a8fb087b045))
+* cache control for query results (refresh_all, fresh queries, change probe) ([#36](https://github.com/p-swamp/LazyCIM/issues/36)) ([0b905fb](https://github.com/p-swamp/LazyCIM/commit/0b905fb15b54030b4aed520e3950d3b1c82de2b9))
+* export every switch as a branch with switches_as_branches ([6d01554](https://github.com/p-swamp/LazyCIM/commit/6d01554318f7dbed2510cc0882bd738e3b19677e))
+* export governors, AVRs and PSSs to TOPS ([d49956e](https://github.com/p-swamp/LazyCIM/commit/d49956e6820521ae9eaf38d3a701e6ae43de2377))
+* fall back to the SV or nominal voltage for a machine with no target ([28539d1](https://github.com/p-swamp/LazyCIM/commit/28539d11444b3ba5788d0868239e456755f0ecda))
+* list out-of-service branches and the breakers isolating a line end ([482c36e](https://github.com/p-swamp/LazyCIM/commit/482c36e6eb3f022978101ee1c4891a3d9e59ee77))
+* map every node to its bus in sim.ids ([eab0b06](https://github.com/p-swamp/LazyCIM/commit/eab0b06b9587934f57b14a27d975e7eca2f92252))
+
+
+### Documentation
+
+* document fresh queries, refresh_all and the change probe ([84e6d1c](https://github.com/p-swamp/LazyCIM/commit/84e6d1c9ca9021408ea5b14327e9997e9faafde7))
+* document the new TOPS export options and topology helpers ([2b10149](https://github.com/p-swamp/LazyCIM/commit/2b101498e541ec424ade00cc8af05e2cdf8ef152))
+
 ## [0.1.5](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.4...lazycim-v0.1.5) (2026-10-12)
 
 
