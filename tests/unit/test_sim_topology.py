@@ -1,8 +1,14 @@
 """Buses from ConnectivityNodes merged through the switches that conduct."""
 
+import pytest
+
 from lazycim import CIMRepository
 from lazycim.backends.memory import InMemoryGraphBackend
-from lazycim.sim.topology import connectivity_buses
+from lazycim.sim.topology import (
+    breakers_isolating,
+    connectivity_buses,
+    out_of_service_branches,
+)
 
 from ..fixtures.graphs import CIM, RDF_TYPE, graph_from_triples
 
@@ -163,3 +169,99 @@ def test_a_disconnected_line_with_no_impedance_does_not_join_anything():
     repo = _repo(_line_with(0.0, 0.0, a=False))
 
     assert connectivity_buses(repo) == {"CN1": "CN1", "CN2": "CN2"}
+
+
+def test_an_open_switch_is_out_of_service():
+    repo = _repo(
+        switch("Breaker", "B1", "CN1", "CN2", open=True),
+        switch("Breaker", "B2", "CN2", "CN3", open=False),
+    )
+
+    assert out_of_service_branches(repo) == ["B1"]
+
+
+def test_the_normal_state_decides_out_of_service_when_there_is_no_present_one():
+    repo = _repo(switch("Breaker", "B1", "CN1", "CN2", normalOpen=True))
+
+    assert out_of_service_branches(repo) == ["B1"]
+
+
+def test_a_line_or_transformer_with_a_disconnected_terminal_is_out_of_service():
+    repo = _repo(
+        ("ACLineSegment", "L1", {}, [("CN1", True), ("CN2", False)]),
+        ("PowerTransformer", "T1", {}, [("CN2", False), ("CN3", True)]),
+        line("L2", "CN3", "CN4"),
+    )
+
+    assert out_of_service_branches(repo) == ["L1", "T1"]
+
+
+def test_nothing_is_out_of_service_when_everything_conducts():
+    repo = _repo(line("L1", "CN1", "CN2"), switch("Breaker", "B1", "CN2", "CN3"))
+
+    assert out_of_service_branches(repo) == []
+
+
+def test_a_breaker_on_the_line_end_node_isolates_that_end():
+    repo = _repo(line("L1", "CN1", "CN2"), switch("Breaker", "B1", "CN2", "CN3"))
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+    assert breakers_isolating(repo, "L1", 1) == []
+
+
+def test_a_breaker_is_found_through_a_closed_disconnector():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Disconnector", "D1", "CN2", "CN3", open=False),
+        switch("Breaker", "B1", "CN3", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_an_open_disconnector_already_isolates_so_the_search_stops_there():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Disconnector", "D1", "CN2", "CN3", open=True),
+        switch("Breaker", "B1", "CN3", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == []
+
+
+def test_the_search_does_not_go_past_a_breaker():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Breaker", "B1", "CN2", "CN3"),
+        switch("Breaker", "B2", "CN3", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_every_breaker_at_the_node_is_returned_sorted():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Breaker", "B2", "CN2", "CN3"),
+        switch("Breaker", "B1", "CN2", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1", "B2"]
+
+
+def test_asking_for_an_end_the_equipment_does_not_have_is_an_error():
+    repo = _repo(line("L1", "CN1", "CN2"))
+
+    with pytest.raises(ValueError, match="L1 has no terminal 3"):
+        breakers_isolating(repo, "L1", 3)
+
+
+def test_switches_can_be_told_not_to_join_nodes():
+    repo = _repo(
+        switch("Breaker", "B1", "CN1", "CN2", open=False), _line_with(0.0, 0.0)
+    )
+
+    # The impedance-free line still joins CN1 and CN2; a switch alone would not.
+    assert set(connectivity_buses(repo, switches=False).values()) == {"CN1"}
+    repo = _repo(switch("Breaker", "B1", "CN1", "CN2", open=False))
+    assert connectivity_buses(repo, switches=False) == {"CN1": "CN1", "CN2": "CN2"}

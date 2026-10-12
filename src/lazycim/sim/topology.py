@@ -45,8 +45,31 @@ def terminal_table(repo: CIMRepository) -> pd.DataFrame:
     )
 
 
+def switch_states(repo: CIMRepository) -> dict[str, bool]:
+    """Each switch's mRID to whether it is open.
+
+    The present state wins over the normal one; a switch with neither is closed.
+    """
+    states: dict[str, bool] = {}
+    for switches in SWITCHES:
+        table = repo.query(switches).to_dataframe(
+            mRID=F.mRID, open=F.open, normalOpen=F.normalOpen
+        )
+        for mrid, present, normal in zip(
+            table.get("mRID", ()),
+            table.get("open", ()),
+            table.get("normalOpen", ()),
+            strict=True,
+        ):
+            states[mrid] = (normal if present is None else present) is True
+    return states
+
+
 def connectivity_buses(
-    repo: CIMRepository, terminals: pd.DataFrame | None = None
+    repo: CIMRepository,
+    terminals: pd.DataFrame | None = None,
+    *,
+    switches: bool = True,
 ) -> dict[str, str]:
     """Group ConnectivityNodes into buses.
 
@@ -58,6 +81,9 @@ def connectivity_buses(
     ----------
     terminals : pd.DataFrame | None
         The result of :func:`terminal_table`, when the caller has it already.
+    switches : bool
+        Whether switches join nodes. With ``False`` they never do, so a caller
+        that models them as branches gets a bus per node.
 
     Returns
     -------
@@ -88,18 +114,9 @@ def connectivity_buses(
             low, high = sorted((find(a), find(b)))
             parent[high] = low
 
-    for switches in SWITCHES:
-        states = repo.query(switches).to_dataframe(
-            mRID=F.mRID, open=F.open, normalOpen=F.normalOpen
-        )
-        for mrid, present, normal in zip(
-            states.get("mRID", ()),
-            states.get("open", ()),
-            states.get("normalOpen", ()),
-            strict=True,
-        ):
-            if (normal if present is None else present) is not True:
-                join(mrid)
+    for mrid, is_open in switch_states(repo).items() if switches else ():
+        if not is_open:
+            join(mrid)
 
     lines = repo.query(L.ACLineSegments).to_dataframe(mRID=F.mRID, r=F.r, x=F.x)
     for mrid, r, x in zip(
@@ -109,3 +126,103 @@ def connectivity_buses(
             join(mrid)
 
     return {node: find(node) for node in parent}
+
+
+def out_of_service_branches(
+    repo: CIMRepository, terminals: pd.DataFrame | None = None
+) -> list[str]:
+    """The lines, transformers and switches that carry no current now.
+
+    A switch is out when it is open, by the same rule as
+    :func:`connectivity_buses`. Any of them is out when one of its terminals is
+    disconnected.
+
+    Returns
+    -------
+    list[str]
+        The mRIDs, sorted.
+    """
+    if terminals is None:
+        terminals = terminal_table(repo)
+    out = {
+        equipment
+        for equipment, connected in zip(
+            terminals["equipment"], terminals["connected"], strict=True
+        )
+        if connected is False
+    }
+    states = switch_states(repo)
+    branches = set(states)
+    for kind in (L.ACLineSegments, L.PowerTransformers):
+        branches.update(repo.query(kind).to_dataframe(mRID=F.mRID).get("mRID", ()))
+    out |= {mrid for mrid, is_open in states.items() if is_open}
+    return sorted(out & branches)
+
+
+def breakers_isolating(
+    repo: CIMRepository,
+    equipment: str,
+    end: int,
+    terminals: pd.DataFrame | None = None,
+) -> list[str]:
+    """The breakers that cut ``equipment`` off at one of its ends.
+
+    Starting from the node at the end, the search crosses the closed switches
+    that are not breakers, such as disconnectors, and collects the breakers it
+    meets. It stops at a breaker, which already isolates what lies behind it,
+    and at an open switch, which isolates it too.
+
+    Parameters
+    ----------
+    equipment : str
+        The mRID of the line or transformer.
+    end : int
+        The terminal's sequence number, 1 or 2 for a line.
+    terminals : pd.DataFrame | None
+        The result of :func:`terminal_table`, when the caller has it already.
+
+    Returns
+    -------
+    list[str]
+        The breakers' mRIDs, sorted.
+
+    Raises
+    ------
+    ValueError
+        If ``equipment`` has no terminal numbered ``end``.
+    """
+    if terminals is None:
+        terminals = terminal_table(repo)
+    mine = terminals[
+        (terminals["equipment"] == equipment) & (terminals["sequence"] == end)
+    ]
+    if mine.empty:
+        raise ValueError(f"{equipment} has no terminal {end}")
+
+    breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID).get("mRID", ()))
+    closed = {mrid for mrid, is_open in switch_states(repo).items() if not is_open}
+    ends = {
+        mrid: list(zip(group["node"], group["connected"], strict=True))
+        for mrid, group in terminals.groupby("equipment")
+    }
+
+    reached = {mine["node"].iloc[0]}
+    found: set[str] = set()
+    todo = list(reached)
+    while todo:
+        node = todo.pop()
+        for mrid, nodes in ends.items():
+            if node not in {n for n, _ in nodes}:
+                continue
+            if mrid in breakers:
+                found.add(mrid)
+            elif (
+                mrid in closed
+                and len(nodes) == 2
+                and all(c is not False for _, c in nodes)
+            ):
+                for other, _ in nodes:
+                    if other not in reached:
+                        reached.add(other)
+                        todo.append(other)
+    return sorted(found)

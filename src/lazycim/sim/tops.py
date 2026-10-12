@@ -19,6 +19,36 @@ defaults : dict[str, float] | Callable[[str], dict[str, float]] | None
     Dynamic parameters for machines the graph has none for, by TOPS column
     (``H``, ``X_d``, ...), or a function of the machine's name returning them.
     What the graph holds wins.
+switches_as_branches : bool
+    Keep the ConnectivityNodes: one bus per node, and every switch a branch of
+    ``switch_impedance`` per unit, named after the switch with its mRID in
+    ``sim.ids["lines"]``. Default ``False``, which merges the nodes a closed
+    switch joins.
+switch_impedance : float
+    The reactance of a closed switch branch, per unit on the system base.
+    Default 1e-4.
+open_switches : str
+    How an open switch branch is exported. ``"impedance"`` (default) gives it
+    ``open_impedance`` per unit, so the power flow sees it open. ``"post_init"``
+    exports it closed, for :func:`disconnect_open_switches` to trip once the
+    simulation is initialised. Either way ``sim.ids["open_switches"]`` lists them.
+open_impedance : float
+    The reactance of an open switch branch, per unit. Default 1e6.
+controllers : bool
+    Export the governors, exciters and stabilizers of the graph, as ``gov``,
+    ``avr`` and ``pss`` rows named after their machine, with their mRIDs in
+    ``sim.ids``. Default ``True``. A class TOPS has no model for is an error.
+    Parameters the graph lacks come from ``defaults``, under the TOPS model's
+    name: ``{"IEEET1": {"T_r": 0.02}}``.
+plls : bool | dict[str, float]
+    Add a ``PLL1`` to every bus, named after it, to measure the frequency there.
+    A dict overrides its parameters; the only one is ``T_filter``, the filter time
+    constant in seconds (default 0.1). Default ``False``.
+voltage_fallback : str | None
+    What a machine with no ``RegulatingControl.targetValue`` regulates to.
+    ``None`` (default) reports it as an error. ``"sv"`` takes the voltage the
+    state variables hold at its terminal, else the nominal voltage of its bus.
+    ``"nominal"`` takes the nominal voltage.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -30,8 +60,14 @@ from collections import defaultdict
 from typing import Any
 
 from lazycim import F, L
-from lazycim.sim.base import Exporter, SimModel, register, unique_names
-from lazycim.sim.topology import connectivity_buses, terminal_table
+from lazycim.sim.base import Exporter, SimModel, missing, register, unique_names
+from lazycim.sim.controllers import SPECS, read_controllers
+from lazycim.sim.topology import (
+    SWITCHES,
+    connectivity_buses,
+    switch_states,
+    terminal_table,
+)
 
 #: Header of each table TOPS reads, in the order the rows are written.
 _HEADERS = {
@@ -73,8 +109,12 @@ _DYNAMICS = {
 _GEN_HEADER = ["name", "bus", "S_n", "V_n", "P", "V", *_DYNAMICS]
 
 
-def _missing(value: Any) -> bool:
-    return value is None or value != value  # noqa: PLR0124 -- NaN is not equal to itself
+_OPEN_SWITCHES = ("impedance", "post_init")
+_VOLTAGE_FALLBACKS = (None, "sv", "nominal")
+_PLL_DEFAULTS = {"T_filter": 0.1}
+
+
+_missing = missing
 
 
 @register("tops")
@@ -86,18 +126,51 @@ class TopsExporter(Exporter):
         self.ids: dict[str, dict[str, str]] = {c: {} for c in (*_HEADERS, "generators")}
         self.used: set[str] = set()
         self.slack: str | None = None
+        self.controller_tables: dict[str, dict[str, list[list[Any]]]] = {}
+
+        as_branches = bool(self.options.get("switches_as_branches"))
+        mode = self.options.get("open_switches", "impedance")
+        if mode not in _OPEN_SWITCHES:
+            raise ValueError(
+                f"open_switches must be one of {_OPEN_SWITCHES}, not {mode!r}"
+            )
+        if self.options.get("voltage_fallback") not in _VOLTAGE_FALLBACKS:
+            raise ValueError(
+                f"voltage_fallback must be one of {_VOLTAGE_FALLBACKS}, "
+                f"not {self.options['voltage_fallback']!r}"
+            )
+        plls = self.options.get("plls")
+        pll = {**_PLL_DEFAULTS, **(plls if isinstance(plls, dict) else {})}
+        if pll.keys() != _PLL_DEFAULTS.keys():
+            unknown = sorted(pll.keys() - _PLL_DEFAULTS.keys())
+            raise ValueError(f"plls has no parameter {', '.join(unknown)}")
+        if as_branches:
+            self.ids["open_switches"] = {}
 
         terminals = terminal_table(self.repo)
-        self._index_buses(terminals, connectivity_buses(self.repo, terminals))
+        buses = connectivity_buses(self.repo, terminals, switches=not as_branches)
+        self._index_buses(terminals, buses)
         self.lines()
+        if as_branches:
+            self.switch_branches(mode)
         self.transformers()
         self.loads()
         self.shunts()
         self.generators()
+        if self.options.get("controllers", True):
+            self.controllers()
 
         buses = sorted(self.used)
         self.rows["buses"] = [[name, self.kv[name]] for name in buses]
         self.ids["buses"] = {name: self.bus_id[name] for name in buses}
+        if plls:
+            self.rows["plls"] = [[name, pll["T_filter"], name] for name in buses]
+            self.ids["plls"] = dict(self.ids["buses"])
+        # The other way round: a node's mRID to its bus, since ids["buses"]
+        # only names the node a bus is called after.
+        self.ids["node_to_bus"] = {
+            node: name for node, name in self.node_bus.items() if name in self.used
+        }
 
         return SimModel(self._model(), self.ids)
 
@@ -118,6 +191,7 @@ class TopsExporter(Exporter):
         self.kv = {names[bus]: info[bus][1] for bus in ids}
         self.bus_id = {names[bus]: bus for bus in ids}
 
+        self.node_bus = {node: names[bus] for node, bus in buses.items()}
         self.at: dict[str, tuple[str, bool]] = {}
         self.ends: dict[str, list[str]] = defaultdict(list)
         for row in terminals.sort_values("sequence").itertuples():
@@ -164,6 +238,10 @@ class TopsExporter(Exporter):
         for component, header in _HEADERS.items():
             model[component] = [header, *self.rows[component]]
         model["generators"] = {"GEN": [_GEN_HEADER, *self.rows["generators"]]}
+        for group, models in self.controller_tables.items():
+            model[group] = models
+        if self.rows["plls"]:
+            model["pll"] = {"PLL1": [["name", "T_filter", "bus"], *self.rows["plls"]]}
 
         return model
 
@@ -186,6 +264,32 @@ class TopsExporter(Exporter):
                 continue
             self.used.update(buses)
             self._add("lines", row.mRID, name, *buses, "Ohm", row.r, row.x, row.bch)
+
+    def switch_branches(self, mode: str) -> None:
+        """Every switch as a branch between the buses of its two nodes.
+
+        TOPS cannot start a line out of service, so an open switch is either
+        given a huge impedance or left closed for the caller to trip afterwards.
+        """
+        closed_x = self.options.get("switch_impedance", 1e-4)
+        open_x = self.options.get("open_impedance", 1e6)
+        states = switch_states(self.repo)
+        taken = set(self.ids["lines"])
+        for row, name in self._read(*SWITCHES):
+            terminals = self.ends.get(row.mRID, [])
+            if len(terminals) != 2:
+                continue
+            (a, a_on), (b, b_on) = (self.at[t] for t in terminals)
+            if a == b:
+                continue
+            if name in taken:
+                name = f"{name} [{row.mRID[:8]}]"
+            is_open = states[row.mRID] or not (a_on and b_on)
+            if is_open:
+                self.ids["open_switches"][name] = row.mRID
+            x = open_x if is_open and mode == "impedance" else closed_x
+            self.used.update((a, b))
+            self._add("lines", row.mRID, name, a, b, "pu", 0.0, x, 0.0)
 
     def transformers(self) -> None:
         """Two-winding PowerTransformers, per unit on the first winding.
@@ -291,6 +395,24 @@ class TopsExporter(Exporter):
             q = row.b * row.sections * kv**2
             self._add("shunts", row.mRID, name, buses[0], kv, q, "Z")
 
+    def _solved_voltages(self) -> dict[str, float]:
+        """The kV the state variables hold at each equipment's terminal."""
+        state = self.repo.query(L.SvVoltages).to_dataframe(
+            node=F.TopologicalNode.mRID, v=F.v
+        )
+        solved = dict(zip(state.get("node", ()), state.get("v", ()), strict=True))
+        terminals = self.repo.query(L.Terminals).to_dataframe(
+            equipment=F.ConductingEquipment.mRID, node=F.TopologicalNode.mRID
+        )
+        return {
+            equipment: solved[node]
+            for equipment, node in zip(
+                terminals.get("equipment", ()), terminals.get("node", ()), strict=True
+            )
+            # An unlinked terminal has no node, read back as an empty list.
+            if isinstance(node, str) and solved.get(node, 0) > 0
+        }
+
     def generators(self) -> None:
         """Synchronous machines, with the dynamics of the graph over the defaults."""
         columns = {column: getattr(F, attr) for column, attr in _DYNAMICS.items()}
@@ -301,6 +423,8 @@ class TopsExporter(Exporter):
             .itertuples()
         }
         defaults = self.options.get("defaults") or {}
+        fallback = self.options.get("voltage_fallback")
+        solved = self._solved_voltages() if fallback == "sv" else {}
         largest: tuple[float, str | None] = (0.0, None)
         machines = self._read(
             L.SynchronousMachines,
@@ -315,7 +439,12 @@ class TopsExporter(Exporter):
             if _missing(row.p) or _missing(row.s):
                 self.fail(row.mRID, "has no p or ratedS")
                 continue
-            if _missing(row.target):
+            target = row.target
+            if _missing(target) and fallback:
+                # The solved voltage is what the grid was found at; the nominal
+                # one is what is left when the graph has no state.
+                target = solved.get(row.mRID, self.kv[buses[0]])
+            if _missing(target):
                 self.fail(row.mRID, "has no voltage target to regulate to")
                 continue
             parameters = dict(defaults(name) if callable(defaults) else defaults)
@@ -346,7 +475,7 @@ class TopsExporter(Exporter):
                 row.s,
                 kv,
                 -row.p,
-                row.target / kv,
+                target / kv,
                 *(parameters[c] for c in _DYNAMICS),
             )
             largest = max(largest, (row.s, bus), key=lambda pair: pair[0])
@@ -354,3 +483,65 @@ class TopsExporter(Exporter):
         self.slack = self.options.get("slack_bus") or largest[1]
         if self.slack is None and not machines:
             self.fail("slack_bus", "no machine to take it from; pass one")
+
+    def controllers(self) -> None:
+        """Governors, exciters and stabilizers, each a row of its TOPS model."""
+        defaults = self.options.get("defaults") or {}
+        machine = {mrid: name for name, mrid in self.ids["generators"].items()}
+        for found in read_controllers(self.repo):
+            name = machine.get(found.machine)
+            if name is None:
+                continue  # a machine that is not exported has nothing to control
+            spec = SPECS.get(found.cls)
+            if spec is None:
+                self.fail(found.mrid, f"is a {found.cls}, which has no TOPS model")
+                continue
+            reason = spec.check(found.attrs)
+            if reason:
+                self.fail(found.mrid, reason)
+                continue
+
+            given = (defaults(name) if callable(defaults) else defaults).get(
+                spec.model, {}
+            )
+            values = {}
+            for column, source in spec.columns.items():
+                value = (
+                    source(found.attrs) if callable(source) else found.attrs.get(source)
+                )
+                values[column] = given.get(column) if _missing(value) else value
+            absent = [c for c, v in values.items() if _missing(v)]
+            if absent:
+                self.fail(
+                    found.mrid,
+                    f"has no value for {', '.join(absent)}; "
+                    "add it to the graph or pass defaults",
+                )
+                continue
+            if name in self.ids.get(spec.group, {}):
+                self.fail(found.mrid, f"is a second {spec.group} for {name}")
+                continue
+
+            header = ["name", "gen", *spec.columns]
+            table = self.controller_tables.setdefault(spec.group, {}).setdefault(
+                spec.model, [header]
+            )
+            table.append([name, name, *values.values()])
+            self.ids.setdefault(spec.group, {})[name] = found.mrid
+
+
+def disconnect_open_switches(ps: Any, sim: SimModel) -> None:
+    """Trip the switches that were open in the graph, on an initialised TOPS system.
+
+    For a model built with ``switches_as_branches=True`` and
+    ``open_switches="post_init"``, where they were exported closed.
+
+    Parameters
+    ----------
+    ps : tops.dynamic.PowerSystemModel
+        The system, after ``init_dyn_sim``.
+    sim : SimModel
+        The model ``ps`` was built from.
+    """
+    for name in sim.ids.get("open_switches", {}):
+        ps.lines["Line"].event(ps, name, "disconnect")

@@ -47,6 +47,9 @@ trips a line and plots the response.
 `examples/A small grid in TOPS.ipynb` starts from nothing instead: it creates a three-bus grid
 in an empty repository, simulates it, then edits the graph and simulates again.
 
+`examples/Breakers, governors and PLLs in TOPS.ipynb` keeps the breakers with `switches_as_branches`,
+trips one live, then adds a governor to the graph and a PLL to every bus.
+
 ## Options
 
 Pass them to `get_exporter`, after the repository.
@@ -57,7 +60,14 @@ Pass them to `get_exporter`, after the repository.
 | `f` | The nominal frequency, Hz | `50` |
 | `slack_bus` | The bus name to take the angle reference at | the bus of the largest machine in service |
 | `load_model` | The TOPS model of every load | `"Z"` |
-| `defaults` | Dynamic parameters for machines the graph has none for | none |
+| `defaults` | Dynamic parameters the graph has none for | none |
+| `switches_as_branches` | One bus per ConnectivityNode, every switch a branch | `False` |
+| `switch_impedance` | Reactance of a closed switch branch, per unit | `1e-4` |
+| `open_switches` | How an open switch branch is exported, `"impedance"` or `"post_init"` | `"impedance"` |
+| `open_impedance` | Reactance of an open switch branch, per unit | `1e6` |
+| `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
+| `plls` | Add a PLL to every bus; a dict overrides its `T_filter` | `False` |
+| `controllers` | Export governors, AVRs and PSSs | `True` |
 
 `defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function of the
 machine's name returning one. What the graph holds always wins:
@@ -65,6 +75,14 @@ machine's name returning one. What the graph holds always wins:
 <!-- skip -->
 ```python
 get_exporter("tops", repo, defaults={"H": 5.0, "D": 0.0, "X_d": 2.0, ...})
+```
+
+Parameters of a controller go under the name of its TOPS model, next to the
+machine's:
+
+<!-- skip -->
+```python
+defaults = {"H": 5.0, "IEEET1": {"T_r": 0.02}}
 ```
 
 ## What is exported
@@ -77,6 +95,8 @@ get_exporter("tops", repo, defaults={"H": 5.0, "D": 0.0, "X_d": 2.0, ...})
 | `loads` | `ConformLoad`, `NonConformLoad`, `EnergyConsumer` |
 | `shunts` | `LinearShuntCompensator`, by its sections in service |
 | `generators` | `SynchronousMachine`, with its `SynchronousMachineTimeConstantReactance` |
+| `gov`, `avr`, `pss` | The governor, exciter and stabilizer of a machine, see [Controllers](#controllers) |
+| `pll` | One `PLL1` per bus, with `plls=True` |
 
 Equipment with a disconnected terminal is left out, so a model built after a
 switch operation follows it.
@@ -90,8 +110,130 @@ offender:
   <mRID>: has no value for H, D, X_d, ...; add dynamics to the graph or pass defaults
 ```
 
-Not yet exported: three-winding transformers, HVDC, static var compensators,
-equivalent injections, and governors, AVRs and PSSs.
+Not yet exported: three-winding transformers, HVDC, static var compensators
+and equivalent injections.
+
+## Switches as branches
+
+By default the nodes a closed switch joins become one bus, so a breaker is not in
+the model. With `switches_as_branches=True` every ConnectivityNode is a bus and
+every switch a near-zero-impedance line, named after the switch, with its mRID in
+`sim.ids["lines"]`. A breaker, a bus coupler included, is exactly one line, so
+`Line.event` can open or close it live.
+
+```python
+sim = get_exporter("tops", repo, switches_as_branches=True).build()
+
+assert len(sim.model["buses"]) - 1 == 88
+assert len(sim.model["lines"]) - 1 == 122  # the 67 lines and 55 switches
+print(len(sim.ids["open_switches"]), "switches are open in the graph")
+assert len(sim.ids["open_switches"]) == 26
+```
+
+<!-- skip -->
+```python
+breaker = "ARENDAL 300T1  AB_S"  # a name from sim.ids["lines"]
+ps.lines["Line"].event(ps, breaker, "disconnect")
+```
+
+TOPS cannot start a line out of service, so a switch that is open in the graph
+needs one of two treatments, chosen with `open_switches`:
+
+- `"impedance"` (default) gives it `open_impedance`, so the power flow sees it
+  open. The switch cannot be closed live afterwards: `connect` would add back
+  the admittance of the open branch, which is next to nothing.
+- `"post_init"` exports it closed. Trip the ones listed in
+  `sim.ids["open_switches"]` once the system is initialised, with
+  `disconnect_open_switches`. The power flow before that treats them as closed.
+
+<!-- skip -->
+```python
+from lazycim.sim.tops import disconnect_open_switches
+
+sim = get_exporter(
+    "tops", repo, switches_as_branches=True, open_switches="post_init"
+).build()
+ps = dps.PowerSystemModel(model=sim.model)
+ps.init_dyn_sim()
+disconnect_open_switches(ps, sim)
+```
+
+## Voltage target
+
+A machine regulates to its `RegulatingControl.targetValue`. One without it is an
+error, unless `voltage_fallback` says what to use instead: `"sv"` is the voltage
+the state variables hold at its terminal, or its bus's nominal voltage if the
+graph has none, and `"nominal"` is one per unit. A target in the graph always
+wins.
+
+<!-- skip -->
+```python
+get_exporter("tops", repo, voltage_fallback="sv").build()
+```
+
+## Measuring frequency
+
+`plls=True` adds a `PLL1` to every bus, named after it, with the bus's mRID in
+`sim.ids["plls"]`. `plls={"T_filter": 0.05}` changes the filter time constant,
+0.1 s by default.
+
+```python
+sim = get_exporter("tops", repo, plls=True).build()
+
+assert len(sim.model["pll"]["PLL1"]) - 1 == 44
+```
+
+## Controllers
+
+The governors, exciters and stabilizers of the CGMES Dynamics profile are
+exported with the machine they act on. Each is a row of its TOPS model, named
+after the machine, with its mRID in `sim.ids["gov"]`, `["avr"]` or `["pss"]`.
+
+| CIM class | TOPS model |
+|---|---|
+| `GovSteam0` | `gov.TGOV1` |
+| `GovHydro1` | `gov.HYGOV` |
+| `GovSteamSGO` | `gov.IEESGO` |
+| `ExcSEXS` | `avr.SEXS` |
+| `ExcSCRX` | `avr.SCRX` |
+| `ExcIEEEDC1A` | `avr.IEEET1` |
+| `PssIEEE1A` | `pss.STAB1` |
+
+A controller is never exported with other dynamics than the graph gives it, so
+what TOPS cannot represent is an error that says why:
+
+- a class with no TOPS model, such as `GovCT1`;
+- a `ExcIEEEDC1A` with a lead-lag (`tb` or `tc`), which `IEEET1` lacks;
+- a `PssIEEE1A` with an input filter (`a1`, `a2`), a transducer (`t6`), unequal
+  limits, or an input other than the speed.
+
+`IEEET1` also needs `T_r`, which the CIM class has no attribute for, so give it
+in `defaults`. `controllers=False` leaves them all out.
+
+## Topology helpers
+
+`lazycim.sim.topology` holds what the exporter uses, for working with a grid
+before or after exporting it:
+
+- `connectivity_buses(repo)` maps each ConnectivityNode to its bus;
+- `out_of_service_branches(repo)` lists the lines, transformers and switches
+  that carry no current now;
+- `breakers_isolating(repo, mrid, end)` lists the breakers that cut a line end
+  off, crossing closed disconnectors and stopping at a breaker.
+
+`sim.ids["node_to_bus"]` maps every exported node to the bus it was merged into,
+where `sim.ids["buses"]` only names the node a bus is called after.
+
+```python
+from lazycim.sim.topology import breakers_isolating, out_of_service_branches
+
+sim = get_exporter("tops", repo).build()
+
+assert len(out_of_service_branches(repo)) == 26
+line = sim.ids["lines"]["300KRISTIAN-FEDA"]
+assert len(breakers_isolating(repo, line, 1)) == 1
+assert len(sim.ids["node_to_bus"]) == 74  # nodes, into 44 buses
+```
 
 ## Add a simulator
 

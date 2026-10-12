@@ -63,6 +63,12 @@ def tiny_grid(
     *,
     with_dynamics: bool = True,
     line_connected: bool = True,
+    breaker_open: bool = False,
+    line_name: str = "L1",
+    sv_voltage: float | None = None,
+    governor: tuple[str, dict[str, Any]] | None = None,
+    exciter: tuple[str, dict[str, Any]] | None = None,
+    stabilizer: tuple[str, dict[str, Any]] | None = None,
     line_z: tuple[float, float] = (1.6, 16.0),
     line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
 ) -> CIMRepository:
@@ -86,7 +92,7 @@ def tiny_grid(
         )
 
     # A1 -- breaker -- A2
-    g.add("Breaker", "B1", "B1", Switch_open=False)
+    g.add("Breaker", "B1", "B1", Switch_open=breaker_open)
     g.terminal("B1", 1, "CN-A1")
     g.terminal("B1", 2, "CN-A2")
 
@@ -94,7 +100,7 @@ def tiny_grid(
     g.add(
         "ACLineSegment",
         "L1",
-        "L1",
+        line_name,
         ACLineSegment_r=line_z[0],
         ACLineSegment_x=line_z[1],
         ACLineSegment_bch=0.0001,
@@ -159,7 +165,18 @@ def tiny_grid(
         RotatingMachine_q=-20.0,
         RegulatingCondEq_RegulatingControl=uri("RC-G1"),
     )
-    g.terminal("G1", 1, "CN-A1")
+    if sv_voltage is None:
+        g.terminal("G1", 1, "CN-A1")
+    else:
+        # The state of the grid: the voltage the solver found at G1's bus, in kV.
+        g.add("TopologicalNode", "TN-A")
+        g.add(
+            "SvVoltage",
+            "SV-A",
+            SvVoltage_TopologicalNode=uri("TN-A"),
+            SvVoltage_v=sv_voltage,
+        )
+        g.terminal("G1", 1, "CN-A1", Terminal_TopologicalNode=uri("TN-A"))
     if with_dynamics:
         g.add(
             "SynchronousMachineTimeConstantReactance",
@@ -177,6 +194,35 @@ def tiny_grid(
             SynchronousMachineTimeConstantReactance_tpqo=0.4,
             SynchronousMachineTimeConstantReactance_tppdo=0.03,
             SynchronousMachineTimeConstantReactance_tppqo=0.05,
+        )
+
+    # Controllers of G1, each a (CIM class, attributes) pair. They hang off the
+    # machine's dynamics; a stabilizer hangs off the exciter, as in CGMES.
+    for mrid, (cls, attrs), link in (
+        (
+            "GOV-G1",
+            governor or (None, {}),
+            "TurbineGovernorDynamics_SynchronousMachineDynamics",
+        ),
+        (
+            "EXC-G1",
+            exciter or (None, {}),
+            "ExcitationSystemDynamics_SynchronousMachineDynamics",
+        ),
+        (
+            "PSS-G1",
+            stabilizer or (None, {}),
+            "PowerSystemStabilizerDynamics_ExcitationSystemDynamics",
+        ),
+    ):
+        if cls is None:
+            continue
+        target = "EXC-G1" if mrid == "PSS-G1" else "DYN-G1"
+        g.add(
+            cls,
+            mrid,
+            **{f"{cls}_{k}": v for k, v in attrs.items()},
+            **{link: uri(target)},
         )
 
     return g.repository()

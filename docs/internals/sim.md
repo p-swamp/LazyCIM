@@ -25,6 +25,7 @@ generators    {'GEN': name, bus, S_n, V_n, PF_n, P, V, N_par, H, D,
                X_d, X_q, X_d_t, X_q_t, X_d_st, X_q_st,
                T_d0_t, T_q0_t, T_d0_st, T_q0_st}
 gov / avr / pss  {model: name, gen, <model parameters>}  gen = generator name
+pll           {'PLL1': name, T_filter, bus}
 ```
 
 ## What the demo grids provide
@@ -47,7 +48,7 @@ Consequences:
 
 - Neither grid carries dynamics data, so machine, governor, AVR and PSS
   parameters come from the exporter's `defaults`. CIM dynamics data, when
-  present, overrides them.
+  present, overrides them. The controller tests therefore create theirs.
 - Svedala is node-breaker, so buses are computed by merging ConnectivityNodes
   through closed switches rather than read from the TP profile.
 
@@ -89,12 +90,50 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   `RegulatingControl.targetValue` over the bus voltage. The dynamics are the
   `SynchronousMachineTimeConstantReactance` of the machine over the `defaults`.
 - **Slack.** The bus of the in-service machine with the largest `ratedS`.
+- **Switches as branches.** With `switches_as_branches`, `connectivity_buses`
+  does not merge switches, so a bus is a node. Each switch with two terminals is
+  a `Line` in unit `pu` with `R = 0`, `B = 0` and `X = switch_impedance`. TOPS
+  has no initial state for a line, and the power flow builds its admittance
+  matrix from every row, so an open switch cannot simply be left disconnected:
+  by default it gets `X = open_impedance`, and with `open_switches="post_init"`
+  it is exported closed and tripped by `disconnect_open_switches` once
+  `init_dyn_sim` has built the reduced matrix, which is what `Line.event` edits.
+  A switch with a disconnected terminal counts as open. A switch whose name is a
+  line's gets a short mRID suffix.
+- **Voltage target.** `voltage_fallback="sv"` reads the `SvVoltage` of the
+  terminal's TopologicalNode, in kV. A node with `v = 0` is dead and counts as
+  having no state, as does a terminal with no TopologicalNode, which reads back
+  as an empty list. Either falls back to the nominal voltage of the bus.
+- **PLLs.** One `PLL1` per exported bus, named after it, with `T_filter` 0.1 s.
+- **Controllers.** `lazycim.sim.controllers` holds the CIM-to-TOPS table.
+  Each class is read with one query by its own name: a query for a family such
+  as `TurbineGovernorDynamics` does not return its subclasses, even with the
+  profile loaded. The classes present are found with one SPARQL, so a class with
+  no TOPS model is reported rather than unseen. A governor or exciter is linked
+  to the machine through its `SynchronousMachineDynamics`, a stabilizer through
+  its exciter. The conversions that are not a rename:
+
+  | TOPS | From CIM |
+  |---|---|
+  | `SEXS.T_a`, `SCRX.T_a` | `tatb * tb`, since CIM gives the ratio |
+  | `SCRX.C_switch` | `cswitch`: true is a fixed 1.0 pu source, 1 in TOPS |
+  | `STAB1.T` | `PssIEEE1A.t5`, the washout |
+  | `STAB1.T_1, T_2, T_3, T_4` | `t1, t3, t2, t4`: TOPS pairs (1, 3) and (2, 4), CIM (1, 2) and (3, 4) |
+  | `STAB1.H_lim` | `vrmax`, with `vrmin = -vrmax` |
+  | `IEESGO.P_N` | `mwbase` |
+
+  `ExcIEEEDC1A` becomes `IEEET1` only when its lead-lag `tb`, `tc` is zero, and
+  `IEEET1.T_r` has no CIM attribute, so it comes from `defaults`. A `PssIEEE1A`
+  with `a1`, `a2` or `t6` non-zero, or a power input, has no `STAB1` equivalent.
 
 ## Checked against
 
 The Nordic44 model with `create_dynamic=True` runs in TOPS: the initial state is
 an equilibrium, an undisturbed simulation stays there, and a line trip is
-survived (`tests/integration/test_sim_tops.py`). Voltages of the power flow
+survived (`tests/integration/test_sim_tops.py`). So it is with
+`switches_as_branches` (88 buses, 122 lines, a breaker tripped live), with
+`plls`, and with a governor, an exciter and a stabilizer on each of the 80
+machines. Voltages of the power flow
 match the state variables of the model exactly on the buses with a machine and
 within 3% on the others. Ignoring the tap changers makes that 4.3%, and
 reversing them 6%, so the tap handling is right and what is left comes from the

@@ -156,3 +156,8 @@ def unique_names(mrids: Iterable[str], names: Iterable[str | None]) -> dict[str,
         mrid: name if count[name] == 1 else f"{name} [{mrid[:8]}]"
         for mrid, name in named
     }
+
+
+def missing(value: Any) -> bool:
+    """Whether a value read from the graph is absent: ``None`` or NaN."""
+    return value is None or value != value  # noqa: PLR0124 -- NaN is not equal to itself
