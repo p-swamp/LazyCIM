@@ -2,18 +2,20 @@
 
 Run it once per tree, pointing ``PYTHONPATH`` at that tree's ``src``::
 
-    PYTHONPATH=<tree>/src python benchmarks/spikes/compare_branches.py
+    PYTHONPATH=<tree>/src python benchmarks/spikes/compare_branches.py [--runs N]
 
 Uses only the public repository API that exists on both sides, and skips an
-operation the tree under test cannot do.
+operation the tree under test cannot do. Times are the min and median over the runs.
 """
 
+import statistics
+import sys
 import time
 
 from lazycim import L
 from lazycim.demo import load_nordic44
 
-RUNS = 3
+RUNS = int(sys.argv[sys.argv.index("--runs") + 1]) if "--runs" in sys.argv else 5
 
 
 def fresh():
@@ -36,13 +38,13 @@ def measure(repo, fn):
 
 
 def case(name, setup, fn):
-    best, queries = float("inf"), None
-    for _ in range(RUNS):
-        repo = setup()
-        ms, q = measure(repo, fn)
-        if ms < best:
-            best, queries = ms, q
-    print(f"  {name:<46}{best:9.1f} ms  {queries:4d} queries")
+    samples = [measure(setup(), fn) for _ in range(RUNS)]
+    times = [ms for ms, _ in samples]
+    counts = "/".join(str(q) for q in sorted({q for _, q in samples}))
+    print(
+        f"  {name:<46}min {min(times):9.1f}  median {statistics.median(times):9.1f} ms"
+        f"  {counts:>5} queries"
+    )
 
 
 def warm():
