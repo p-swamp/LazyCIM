@@ -66,6 +66,9 @@ def tiny_grid(
     breaker_open: bool = False,
     line_name: str = "L1",
     sv_voltage: float | None = None,
+    governor: tuple[str, dict[str, Any]] | None = None,
+    exciter: tuple[str, dict[str, Any]] | None = None,
+    stabilizer: tuple[str, dict[str, Any]] | None = None,
     line_z: tuple[float, float] = (1.6, 16.0),
     line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
 ) -> CIMRepository:
@@ -191,6 +194,35 @@ def tiny_grid(
             SynchronousMachineTimeConstantReactance_tpqo=0.4,
             SynchronousMachineTimeConstantReactance_tppdo=0.03,
             SynchronousMachineTimeConstantReactance_tppqo=0.05,
+        )
+
+    # Controllers of G1, each a (CIM class, attributes) pair. They hang off the
+    # machine's dynamics; a stabilizer hangs off the exciter, as in CGMES.
+    for mrid, (cls, attrs), link in (
+        (
+            "GOV-G1",
+            governor or (None, {}),
+            "TurbineGovernorDynamics_SynchronousMachineDynamics",
+        ),
+        (
+            "EXC-G1",
+            exciter or (None, {}),
+            "ExcitationSystemDynamics_SynchronousMachineDynamics",
+        ),
+        (
+            "PSS-G1",
+            stabilizer or (None, {}),
+            "PowerSystemStabilizerDynamics_ExcitationSystemDynamics",
+        ),
+    ):
+        if cls is None:
+            continue
+        target = "EXC-G1" if mrid == "PSS-G1" else "DYN-G1"
+        g.add(
+            cls,
+            mrid,
+            **{f"{cls}_{k}": v for k, v in attrs.items()},
+            **{link: uri(target)},
         )
 
     return g.repository()

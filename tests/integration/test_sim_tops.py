@@ -190,3 +190,83 @@ def test_plls_measure_the_frequency_at_every_bus():
     assert list(pll.par["bus"]) == list(ps.buses["name"])
     # At the load flow the angles are steady, so no bus sees a frequency offset.
     assert np.abs(pll.freq_est(ps.x_0, ps.v_0)).max() < 1e-9
+
+
+@pytest.fixture(scope="module")
+def controlled():
+    """Nordic44 with a governor, an exciter and a stabilizer on every machine.
+
+    The TOPS Nordic44 model has none, so the parameters are typical values.
+    """
+    repo = load_nordic44(create_dynamic=True)
+    for dynamics in repo.query(L.SynchronousMachineTimeConstantReactances).all():
+        repo.L.GovSteam0(
+            SynchronousMachineDynamics=dynamics,
+            r=0.05,
+            t1=0.5,
+            t2=2.0,
+            t3=7.0,
+            vmax=1.0,
+            vmin=0.0,
+            dt=0.0,
+            mwbase=100.0,
+        )
+        exciter = repo.L.ExcSEXS(
+            SynchronousMachineDynamics=dynamics,
+            tatb=0.1,
+            tb=10.0,
+            k=100.0,
+            te=0.1,
+            emin=-3.0,
+            emax=3.0,
+            kc=0.0,
+            tc=0.0,
+            efdmin=-3.0,
+            efdmax=3.0,
+        )
+        repo.L.PssIEEE1A(
+            ExcitationSystemDynamics=exciter,
+            ks=5.0,
+            t1=0.2,
+            t2=0.05,
+            t3=0.2,
+            t4=0.05,
+            t5=10.0,
+            t6=0.0,
+            a1=0.0,
+            a2=0.0,
+            vrmax=0.05,
+            vrmin=-0.05,
+        )
+    repo.commit()
+    return get_exporter("tops", repo).build()
+
+
+@pytest.fixture
+def controlled_ps(controlled):
+    system = dps.PowerSystemModel(model=deepcopy(controlled.model))
+    system.init_dyn_sim()
+    return system
+
+
+def test_every_machine_gets_its_governor_exciter_and_stabilizer(controlled):
+    assert len(controlled.model["gov"]["TGOV1"]) - 1 == 80
+    assert len(controlled.model["avr"]["SEXS"]) - 1 == 80
+    assert len(controlled.model["pss"]["STAB1"]) - 1 == 80
+    assert set(controlled.ids["gov"]) == set(controlled.ids["generators"])
+
+
+def test_the_controlled_model_starts_at_an_equilibrium(controlled_ps):
+    assert (
+        np.abs(
+            controlled_ps.state_derivatives(0, controlled_ps.x_0, controlled_ps.v_0)
+        ).max()
+        < 1e-8
+    )
+
+
+def test_a_line_trip_is_survived_with_the_controllers(controlled_ps):
+    speeds = simulate(controlled_ps, 3.0, trip="420DAGALI-HAGAFOSS")
+
+    assert np.isfinite(speeds).all()
+    assert 1e-6 < np.abs(speeds).max() < 1e-2

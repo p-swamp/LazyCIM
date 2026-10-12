@@ -34,6 +34,12 @@ open_switches : str
     simulation is initialised. Either way ``sim.ids["open_switches"]`` lists them.
 open_impedance : float
     The reactance of an open switch branch, per unit. Default 1e6.
+controllers : bool
+    Export the governors, exciters and stabilizers of the graph, as ``gov``,
+    ``avr`` and ``pss`` rows named after their machine, with their mRIDs in
+    ``sim.ids``. Default ``True``. A class TOPS has no model for is an error.
+    Parameters the graph lacks come from ``defaults``, under the TOPS model's
+    name: ``{"IEEET1": {"T_r": 0.02}}``.
 plls : bool | dict[str, float]
     Add a ``PLL1`` to every bus, named after it, to measure the frequency there.
     A dict overrides its parameters; the only one is ``T_filter``, the filter time
@@ -54,7 +60,8 @@ from collections import defaultdict
 from typing import Any
 
 from lazycim import F, L
-from lazycim.sim.base import Exporter, SimModel, register, unique_names
+from lazycim.sim.base import Exporter, SimModel, missing, register, unique_names
+from lazycim.sim.controllers import SPECS, read_controllers
 from lazycim.sim.topology import (
     SWITCHES,
     connectivity_buses,
@@ -107,8 +114,7 @@ _VOLTAGE_FALLBACKS = (None, "sv", "nominal")
 _PLL_DEFAULTS = {"T_filter": 0.1}
 
 
-def _missing(value: Any) -> bool:
-    return value is None or value != value  # noqa: PLR0124 -- NaN is not equal to itself
+_missing = missing
 
 
 @register("tops")
@@ -120,6 +126,7 @@ class TopsExporter(Exporter):
         self.ids: dict[str, dict[str, str]] = {c: {} for c in (*_HEADERS, "generators")}
         self.used: set[str] = set()
         self.slack: str | None = None
+        self.controller_tables: dict[str, dict[str, list[list[Any]]]] = {}
 
         as_branches = bool(self.options.get("switches_as_branches"))
         mode = self.options.get("open_switches", "impedance")
@@ -150,6 +157,8 @@ class TopsExporter(Exporter):
         self.loads()
         self.shunts()
         self.generators()
+        if self.options.get("controllers", True):
+            self.controllers()
 
         buses = sorted(self.used)
         self.rows["buses"] = [[name, self.kv[name]] for name in buses]
@@ -229,6 +238,8 @@ class TopsExporter(Exporter):
         for component, header in _HEADERS.items():
             model[component] = [header, *self.rows[component]]
         model["generators"] = {"GEN": [_GEN_HEADER, *self.rows["generators"]]}
+        for group, models in self.controller_tables.items():
+            model[group] = models
         if self.rows["plls"]:
             model["pll"] = {"PLL1": [["name", "T_filter", "bus"], *self.rows["plls"]]}
 
@@ -472,6 +483,51 @@ class TopsExporter(Exporter):
         self.slack = self.options.get("slack_bus") or largest[1]
         if self.slack is None and not machines:
             self.fail("slack_bus", "no machine to take it from; pass one")
+
+    def controllers(self) -> None:
+        """Governors, exciters and stabilizers, each a row of its TOPS model."""
+        defaults = self.options.get("defaults") or {}
+        machine = {mrid: name for name, mrid in self.ids["generators"].items()}
+        for found in read_controllers(self.repo):
+            name = machine.get(found.machine)
+            if name is None:
+                continue  # a machine that is not exported has nothing to control
+            spec = SPECS.get(found.cls)
+            if spec is None:
+                self.fail(found.mrid, f"is a {found.cls}, which has no TOPS model")
+                continue
+            reason = spec.check(found.attrs)
+            if reason:
+                self.fail(found.mrid, reason)
+                continue
+
+            given = (defaults(name) if callable(defaults) else defaults).get(
+                spec.model, {}
+            )
+            values = {}
+            for column, source in spec.columns.items():
+                value = (
+                    source(found.attrs) if callable(source) else found.attrs.get(source)
+                )
+                values[column] = given.get(column) if _missing(value) else value
+            absent = [c for c, v in values.items() if _missing(v)]
+            if absent:
+                self.fail(
+                    found.mrid,
+                    f"has no value for {', '.join(absent)}; "
+                    "add it to the graph or pass defaults",
+                )
+                continue
+            if name in self.ids.get(spec.group, {}):
+                self.fail(found.mrid, f"is a second {spec.group} for {name}")
+                continue
+
+            header = ["name", "gen", *spec.columns]
+            table = self.controller_tables.setdefault(spec.group, {}).setdefault(
+                spec.model, [header]
+            )
+            table.append([name, name, *values.values()])
+            self.ids.setdefault(spec.group, {})[name] = found.mrid
 
 
 def disconnect_open_switches(ps: Any, sim: SimModel) -> None:
