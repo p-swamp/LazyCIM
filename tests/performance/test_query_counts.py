@@ -12,8 +12,9 @@ each one names the step that will tighten it.
 
 import pytest
 
-from lazycim import F, L
+from lazycim import CachePolicy, F, L
 
+from ..conftest import FakeClock
 from ..fixtures.graphs import CIM
 
 SMALL = 4
@@ -246,3 +247,144 @@ def test_resolving_a_deep_hierarchy_is_bounded(synthetic_repository):
             repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert work.queries == 0
+
+
+# ======================================================
+# Expiry
+# ======================================================
+
+
+def measure_after_expiry(synthetic_repository, n_lines, policy, operation) -> int:
+    """Load every line, let the clock pass every TTL, then count ``operation``.
+
+    Everything the operation touches is already cached, so the count is the
+    cost of expiry alone.
+    """
+    clock = FakeClock()
+    repo, store = synthetic_repository(
+        n_lines, default_namespace=CIM, cache_policy=policy, clock=clock
+    )
+    lines = repo.query(L.ACLineSegments).all()
+    for line in lines:
+        line.Terminals.load()
+    clock.advance(3600)
+    store.reset_counts()
+    operation(repo, lines)
+    return store.query_count
+
+
+LINE_FIELDS = CachePolicy({L.ACLineSegment: 60})
+
+
+def test_reading_fresh_fields_under_a_policy_costs_nothing(synthetic_repository):
+    clock = FakeClock()
+    repo, store = synthetic_repository(
+        SMALL, default_namespace=CIM, cache_policy=LINE_FIELDS, clock=clock
+    )
+    lines = repo.query(L.ACLineSegments).all()
+    store.reset_counts()
+
+    for line in lines:
+        line.name
+        line.length
+
+    assert store.query_count == 0
+
+
+def test_query_all_over_expired_results_costs_the_same_at_any_size(
+    synthetic_repository,
+):
+    """One plan query and one refresh batch, however many results expired."""
+
+    def again(repo, _lines):
+        repo.query(L.ACLineSegments).all()
+
+    small = measure_after_expiry(synthetic_repository, SMALL, LINE_FIELDS, again)
+    large = measure_after_expiry(synthetic_repository, LARGE, LINE_FIELDS, again)
+
+    assert slope(small, large) == 0.0
+    assert small == 3
+
+
+def test_reading_one_field_across_an_expired_result_list_is_one_batch(
+    synthetic_repository,
+):
+    """Fetch-group siblings: the first read refreshes the whole result list."""
+
+    def read_each(_repo, lines):
+        for line in lines:
+            line.name
+
+    small = measure_after_expiry(synthetic_repository, SMALL, LINE_FIELDS, read_each)
+    large = measure_after_expiry(synthetic_repository, LARGE, LINE_FIELDS, read_each)
+
+    assert slope(small, large) == 0.0
+    assert small == 2
+
+
+def test_iterating_expired_lazy_lists_costs_one_batch_per_list(
+    synthetic_repository,
+):
+    policy = CachePolicy({L.Terminal: 60})
+
+    def iterate(_repo, lines):
+        for line in lines:
+            for terminal in line.Terminals:
+                terminal.mRID
+
+    small = measure_after_expiry(synthetic_repository, SMALL, policy, iterate)
+    large = measure_after_expiry(synthetic_repository, LARGE, policy, iterate)
+
+    # line.Terminals is made of Terminal statements, so the Terminal rule
+    # expires it too: the first read refreshes every line's list in one batch.
+    # Then each list refreshes its own members together -- two queries per
+    # list, never per terminal.
+    assert slope(small, large) == 2.0
+    assert small == 2 + 2 * SMALL
+
+
+def test_an_expired_dataframe_costs_the_same_at_any_size(synthetic_repository):
+    def build(repo, _lines):
+        repo.query(L.ACLineSegments).to_dataframe(name=F.name)
+
+    small = measure_after_expiry(synthetic_repository, SMALL, LINE_FIELDS, build)
+    large = measure_after_expiry(synthetic_repository, LARGE, LINE_FIELDS, build)
+
+    assert slope(small, large) == 0.0
+    assert small == large
+
+
+def test_a_policy_without_class_or_profile_rules_asks_no_ontology_questions(
+    synthetic_repository,
+):
+    """Field and default rules resolve from what loading already learned."""
+    plain, _ = synthetic_repository(SMALL, default_namespace=CIM)
+    timed, _ = synthetic_repository(
+        SMALL,
+        default_namespace=CIM,
+        cache_policy=CachePolicy({"Conductor.length": 5}, default=60),
+    )
+
+    for repo in (plain, timed):
+        for line in repo.query(L.ACLineSegments).all():
+            line.Terminals.load()
+
+    assert timed.stats.by_kind["ontology"] == plain.stats.by_kind["ontology"]
+
+
+def test_ttl_zero_costs_one_refetch_per_read(synthetic_repository):
+    """The documented price of "never cache": two queries on every read."""
+    clock = FakeClock()
+    repo, store = synthetic_repository(
+        SMALL,
+        default_namespace=CIM,
+        cache_policy=CachePolicy({L.ACLineSegment.length: 0}),
+        clock=clock,
+    )
+    line = repo.from_mRID("LINE-0")
+    store.reset_counts()
+
+    for _ in range(3):
+        line.length
+
+    assert store.query_count == 6

@@ -51,6 +51,8 @@ flowchart LR
 | `_SparqlCompiler` | `query.py` | Lowers the filter AST and traversal into SPARQL 1.1. |
 | `DynamicModelFactory` | `models.py` | Builds Pydantic classes at runtime from discovered schema. |
 | `LazyObject`, `LazyList` | `lazy.py` | Stand in for references until something touches them. |
+| `CachePolicy` | `cache.py` | How long each loaded field may be served; tracks and refreshes what expired. |
+| `ProfileIndex` | `profiles.py` | Which CGMES profile declares each predicate, from files or named graphs. |
 | `F` expressions | `expressions.py` | A backend-neutral filter AST. |
 | `ExtensionRegistry` | `extensions.py` | User methods attached to collections by element class (`repo.extend`). |
 | `GraphBackendModel` | `backend.py` | The Protocol a store satisfies. |
@@ -98,17 +100,20 @@ Round trips, not CPU. The instrumentation in `stats.py` puts it directly:
 Local work — Pydantic validation, attribute interception, per-value coercion,
 escaping — is spent freely to avoid a query. Consequences run through
 everything: batched loading, a prefetch pass before DataFrame projection,
-coalesced commits, and caches that never expire.
+coalesced commits, and caches that expire only when a policy says so, and
+then lazily and in batches.
 
 ## What it deliberately does not do
 
 - **No transactions.** `commit()` is a batched flush; see
   [The write path](write-path.md).
-- **No cache expiry.** Caches are a snapshot from when they were first needed;
-  see [Laziness and caching](laziness.md).
+- **No background refresh.** Loaded fields expire only under a
+  [cache policy](../guide/caching.md), and only when they are read; the schema
+  caches never expire. See [Laziness and caching](laziness.md).
 - **No profile awareness while working.** Reads and writes go to one merged
   graph; the profile files are only reconstructed on export, see
-  [Profile export](profile-export.md).
+  [Profile export](profile-export.md). A cache policy can still tell the
+  profiles apart, see [CGMES profiles](../guide/profiles.md).
 - **No schema of its own.** If the ontology is absent, it infers what it can
   from the data and loses typed fields and object creation.
 

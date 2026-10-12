@@ -154,13 +154,19 @@ graph before suspecting a bug. See
 ## Refreshing
 
 The repository caches objects, so the same resource is always the same Python
-object. To re-read one from the store:
+object. To re-read one from the store, updating it in place:
 
 ```python
-line.refresh()
+with repo.measure() as work:
+    assert line.refresh() is line
 
 assert line.name == "NORTH-SOUTH-1"
+assert work.queries == 2
 ```
+
+`repo.refresh(objects)` does the same for many objects, in one batch. To have
+fields re-read on their own once they are old enough, give the repository a
+cache policy; see [Live data and cache expiry](caching.md).
 
 To drop the instance cache wholesale, use
 `repo.invalidate_caches(instances=True)` — pending changes are never discarded

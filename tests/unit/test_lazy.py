@@ -4,6 +4,7 @@ import pytest
 
 from lazycim.lazy import (
     CIMClass,
+    CIMField,
     LazyGraphClasses,
     LazyList,
     LazyObject,
@@ -60,6 +61,40 @@ def test_singularization(requested, expected):
 def test_class_catalog_rejects_private_names():
     with pytest.raises(AttributeError, match=r"^_private$"):
         LazyGraphClasses()._private
+
+
+# ======================================================
+# CIMField
+# ======================================================
+
+
+def test_a_class_token_names_a_field_by_attribute():
+    token = LazyGraphClasses().ACLineSegment.r
+
+    assert token == CIMField(class_name="ACLineSegment", field_name="r")
+
+
+def test_a_field_token_on_a_plural_class_uses_the_singular_class():
+    """`L.ACLineSegments.r` and `L.ACLineSegment.r` are the same rule key."""
+    classes = LazyGraphClasses()
+
+    assert classes.ACLineSegments.r == classes.ACLineSegment.r
+
+
+def test_field_tokens_are_hashable_and_compare_by_value():
+    classes = LazyGraphClasses()
+    rules = {classes.ACLineSegment.r: 1}
+
+    assert rules[classes.ACLineSegment.r] == 1
+    assert classes.ACLineSegment.r != classes.ACLineSegment.x
+
+
+def test_private_names_on_a_class_token_still_raise():
+    """Copy, pickle and dataclass machinery probe dunders; they must not get fields."""
+    with pytest.raises(AttributeError):
+        LazyGraphClasses().ACLineSegment._private
+    with pytest.raises(AttributeError):
+        LazyGraphClasses().ACLineSegment.__deepcopy__
 
 
 # ======================================================

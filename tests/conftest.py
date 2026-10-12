@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 from loguru import logger
-from rdflib import Graph
+from rdflib import Graph, URIRef
 
 import lazycim
 from lazycim import CIMRepository
@@ -29,6 +29,7 @@ from .fixtures.graphs import (
     add_write_instances,
     sample_cim_graph,
     synthetic_cim_graph,
+    to_term,
     topology_graph,
     write_ontology_graph,
 )
@@ -111,6 +112,24 @@ class RecordingRDFStore(InMemoryGraphBackend):
         self.triples_removed = 0
 
 
+class FakeClock:
+    """A clock the test moves by hand, so expiry is tested without sleeping."""
+
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def set_literal(store: InMemoryGraphBackend, uri: str, predicate: str, value) -> None:
+    """Change one value behind the repository's back, as another writer would."""
+    store.graph.set((URIRef(uri), URIRef(predicate), to_term(value)))
+
+
 _LAZYCIM_DIR = Path(lazycim.__file__).parent
 
 
@@ -170,6 +189,23 @@ def cimgraph_stub(monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "cimgraph.databases.rdflib", module)
     return RDFlibConnection
+
+
+# ======================================================
+# Environment and time
+# ======================================================
+
+
+@pytest.fixture(autouse=True)
+def _no_cache_ttl_from_environment(monkeypatch):
+    """A developer's LAZYCIM_CACHE_TTL must not change what the suite asserts."""
+    monkeypatch.delenv("LAZYCIM_CACHE_TTL", raising=False)
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    """A hand-driven clock, passed to a repository as ``clock=``."""
+    return FakeClock()
 
 
 # ======================================================

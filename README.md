@@ -11,6 +11,7 @@ Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven
 - 🔍 Expressive query API
 - 🧠 Dynamic CIM classes discovered from the ontology in Pydantic Models
 - ⚡ Lazy loading of objects and relationships
+- ⏱️ Per-field cache expiry for live triplestores, by class or CGMES profile
 - 📊 Direct export to pandas DataFrames
 - ✏️ Creation and modification of CIM objects
 - 🔄 Change tracking and commits

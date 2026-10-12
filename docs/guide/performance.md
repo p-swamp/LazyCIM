@@ -172,12 +172,12 @@ N+1.
 
 ## Caches, and when to drop them
 
-Everything is cached per repository and never expires: loaded objects, the
-inheritance chains, the properties per class, the predicate catalogue per
-namespace.
+Everything is cached per repository: loaded objects, the inheritance chains,
+the properties per class, the predicate catalogue per namespace. Loaded fields
+expire only under a [cache policy](caching.md); the rest never does.
 
-That means memory grows with what you touch, and a model another writer changes
-underneath you is not noticed. To drop them:
+That means memory grows with what you touch, and without a policy a model
+another writer changes underneath you is not noticed. To drop the caches:
 
 ```python
 repo.invalidate_caches()  # everything
@@ -187,8 +187,43 @@ repo.invalidate_caches(ontology=False)  # just the objects
 
 Pending changes always survive — an object with unsaved edits is never evicted.
 
-For a long-running process over a changing store, the simplest approach is a
-fresh repository per unit of work rather than invalidating a shared one.
+For a long-running process over a changing store, either give the repository a
+cache policy or use a fresh repository per unit of work, rather than
+invalidating a shared one.
+
+## What expiry costs
+
+A refetch costs what loading costs: two queries per batch of `batch_size`
+objects. Expiry keeps the batching:
+
+| Operation after expiry | Queries |
+| --- | --- |
+| reading a field that has not expired | none |
+| reading an expired field | one refetch batch, shared with the objects fetched alongside it |
+| `query.all()`, `first()`, a DataFrame | the plan query plus one batch, missing and expired together |
+| iterating an expired `LazyList` | one batch per chunk |
+| a field with TTL `0` | two on **every** read |
+| profile rules | two ontology queries, once, when the index is read from the store |
+
+```python
+from lazycim import CachePolicy, L
+from lazycim.demo import load_toy
+
+now = [0.0]
+repo = load_toy(cache_policy=CachePolicy(default=60), clock=lambda: now[0])
+lines = repo.query(L.ACLineSegments).all()
+now[0] = 60
+
+with repo.measure() as work:
+    [line.length for line in lines]
+
+assert work.queries == 2
+assert work.objects_refreshed == 3
+```
+
+`work.objects_expired`, `objects_refreshed` and `objects_evicted` say what the
+cache did inside a `measure()` block. See
+[Live data and cache expiry](caching.md).
 
 ## Local is not remote
 

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, PrivateAttr, create_model
 
+from lazycim.cache import NO_EXPIRY, TOMBSTONE, FieldTTLs, ObjectDeletedError
 from lazycim.lazy import LazyObject
 
 if TYPE_CHECKING:
@@ -34,24 +35,42 @@ _MISSING = object()
 def _find_field(fields: dict[str, Any], name: str) -> Any:
     """Find `name` among `fields`, forgiving case, number and CIM abbreviations.
 
+    Returns the matching ``(field name, value)``, or `_MISSING`.
+
     An exact case-insensitive match wins, then a singular or plural form
     (``Terminal`` for ``Terminals`` and back), then an alias such as ``x``
     for ``xPosition``.
     """
     wanted = name.lower()
-    candidates = [(key.lower(), value) for key, value in fields.items()]
+    candidates = [(key.lower(), key, value) for key, value in fields.items()]
 
-    for key, value in candidates:
-        if key == wanted:
-            return value
-    for key, value in candidates:
-        if wanted in (f"{key}s", f"{key}es") or key in (f"{wanted}s", f"{wanted}es"):
-            return value
+    for lowered, key, value in candidates:
+        if lowered == wanted:
+            return key, value
+    for lowered, key, value in candidates:
+        if wanted in (f"{lowered}s", f"{lowered}es") or lowered in (
+            f"{wanted}s",
+            f"{wanted}es",
+        ):
+            return key, value
     for target in _ALIASES.get(wanted, ()):
-        for key, value in candidates:
-            if key == target:
-                return value
+        for lowered, key, value in candidates:
+            if lowered == target:
+                return key, value
     return _MISSING
+
+
+def _ttl_table(obj: BaseModel) -> FieldTTLs:
+    """The fields of `obj` that can expire; empty until the repository stamps it.
+
+    Reads the private store directly: this runs on every attribute read, and
+    going through ``obj._ttl_fields`` would recurse into `__getattribute__`.
+    """
+    try:
+        private = object.__getattribute__(obj, "__pydantic_private__")
+    except AttributeError:  # not initialised yet
+        return NO_EXPIRY
+    return NO_EXPIRY if private is None else private["_ttl_fields"]
 
 
 class DynamicCIMObject(BaseModel):
@@ -77,6 +96,12 @@ class DynamicCIMObject(BaseModel):
     _repo: CIMRepository | None = PrivateAttr(default=None)
     _uri: str | None = PrivateAttr(default=None)
     _rdf_type: str | None = PrivateAttr(default=None)
+
+    # Cache expiry state, stamped by the repository when the object is fetched
+    # (see lazycim.cache). An unstamped object has nothing that expires.
+    _fetched_at: float = PrivateAttr(default=0.0)
+    _ttl_fields: FieldTTLs = PrivateAttr(default=NO_EXPIRY)
+    _fetch_group: tuple[str, ...] | None = PrivateAttr(default=None)
 
     mRID: str | None = None
 
@@ -106,6 +131,11 @@ class DynamicCIMObject(BaseModel):
         self._repo.delete(self)
 
     def __getattribute__(self, name: str) -> Any:
+        # Fast path: the table holds only fields that can expire, so any other
+        # read -- methods, dunders, pydantic internals -- costs one dict miss.
+        if name in _ttl_table(self):
+            object.__getattribute__(self, "_check_fresh")(name)
+
         value = object.__getattribute__(self, name)
         if value is not None or name.startswith("_") or not name[:1].isupper():
             return value
@@ -118,6 +148,18 @@ class DynamicCIMObject(BaseModel):
         collection = repo._resolve_empty_collection(type(self).__name__, uri, name)
         return value if collection is None else collection
 
+    def _check_fresh(self, name: str) -> None:
+        """Refetch this object if `name` has expired (see lazycim.cache)."""
+        if self._repo is not None:
+            self._repo._expiry.on_read(self, name)
+
+    def _fresh(self, name: str, value: Any) -> Any:
+        """`value` of field `name`, re-read if reading it had to refetch."""
+        if name not in _ttl_table(self):
+            return value
+        self._check_fresh(name)
+        return self._field_values().get(name)
+
     @property
     def uri(self) -> str | None:
         """Return the RDF URI of this CIM entity."""
@@ -129,19 +171,37 @@ class DynamicCIMObject(BaseModel):
         return self._repo
 
     def refresh(self) -> DynamicCIMObject:
-        """Re-query and refresh this object from the repository database.
+        """Re-query this object from the store and update it in place.
+
+        The object keeps its identity, so every reference to it sees the new
+        values. Fields with pending, uncommitted edits keep the edit. An
+        object with no repository, or one still pending creation, is returned
+        unchanged. A detached copy reloads the repository's own object instead
+        and returns that.
 
         Returns
         -------
         DynamicCIMObject
-            The refreshed object.
+            This object.
+
+        Raises
+        ------
+        ObjectDeletedError
+            If the store no longer holds the object.
         """
-        if self._repo is None:
+        repo = self._repo
+        key = self._uri or self.mRID
+        if repo is None or key is None:
             return self
-        if self.mRID:
-            return self._repo.from_mRID(self.mRID)
-        if self._uri:
-            return self._repo.from_uri(self._uri)
+        canonical = repo.object_cache.get(key)
+        if canonical is not None and canonical is not self:
+            # A detached copy: the repository's own object is the one to reload.
+            return canonical.refresh()
+        if self._uri is None:
+            return repo.from_mRID(key)
+        repo.refresh(self)
+        if self._ttl_fields is TOMBSTONE:
+            raise ObjectDeletedError(self._uri)
         return self
 
     def __eq__(self, other: object) -> bool:
@@ -164,9 +224,11 @@ class DynamicCIMObject(BaseModel):
             # Pydantic resolves the private attributes, and refuses the rest.
             return super().__getattr__(item)
 
-        value = _find_field(self._field_values(), item)
-        if value is not _MISSING:
-            return value
+        found = _find_field(self._field_values(), item)
+        if found is not _MISSING:
+            # Returned through `_fresh`: the name read here is not the field's
+            # own, so `__getattribute__` could not check its expiry.
+            return self._fresh(*found)
 
         # Fall back to an empty, attachable reverse-relationship collection if the
         # ontology defines one (e.g. `cn.measurements` before any measurement exists).
@@ -182,9 +244,12 @@ class DynamicCIMObject(BaseModel):
         )
 
     def __repr__(self) -> str:
-        # Field lookup ignores case, so the spelling of `name` is invisible.
-        name = getattr(self, "name", None)  # pragma: no mutate
-        identifier = self.mRID or name or self._uri
+        # Read the stored values directly: a repr must never refetch, and must
+        # still work on an object the store has deleted. Field lookup ignores
+        # case, so the spelling of `name` is invisible.
+        found = _find_field(self._field_values(), "name")
+        name = None if found is _MISSING else found[1]  # pragma: no mutate
+        identifier = self._field_values().get("mRID") or name or self._uri
         return f"{self.__class__.__name__}(mRID={identifier!r})"
 
 

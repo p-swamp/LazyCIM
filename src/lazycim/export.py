@@ -53,9 +53,12 @@ from lazycim.constants import (
     RDFS_SUBCLASS_OF,
     UML_CONCRETE,
 )
+from lazycim.sparql import values_block
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
+
+    from lazycim.repository import CIMRepository
 
 __all__ = [
     "DEFAULT_PRECEDENCE",
@@ -418,6 +421,143 @@ class ProfileIndex:
                     resolved.add(profile)
             self._resolved[key] = frozenset(resolved)
         return self._resolved[key]
+
+    @classmethod
+    def from_files(cls, *paths: str | Path) -> ProfileIndex:
+        """Index RDFS vocabulary files, one profile per file.
+
+        Parameters
+        ----------
+        *paths : str | Path
+            CGMES vocabularies, such as ``*-AP-Voc-RDFS2020.rdf``.
+
+        Returns
+        -------
+        ProfileIndex
+            The index over every file given.
+        """
+        return cls.from_sources(vocabulary_source(path) for path in paths)
+
+    @classmethod
+    def from_store(cls, repo: CIMRepository) -> ProfileIndex:
+        """Index the vocabularies a store holds, one named graph per profile.
+
+        A graph counts as a vocabulary when it holds an ``owl:Ontology`` node;
+        its ``owl:versionIRI`` is the profile IRI and its ``dcat:keyword`` the
+        short name, exactly as :func:`vocabulary_source` reads a file. A store
+        that merged every vocabulary into its default graph has no such graphs,
+        and the index comes back empty.
+
+        Costs two ontology queries, or one when the store has no vocabulary
+        graphs.
+
+        Parameters
+        ----------
+        repo : CIMRepository
+            The repository whose store is asked, so the queries show in its
+            :attr:`~lazycim.repository.CIMRepository.stats`.
+
+        Returns
+        -------
+        ProfileIndex
+            The index, empty if no named graph holds a vocabulary.
+        """
+        try:
+            ontology_rows = repo._query(
+                f"""
+                SELECT DISTINCT ?g ?keyword ?version
+                WHERE {{
+                    GRAPH ?g {{
+                        ?ontology <{RDF_TYPE}> <{OWL_ONTOLOGY}> .
+                        OPTIONAL {{ ?ontology <{DCAT_KEYWORD}> ?keyword . }}
+                        OPTIONAL {{ ?ontology <{OWL_VERSION_IRI}> ?version . }}
+                    }}
+                }}
+                """,
+                kind="ontology",
+            )
+        except Exception as error:  # noqa: BLE001 - backends raise anything here
+            # A store that cannot evaluate GRAPH patterns -- rdflib over a
+            # plain Graph raises a bare Exception -- has no named graphs to
+            # read, which is the same answer as a store that has none.
+            logger.debug("Store cannot answer named-graph queries: {}", error)
+            return cls({}, {}, {})
+
+        profiles_of_graph: dict[str, set[str]] = defaultdict(set)
+        keywords: dict[str, str] = {}
+        keyword_of_graph: dict[str, str] = {}
+        for row in ontology_rows:
+            graph = row["g"]
+            profiles_of_graph.setdefault(graph, set())
+            if row.get("version"):
+                profiles_of_graph[graph].add(row["version"])
+            if row.get("keyword"):
+                keyword_of_graph.setdefault(graph, row["keyword"])
+
+        if not profiles_of_graph:
+            return cls({}, {}, {})
+
+        for graph, profiles in profiles_of_graph.items():
+            if graph in keyword_of_graph:
+                for profile in profiles:
+                    keywords[profile] = keyword_of_graph[graph]
+
+        # One pass over every vocabulary graph; ?kind says which of the five
+        # facts a row is, so the index costs one round trip however many
+        # profiles the store holds.
+        term_rows = repo._query(
+            f"""
+            SELECT DISTINCT ?g ?term ?kind ?parent
+            WHERE {{
+                {values_block("?g", sorted(profiles_of_graph))}
+                GRAPH ?g {{
+                    {{ ?term <{RDF_TYPE}> <{RDF_PROPERTY}> . BIND("p" AS ?kind) }}
+                    UNION {{ ?term <{RDFS_DOMAIN}> ?domain . BIND("p" AS ?kind) }}
+                    UNION {{ ?term <{RDF_TYPE}> <{RDFS_CLASS}> . BIND("c" AS ?kind) }}
+                    UNION {{ ?term <{RDFS_SUBCLASS_OF}> ?parent . BIND("s" AS ?kind) }}
+                    UNION {{ ?term <{CIMS_STEREOTYPE}> <{UML_CONCRETE}> .
+                             BIND("k" AS ?kind) }}
+                }}
+            }}
+            """,
+            kind="ontology",
+        )
+
+        predicates: dict[URIRef, set[str]] = defaultdict(set)
+        classes: dict[URIRef, set[str]] = defaultdict(set)
+        parents: dict[URIRef, set[URIRef]] = defaultdict(set)
+        concrete: dict[str, set[URIRef]] = defaultdict(set)
+        for row in term_rows:
+            term = URIRef(row["term"])
+            kind = row["kind"]
+            if kind == "s":
+                parents[term].add(URIRef(row["parent"]))
+                continue
+            for profile in profiles_of_graph[row["g"]]:
+                if kind == "p":
+                    predicates[term].add(profile)
+                elif kind == "c":
+                    classes[term].add(profile)
+                else:
+                    concrete[profile].add(term)
+
+        return cls(
+            {key: frozenset(value) for key, value in predicates.items()},
+            {key: frozenset(value) for key, value in classes.items()},
+            keywords,
+            {key: frozenset(value) for key, value in parents.items()},
+            {key: frozenset(value) for key, value in concrete.items()},
+            vocabularies=frozenset().union(*profiles_of_graph.values()),
+        )
+
+    def __bool__(self) -> bool:
+        """True when at least one vocabulary declared something."""
+        return bool(self._predicates or self._classes)
+
+    @property
+    def keywords(self) -> dict[str, str]:
+        """Short name of every named profile IRI, such as ``{iri: "EQ"}``."""
+        return dict(self._keywords)
 
     def profiles_of_predicate(self, predicate: str | URIRef) -> frozenset[str]:
         """The profile IRIs whose vocabulary declares ``predicate``."""

@@ -119,3 +119,26 @@ assert len(cgmes_profile_files()) == 7
 Nordic44's *instance* data covers EQ, GL, TP, SSH and SV — there is no
 Operation data, which is why `Analog` has a schema but no members until you
 create one.
+
+## Freshness per profile
+
+The profiles also change at different rates: SV with every power-flow
+solution, SSH with every setpoint or switching, EQ hardly ever. A cache policy
+can use that directly. `{"SV": 1, "SSH": 10}` gives every SV field a TTL of one
+second and every SSH field ten, so on one `ACLineSegment` the impedance stays
+cached while the in-service flag is re-read:
+
+```python
+from lazycim import CachePolicy, ProfileIndex
+from lazycim.demo import cgmes_profile_files
+
+index = ProfileIndex.from_files(*cgmes_profile_files())
+policy = CachePolicy.cgmes_realtime(profile_index=index)
+name = "http://iec.ch/TC57/CIM100#IdentifiedObject.name"
+
+assert policy.rules == {"SV": 1.0, "SSH": 10.0, "TP": 10.0}
+assert index.keyword(policy.home_profile(name, index)) == "EQ"
+```
+
+`name` is declared by nearly every profile, and it belongs to EQ, the first in
+precedence. See [Live data and cache expiry](caching.md#by-cgmes-profile).

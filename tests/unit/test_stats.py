@@ -3,7 +3,7 @@
 import pytest
 
 from lazycim import CIMRepository, L
-from lazycim.stats import QueryStats
+from lazycim.stats import QUERY_KINDS, QueryStats
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import CIM, sample_cim_graph
@@ -116,6 +116,51 @@ def test_repr_omits_kinds_when_nothing_was_recorded():
     assert (
         repr(QueryStats()) == "QueryStats(queries=0, rows=0, seconds=0.000, writes=0)"
     )
+
+
+# ======================================================
+# Cache counters
+# ======================================================
+
+
+def test_cache_counters_start_at_zero():
+    stats = QueryStats()
+
+    assert stats.cache_hits == 0
+    assert stats.objects_expired == 0
+    assert stats.objects_refreshed == 0
+    assert stats.objects_evicted == 0
+
+
+def test_cache_counters_are_subtracted_copied_and_reset():
+    stats = QueryStats(cache_hits=5, objects_expired=4, objects_refreshed=3)
+    before = stats.copy()
+    stats.cache_hits += 2
+    stats.objects_evicted += 1
+
+    delta = stats - before
+
+    assert before.cache_hits == 5
+    assert (delta.cache_hits, delta.objects_evicted, delta.objects_refreshed) == (
+        2,
+        1,
+        0,
+    )
+    stats.reset()
+    assert (stats.cache_hits, stats.objects_expired, stats.objects_evicted) == (
+        0,
+        0,
+        0,
+    )
+
+
+def test_refresh_is_a_query_kind():
+    assert "refresh" in QUERY_KINDS
+
+
+def test_repr_mentions_refreshes_only_when_there_were_some():
+    assert "refreshed" not in repr(QueryStats())
+    assert "refreshed=2" in repr(QueryStats(objects_refreshed=2))
 
 
 # ======================================================

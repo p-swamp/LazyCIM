@@ -173,6 +173,10 @@ class Ontology:
 
         return {cls: self._domains[cls] for cls in classes}
 
+    def discovered_domain(self, cls: str) -> list[tuple[str, str | None]]:
+        """The properties of `cls` already discovered; never queries."""
+        return self._domains.get(cls, [])
+
     def range_of(self, predicate_uri: str) -> str | None:
         """Return the rdfs:range URI declared for `predicate_uri`, if any.
 

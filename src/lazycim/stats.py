@@ -4,27 +4,52 @@ Every read goes through :meth:`CIMRepository._query` and every write through
 the repository's commit path, so counting in those two places gives an
 accurate picture of the round trips an operation costs. Over a remote
 triplestore that count, not the local CPU time, is what a user waits for.
+
+The cache counters say why a read did or did not cost a round trip: an object
+served from the cache is a hit, one whose fields expired is refreshed, and one
+the store no longer holds is evicted.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 
 #: Query kinds recorded in :attr:`QueryStats.by_kind`.
 #:
 #: ``ontology``   schema discovery: subClassOf, domain and range lookups
 #: ``instance``   loading the triples of concrete resources
+#: ``refresh``    reloading cached resources whose fields expired
 #: ``plan``       executing a compiled :class:`~lazycim.query.CIMQuery`
 #: ``catalog``    discovering the predicate names available in a namespace
 #: ``lookup``     resolving an identifier, such as mRID to URI
 #: ``other``      anything not yet attributed
-QUERY_KINDS = ("ontology", "instance", "plan", "catalog", "lookup", "other")
+QUERY_KINDS = ("ontology", "instance", "refresh", "plan", "catalog", "lookup", "other")
+
+#: Counters shown by ``repr`` only when non-zero, under these names.
+_CACHE_COUNTERS = {
+    "cache_hits": "hits",
+    "objects_expired": "expired",
+    "objects_refreshed": "refreshed",
+    "objects_evicted": "evicted",
+}
 
 
 @dataclass
 class QueryStats:
-    """A snapshot of backend work, or the difference between two snapshots."""
+    """A snapshot of backend work, or the difference between two snapshots.
+
+    Attributes
+    ----------
+    cache_hits : int
+        Lookups by URI or mRID answered from the cache.
+    objects_expired : int
+        Cached objects found expired, on a read or while loading a batch.
+    objects_refreshed : int
+        Cached objects reloaded in place.
+    objects_evicted : int
+        Cached objects dropped because the store no longer holds them.
+    """
 
     queries: int = 0
     rows: int = 0
@@ -33,6 +58,10 @@ class QueryStats:
     write_calls: int = 0
     triples_written: int = 0
     triples_removed: int = 0
+    cache_hits: int = 0
+    objects_expired: int = 0
+    objects_refreshed: int = 0
+    objects_evicted: int = 0
 
     def record_query(self, kind: str, rows: int, seconds: float) -> None:
         """Count one executed query."""
@@ -53,36 +82,41 @@ class QueryStats:
 
     def reset(self) -> None:
         """Zero every counter in place."""
-        self.queries = 0
-        self.rows = 0
-        self.seconds = 0.0
-        self.by_kind.clear()
-        self.write_calls = 0
-        self.triples_written = 0
-        self.triples_removed = 0
+        for counter in fields(self):
+            if counter.name == "by_kind":
+                self.by_kind.clear()
+            else:
+                setattr(self, counter.name, type(getattr(self, counter.name))())
 
     def __sub__(self, other: QueryStats) -> QueryStats:
         """Return the work done between ``other`` and this snapshot."""
         if not isinstance(other, QueryStats):
             return NotImplemented
         return QueryStats(
-            queries=self.queries - other.queries,
-            rows=self.rows - other.rows,
-            seconds=self.seconds - other.seconds,
-            by_kind=Counter(self.by_kind) - Counter(other.by_kind),
-            write_calls=self.write_calls - other.write_calls,
-            triples_written=self.triples_written - other.triples_written,
-            triples_removed=self.triples_removed - other.triples_removed,
+            **{
+                counter.name: (
+                    Counter(self.by_kind) - Counter(other.by_kind)
+                    if counter.name == "by_kind"
+                    else getattr(self, counter.name) - getattr(other, counter.name)
+                )
+                for counter in fields(self)
+            }
         )
 
     def __repr__(self) -> str:
         kinds = ", ".join(
             f"{kind}={count}" for kind, count in sorted(self.by_kind.items()) if count
         )
+        cache = ", ".join(
+            f"{label}={getattr(self, name)}"
+            for name, label in _CACHE_COUNTERS.items()
+            if getattr(self, name)
+        )
         return (
             f"QueryStats(queries={self.queries}, rows={self.rows}, "
             f"seconds={self.seconds:.3f}, writes={self.write_calls}"
             + (f", {kinds}" if kinds else "")
+            + (f", {cache}" if cache else "")
             + ")"
         )
 

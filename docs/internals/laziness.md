@@ -103,7 +103,9 @@ All per-repository, unbounded, process-local:
 
 | Cache | Key → value | Dropped by |
 | --- | --- | --- |
-| `object_cache` | URI **and** mRID → object | `invalidate_caches(instances=True)` |
+| `object_cache` | URI **and** mRID → object | `invalidate_caches(instances=True)`; refreshed in place by expiry, `refresh()` and `expire()` |
+| TTL tables | rdf:type → field → TTL | rebuilt when the policy or the ontology cache changes |
+| profile index | predicate → profiles | read at most once; dropped with the ontology |
 | model factory | class name → Pydantic class | never |
 | `schema_cache` | rdf:type → fields | `invalidate_caches(ontology=True)` |
 | ontology schema | class → field → (type, predicate) | idem |
@@ -139,9 +141,55 @@ Replacing an object a caller is holding would silently discard their edits.
 **Memory grows with what you touch.** Strong references, no weakrefs, no LRU.
 The only lever is `invalidate_caches()`.
 
-**Staleness is not detected.** The ontology caches are a snapshot from when
-they were first needed. A schema another writer changes is not noticed until
-you drop them. For a long-running process over a changing store, prefer a fresh
-repository per unit of work.
+**Instances go stale only as long as the policy allows.** Without a
+[cache policy](../guide/caching.md) a loaded object is never re-read. With
+one, each field has a time to live, and reading a field past it refetches its
+object in place.
+
+**The schema is never re-checked.** The ontology caches are a snapshot
+from when they were first needed. A schema another writer changes is not
+noticed until you drop them with `invalidate_caches(ontology=True)`.
+
+## Expiry
+
+Expiry applies the same laziness to freshness: nothing is checked until it is
+read. Every loaded object carries three pieces of bookkeeping, stamped when it
+is fetched:
+
+| Attribute | Holds |
+| --- | --- |
+| `_fetched_at` | The clock reading when it was fetched |
+| `_ttl_fields` | Its class's TTL table: field → seconds, only for fields that can expire |
+| `_fetch_group` | The URIs it was fetched with |
+
+A refetch always reloads the whole object, so one timestamp serves every
+field: a field expires `ttl` seconds after `_fetched_at`.
+
+**The check is on the hot path, so it is one dict lookup.**
+`DynamicCIMObject.__getattribute__` asks whether the name read is in
+`_ttl_fields`. Methods, dunders, pydantic internals and fields that never
+expire are not, so reading them costs one miss on a small dict. Only a name in
+the table reaches the slow path, which compares the clock with `_fetched_at`.
+The table is shared by every object of a class and changed in place, so a new
+policy reaches objects already loaded without visiting them.
+
+**An expired read refetches its batch.** The slow path refreshes the object
+together with the objects in its `_fetch_group` whose same field expired. This
+is what keeps a loop over a result list at one batch after expiry. The
+refreshed values are written straight into the object's storage, so no change
+is recorded and pending edits are left alone. A guard keeps a read made during
+a refresh from starting another.
+
+**Batches check expiry too.** `prefetch` sorts what it is given into missing
+and expired, and loads both in one fetch. `LazyList` and the DataFrame
+prefetch treat an expired resolved member like an unresolved one.
+
+**A deleted object gets a tombstone table,** which claims every data field.
+Reading one raises `ObjectDeletedError`; everything else still works.
+
+The TTLs themselves come from `CachePolicy.resolve`, a pure function of the
+field name, the predicates it was read from and the class chain. The
+repository memoises it per class and field, so a policy costs nothing per
+object.
 
 → [Batching](batching.md) · [Performance](../guide/performance.md)

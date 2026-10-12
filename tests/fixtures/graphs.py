@@ -6,10 +6,12 @@ SPARQL engine rather than a hand-written emulator of one.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
-from rdflib import Graph, Literal, URIRef
+from rdflib import Dataset, Graph, Literal, URIRef
 
 from lazycim._rdf import DEFAULT_PUBLIC_ID, parse_into
 from lazycim._rdf import to_term as _to_term
@@ -79,6 +81,24 @@ def add_property(
     graph.add((URIRef(property_uri), URIRef(RDFS_DOMAIN), URIRef(domain)))
     if range_uri is not None:
         graph.add((URIRef(property_uri), URIRef(RDFS_RANGE), URIRef(range_uri)))
+
+
+def vocabulary_dataset(instances: Graph, vocabulary_files: Iterable[Path]) -> Dataset:
+    """Instance data in the default graph, each vocabulary in a named graph.
+
+    This is the store layout that lets profile membership be read back over
+    SPARQL: CGMES terms carry no ``rdfs:isDefinedBy``, so only the graph a term
+    sits in says which vocabulary declared it. ``default_union`` makes plain
+    patterns see everything, as a GraphDB repository does.
+    """
+    dataset = Dataset(default_union=True)
+    for triple in instances:
+        dataset.add(triple)
+    for path in vocabulary_files:
+        dataset.graph(URIRef(f"urn:vocabulary:{Path(path).stem}")).parse(
+            path, format="xml"
+        )
+    return dataset
 
 
 # ======================================================
