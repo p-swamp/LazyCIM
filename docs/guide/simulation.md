@@ -150,7 +150,9 @@ needs one of two treatments, chosen with `open_switches`:
 ```python
 from lazycim.sim.tops import disconnect_open_switches
 
-sim = get_exporter("tops", repo, switches_as_branches=True, open_switches="post_init").build()
+sim = get_exporter(
+    "tops", repo, switches_as_branches=True, open_switches="post_init"
+).build()
 ps = dps.PowerSystemModel(model=sim.model)
 ps.init_dyn_sim()
 disconnect_open_switches(ps, sim)
