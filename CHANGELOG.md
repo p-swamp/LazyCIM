@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.1.5](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.4...lazycim-v0.1.5) (2026-10-12)
+
+
+### Features
+
+* add CachePolicy, which resolves a TTL per field ([416edcc](https://github.com/p-swamp/LazyCIM/commit/416edcc5f64f8e7771f00ba94bdf39a12ac82f52))
+* count cache hits, expiries, refreshes and evictions ([bf339f9](https://github.com/p-swamp/LazyCIM/commit/bf339f94b6a4ef9ddbcb9a6011e1853e92ce3e18))
+* expire cached fields lazily and refresh objects in place ([37df44a](https://github.com/p-swamp/LazyCIM/commit/37df44a3af1bbafa73b05b8bb0f9937b527d61a3))
+* index CGMES profiles from vocabulary files or store named graphs ([126d440](https://github.com/p-swamp/LazyCIM/commit/126d440a798b4b1ef3121eca550b7da169d2bece))
+* name a class field with L.Class.field ([1d462cd](https://github.com/p-swamp/LazyCIM/commit/1d462cdd2b776cf2ed61eb788273d28614c3acfd))
+* **sim-exporter:** add the exporter base, registry and strict errors ([6bb99cb](https://github.com/p-swamp/LazyCIM/commit/6bb99cbaca5535bf5782ebdf30d2c69ba4473643))
+* **sim-exporter:** compute buses from closed switches ([0e8e788](https://github.com/p-swamp/LazyCIM/commit/0e8e788ed7f1eb8f9aa99418b7ad71542eb38739))
+* **sim-exporter:** create Nordic44 machine dynamics from the TOPS model ([a3cf1b8](https://github.com/p-swamp/LazyCIM/commit/a3cf1b8feb56db030341b391da59cd9bea9684ea))
+* **sim-exporter:** export buses, branches, loads and machines to TOPS ([8c3b9bd](https://github.com/p-swamp/LazyCIM/commit/8c3b9bdb91438914f410c5f2de9be10bcf3147d4))
+* **sim-exporter:** expose add_nordic44_dynamics for repositories of one's own ([7a1756d](https://github.com/p-swamp/LazyCIM/commit/7a1756dd058278616a5f8dd2fb249b6c636dc6fc))
+* **sim-exporter:** merge zero-impedance lines into their bus ([074b9b9](https://github.com/p-swamp/LazyCIM/commit/074b9b96db970f6c458640fb70128a4c4efc3cf1))
+
+
+### Bug Fixes
+
+* warn about missing vocabulary graphs only for profile rules ([11b762a](https://github.com/p-swamp/LazyCIM/commit/11b762af3d9af9faddd82197f9d3b9fd74bc2705))
+
+
+### Documentation
+
+* document live data and per-field cache expiry ([d50f9fe](https://github.com/p-swamp/LazyCIM/commit/d50f9fea678c234bd242db0b8c6c89abfdb2b9d9))
+* **sim-exporter:** add a notebook simulating Nordic44 in TOPS ([4c3050f](https://github.com/p-swamp/LazyCIM/commit/4c3050f524d2051d7384959cb746418c97be9889))
+* **sim-exporter:** add a notebook that builds a small grid and simulates it ([7e99f44](https://github.com/p-swamp/LazyCIM/commit/7e99f441801dfac56b3cdedf3b7ec1986cf43abb))
+* **sim-exporter:** add the simulator models guide and TOPS conventions ([1f1d5eb](https://github.com/p-swamp/LazyCIM/commit/1f1d5eb1602c2ff8bd27cd389bdf544ca44da9c9))
+* **sim-exporter:** document the Nordic44 dynamics ([d5db24b](https://github.com/p-swamp/LazyCIM/commit/d5db24b8c90f8d497b1bbd1073a2d09553ac765d))
+* **sim-exporter:** point the guide at the Nordic44 notebook ([e3eb36a](https://github.com/p-swamp/LazyCIM/commit/e3eb36ae5ea9bee9490312225355c720057c4949))
+* **sim-exporter:** record TOPS model format and demo grid contents ([50f0157](https://github.com/p-swamp/LazyCIM/commit/50f01571c26e16064846b82c5bb1bb6a20958b16))
+
 ## [0.1.4](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.3...lazycim-v0.1.4) (2026-10-09)
 
 
