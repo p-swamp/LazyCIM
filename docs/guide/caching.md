@@ -219,6 +219,107 @@ repo.expire()  # everything
 
 Pending work is never expired.
 
+## Seeing another repository's commits
+
+Each repository has its own cache, so a commit made through another
+repository, or by anything else that writes to the store, stays invisible to
+this one until its values expire or are refreshed. There is no change feed to
+subscribe to. Three tools cover it, from most to least targeted. The examples
+play the other writer with a second repository over the same store:
+
+```python
+from lazycim import CIMRepository, F, L
+from lazycim.demo import load_toy
+
+mine = load_toy()
+theirs = CIMRepository(mine.db, default_namespace=mine.default_namespace)
+
+
+def write(value):
+    """Commit a new resistance for LINE-1 through the other repository."""
+    theirs.from_mRID("LINE-1").r = value
+    theirs.commit()
+
+
+frame = mine.query(L.ACLineSegment).to_dataframe(r=F.r)
+write(0.07)
+
+stale = mine.query(L.ACLineSegment).to_dataframe(r=F.r)
+assert 0.07 not in set(stale["r"])  # served from the cache
+```
+
+**`fresh=True`** makes one query read what it touches from the store, even
+when that is cached. It works on `all()`, `first()` and `to_dataframe()`. The
+cached objects are updated in place, so whatever holds them sees the new
+values:
+
+```python
+with mine.measure() as work:
+    current = mine.query(L.ACLineSegment).to_dataframe(fresh=True, r=F.r)
+
+assert 0.07 in set(current["r"])
+assert work.objects_refreshed > 0
+```
+
+Only what the query matches and the projection reaches is read again, and it
+costs one batch per level of the paths however many rows there are. An object
+reached twice is read once. `fresh` is an option of the query, so a projection
+column cannot be called `fresh`.
+
+**`repo.refresh_all()`** reloads every object the repository has loaded, in one
+batch, whether or not a query touches it:
+
+```python
+line = mine.from_mRID("LINE-1")
+write(0.09)
+mine.refresh_all()
+
+assert line.r == 0.09
+```
+
+Both keep what `refresh()` keeps: objects stay the same Python objects,
+uncommitted edits survive and are rebased onto the new store value, and
+objects pending creation or deletion are skipped.
+
+### Asking first
+
+`refresh_all()` costs a reload however little changed. When the data changes
+rarely, ask the store first. `repo.change_token()` fingerprints it with one
+aggregate query, and `repo.changed_since(token)` says whether it differs now.
+Neither loads anything:
+
+```python
+token = mine.change_token()
+assert not mine.changed_since(token)
+
+write(0.11)
+assert mine.changed_since(token)
+```
+
+`repo.refresh_if_changed(token)` combines the two: one probe when nothing
+changed, the probe plus one reload when something did. Keep the token it
+returns and pass it next time, which makes a polling loop:
+
+```python
+token = mine.refresh_if_changed(token)
+
+assert line.r == 0.11
+assert not mine.changed_since(token)
+assert mine.refresh_if_changed(token) == token  # nothing to do
+```
+
+Pass a class to `change_token(L.ACLineSegment)` to fingerprint only the
+instances of that class, so a busy part of the model does not trigger a reload
+for a quiet one. The scope is stored in the token. It decides *whether* to
+reload; `refresh_if_changed` still reloads everything that is loaded.
+
+The probe is a **heuristic**. It counts the statements and totals the length
+and numeric value of what they hold, plus a checksum of each value's digest. A
+difference proves the data changed. No difference means it almost certainly
+did not, but an edit that leaves all of those unchanged goes unseen. The probe
+scans the triples, so on a very large store, scope it or probe less often.
+Probes are recorded under their own query kind, `by_kind["probe"]`.
+
 ## Objects deleted in the store
 
 If a refetch finds nothing left of an object, the object is evicted from the
@@ -322,6 +423,10 @@ is not supported yet.
 
 - **Expiry is lazy.** Nothing refreshes in the background: a value is checked
   when it is read. An object you never read again costs nothing.
+- **Another repository's commits are not pushed to you.** They are seen when
+  values expire, or when you ask: `fresh=True`, `refresh_all()` or
+  `refresh_if_changed()`. See
+  [Seeing another repository's commits](#seeing-another-repositorys-commits).
 - **One thread per repository.** Nothing is locked.
 - **The schema never expires.** Class hierarchies, domains and ranges are
   still cached for good. Call `invalidate_caches(ontology=True)` if another

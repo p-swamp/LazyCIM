@@ -200,6 +200,21 @@ assert work.queries < 20
 
 → [Performance](performance.md)
 
+## Seeing another writer's changes
+
+The objects behind a frame are cached per repository, so a frame built twice
+shows the same values even if another repository committed in between. Pass
+`fresh=True` to read everything the projection touches from the store again:
+
+```python
+frame = repo.query(L.ACLineSegments).to_dataframe(fresh=True, name=F.name)
+```
+
+It costs one batch per level of the paths, not per row. `fresh` is an option,
+so a column cannot be called `fresh`.
+
+→ [Seeing another repository's commits](caching.md#seeing-another-repositorys-commits)
+
 ## Empty results
 
 A query that matches nothing gives an empty frame with your columns intact:

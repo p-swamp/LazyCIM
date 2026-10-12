@@ -2,7 +2,11 @@
 
 A `CachePolicy` gives each loaded field a time to live; `ProfileIndex` tells
 profile rules which CGMES profile declares a predicate. For the narrative, see
-[Live data and cache expiry](../guide/caching.md).
+[Live data and cache expiry](../guide/caching.md). To see another repository's
+commits, use `fresh=True` on a query, `repo.refresh_all()`, or the
+`repo.change_token()` probe with `repo.refresh_if_changed()`; they are
+documented on [`CIMRepository`](repository.md) and
+[`ChangeToken`](changes.md).
 
 ```python
 from lazycim import CachePolicy, CIMField, L
