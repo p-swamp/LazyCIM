@@ -18,6 +18,7 @@ from lazycim.expressions import F
 from lazycim.extensions import CollectionContext
 from lazycim.lazy import CIMClass, CIMField, LazyGraphClasses, LazyList, LazyObject
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
+from lazycim.probe import ChangeToken
 from lazycim.query import CIMQuery
 from lazycim.repository import CIMRepository
 
@@ -100,6 +101,7 @@ __all__ = [
     "CIMRepository",
     "CachePolicy",
     "ChangeStatus",
+    "ChangeToken",
     "CollectionContext",
     "DynamicCIMObject",
     "DynamicModelFactory",

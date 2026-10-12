@@ -23,8 +23,18 @@ from dataclasses import dataclass, field, fields, replace
 #: ``plan``       executing a compiled :class:`~lazycim.query.CIMQuery`
 #: ``catalog``    discovering the predicate names available in a namespace
 #: ``lookup``     resolving an identifier, such as mRID to URI
+#: ``probe``      fingerprinting the store to see whether it changed
 #: ``other``      anything not yet attributed
-QUERY_KINDS = ("ontology", "instance", "refresh", "plan", "catalog", "lookup", "other")
+QUERY_KINDS = (
+    "ontology",
+    "instance",
+    "refresh",
+    "plan",
+    "catalog",
+    "lookup",
+    "probe",
+    "other",
+)
 
 #: Counters shown by ``repr`` only when non-zero, under these names.
 _CACHE_COUNTERS = {

@@ -47,6 +47,7 @@ from lazycim.lazy import (
     _RepoBoundClasses,
 )
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
+from lazycim.probe import ChangeToken, probe_query
 from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
 from lazycim.sparql import values_block
@@ -262,23 +263,39 @@ class CIMRepository:
             self._load([uri])
         return self.object_cache[uri]
 
-    def from_uris(self, uris: Iterable[str]) -> list[DynamicCIMObject]:
+    def from_uris(
+        self, uris: Iterable[str], *, fresh: bool = False
+    ) -> list[DynamicCIMObject]:
         """Fetch many CIM objects at once, in the order requested.
 
         Costs a bounded number of queries rather than a multiple of the number
         of objects; see :meth:`prefetch`.
+
+        Parameters
+        ----------
+        uris : Iterable[str]
+            The resources to fetch.
+        fresh : bool
+            Read every one from the store, including those already cached.
         """
         requested = list(uris)
-        self.prefetch(requested)
+        self.prefetch(requested, fresh=fresh)
         return [self.from_uri(uri) for uri in requested]
 
-    def prefetch(self, uris: Iterable[str]) -> None:
+    def prefetch(self, uris: Iterable[str], *, fresh: bool = False) -> None:
         """Load every resource in `uris` that is missing or expired, in bounded queries.
 
         Missing resources are loaded; cached ones whose fields expired under
         the :attr:`cache_policy` are refreshed in place, in the same batch.
         A cached object is never replaced -- a caller may still hold it, with
         pending edits on it -- so the call is idempotent.
+
+        Parameters
+        ----------
+        uris : Iterable[str]
+            The resources to load.
+        fresh : bool
+            Treat every cached resource as expired, whatever its policy says.
         """
         missing: list[str] = []
         expired: list[DynamicCIMObject] = []
@@ -292,6 +309,11 @@ class CIMRepository:
             cached = self.object_cache.get(uri)
             if cached is None:
                 missing.append(uri)
+            elif fresh:
+                # Same exemptions as a refresh(): pending work is not the
+                # store's to overwrite.
+                if uri not in self._created and uri not in self._deleted:
+                    expired.append(cached)
             elif self._expiry.is_stale(cached, now):
                 expired.append(cached)
 
@@ -310,9 +332,18 @@ class CIMRepository:
     # Refreshing
     # ======================================================
 
-    # ======================================================
-    # Refreshing
-    # ======================================================
+    def refresh_all(self) -> None:
+        """Reload every loaded object from the store, in place, in one batch.
+
+        The answer to another repository having committed: whatever this one
+        holds is read again, and anything still referencing those objects sees
+        the new values. Pending edits, created and deleted objects are treated
+        as in :meth:`refresh`.
+
+        The ontology catalogs are not touched, so a schema edited elsewhere
+        still needs ``invalidate_caches(ontology=True)``.
+        """
+        self._refresh_objects(self.object_cache.values())
 
     def refresh(self, *targets: Any) -> None:
         """Reload objects from the store and update them in place, in one batch.
@@ -756,6 +787,107 @@ class CIMRepository:
             root_namespace=self._normalize_namespace(namespace)
             or self.default_namespace,
         )
+
+    # ======================================================
+    # Change detection
+    # ======================================================
+
+    def change_token(self, scope: CIMClass | None = None) -> ChangeToken:
+        """Fingerprint the store, to later learn whether it changed.
+
+        There is no change feed, so this runs one aggregate query over the
+        triples and costs a scan of them: cheap beside reloading every object,
+        not free on a very large store. Limit it with `scope` when only one
+        class matters.
+
+        The fingerprint is a heuristic. A difference proves the data changed; no
+        difference means it almost certainly did not, but an edit that leaves
+        the triple count, the total length and numeric sum of the values, and
+        their digests' checksum all unchanged would go unseen.
+
+        Parameters
+        ----------
+        scope : CIMClass | None
+            Cover only the instances of this class, as ``repo.query`` would
+            match them. ``None`` covers every triple.
+
+        Returns
+        -------
+        ChangeToken
+            Opaque; compare it with :meth:`changed_since`.
+        """
+        if scope is None:
+            return self._probe(None)
+        if not isinstance(scope, CIMClass):
+            raise TypeError("change_token() expects a CIM class token from L.")
+        namespace = self.default_namespace
+        return self._probe((scope.class_name, namespace or ""))
+
+    def changed_since(self, token: ChangeToken) -> bool:
+        """Whether the store differs from when `token` was taken.
+
+        Probes the same scope the token covers. Loads and refreshes nothing, so
+        what to do about a change, such as :meth:`refresh_all`, is up to the
+        caller.
+
+        Parameters
+        ----------
+        token : ChangeToken
+            From :meth:`change_token`.
+        """
+        return self._probe_since(token, "changed_since") != token
+
+    def refresh_if_changed(self, token: ChangeToken) -> ChangeToken:
+        """Reload every loaded object, but only if the store changed since `token`.
+
+        The polling form of :meth:`refresh_all`: one probe when nothing changed,
+        the probe plus one reload batch when something did. Keep the returned
+        token and pass it to the next call::
+
+            token = repo.change_token()
+            while True:
+                token = repo.refresh_if_changed(token)
+
+        The token returned is the one probed *before* reloading, so a write
+        landing during the reload is noticed by the next call rather than lost.
+
+        Parameters
+        ----------
+        token : ChangeToken
+            From :meth:`change_token`, or a previous call to this method. A
+            scoped token only decides *whether* to reload; everything loaded
+            is reloaded, as with :meth:`refresh_all`.
+
+        Returns
+        -------
+        ChangeToken
+            `token` itself when nothing changed, else the new fingerprint.
+        """
+        current = self._probe_since(token, "refresh_if_changed")
+        if current == token:
+            return token
+        self.refresh_all()
+        return current
+
+    def _probe_since(self, token: ChangeToken, caller: str) -> ChangeToken:
+        """Probe the scope `token` covers, after checking it is a token."""
+        if not isinstance(token, ChangeToken):
+            raise TypeError(f"{caller}() expects a ChangeToken, got {token!r}")
+        return self._probe(token.scope)
+
+    def _probe(self, scope: tuple[str, str] | None) -> ChangeToken:
+        """Run the fingerprint query for `scope` and wrap its one row."""
+        if scope is None:
+            sparql = probe_query()
+        else:
+            class_name, namespace = scope
+            plan = CIMQuery(
+                self, root_class=class_name, root_namespace=namespace or None
+            )._compile_plan()
+            sparql = probe_query(plan.patterns, plan.result_variable)
+        # An aggregate without GROUP BY always yields exactly one row.
+        (row,) = self._query(sparql, kind="probe")
+        return ChangeToken.from_row(scope, row)
 
     # ======================================================
     # Object creation and change tracking

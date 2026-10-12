@@ -333,6 +333,76 @@ def test_refresh_counts_what_it_reloaded(repo):
 
 
 # ======================================================
+# Refreshing everything
+# ======================================================
+
+
+def test_refresh_all_rereads_every_loaded_object(repo, store):
+    line = repo.from_uri(LINE_URI)
+    terminal = repo.from_uri(TERM_1_URI)
+    set_literal(store, LINE_URI, f"{CIM}Conductor.r", 0.07)
+    set_literal(store, TERM_1_URI, f"{CIM}IdentifiedObject.name", "RENAMED")
+
+    repo.refresh_all()
+
+    assert line.r == 0.07
+    assert terminal.name == "RENAMED"
+    assert repo.from_uri(LINE_URI) is line
+
+
+def test_refresh_all_costs_one_batch_whatever_keys_the_cache_holds(repo):
+    # Loaded objects are cached under their URI and their mRID.
+    repo.from_mRID(LINE_MRID)
+    repo.from_uris([TERM_1_URI, TERM_2_URI, CN_1_URI])
+
+    with repo.measure() as work:
+        repo.refresh_all()
+
+    assert work.queries == 2
+    assert work.by_kind["refresh"] == 2
+    assert work.objects_refreshed == 4
+
+
+def test_refresh_all_with_nothing_loaded_costs_nothing(repo):
+    with repo.measure() as work:
+        repo.refresh_all()
+
+    assert work.queries == 0
+
+
+def test_refresh_all_keeps_pending_edits(repo, store):
+    line = repo.from_uri(LINE_URI)
+    line.r = 0.99
+    set_literal(store, LINE_URI, f"{CIM}Conductor.r", 0.07)
+
+    repo.refresh_all()
+
+    assert line.r == 0.99
+    assert repo.status().modified
+
+
+def test_refresh_all_skips_created_objects(repo):
+    created = repo.L.ACLineSegment(name="NEW LINE")
+    repo.from_uri(LINE_URI)
+
+    with repo.measure() as work:
+        repo.refresh_all()
+
+    assert work.objects_refreshed == 1
+    assert created.name == "NEW LINE"
+
+
+def test_refresh_all_evicts_objects_the_store_dropped(repo, store):
+    line = repo.from_uri(LINE_URI)
+    delete_line(store)
+
+    repo.refresh_all()
+
+    with pytest.raises(ObjectDeletedError):
+        _ = line.r
+
+
+# ======================================================
 # Deleted in the store
 # ======================================================
 

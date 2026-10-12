@@ -2,4 +2,6 @@
 
 ::: lazycim.changes.ChangeStatus
 
+::: lazycim.probe.ChangeToken
+
 ::: lazycim.stats.QueryStats
