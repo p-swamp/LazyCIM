@@ -47,6 +47,9 @@ trips a line and plots the response.
 `examples/A small grid in TOPS.ipynb` starts from nothing instead: it creates a three-bus grid
 in an empty repository, simulates it, then edits the graph and simulates again.
 
+`examples/Breakers, governors and PLLs in TOPS.ipynb` keeps the breakers with `switches_as_branches`,
+trips one live, then adds a governor to the graph and a PLL to every bus.
+
 ## Options
 
 Pass them to `get_exporter`, after the repository.
