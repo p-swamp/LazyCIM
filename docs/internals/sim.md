@@ -1,0 +1,101 @@
+# Simulator exporters
+
+`lazycim.sim` turns a `CIMRepository` into the model a simulator expects, as a
+plain dict with no simulator dependency. This page records the target format
+and the design constraints. The first target is
+[TOPS](https://github.com/hallvar-h/TOPS) (dynamic RMS).
+
+## TOPS model format
+
+A TOPS model is a dict. Every component table is a list of rows whose first row
+holds the column names. Generators, governors, AVRs and PSSs are grouped by
+model name (`GEN`, `TGOV1`, `SEXS`, `STAB1`). Reference models:
+`src/tops/ps_models/ieee39.py` and `n44.py` (a Nordic44 model) in the TOPS repo.
+
+```text
+base_mva, f, slack_bus                       scalars
+buses         name, V_n [kV] (+ Area, V_0 in n44)
+lines         name, from_bus, to_bus, length, V_n, unit ('pf' or 'pu'), R, X, B
+              (n44 also has S_n)
+transformers  name, from_bus, to_bus, S_n, V_n_from, V_n_to, N_par, R, X,
+              ratio_from, ratio_to   (n44: R, X, ratio)
+loads         name, bus, P, Q, model ('Z', ...)          [MW, Mvar]
+shunts        name, bus, V_n, Q, model                   (n44: no V_n)
+generators    {'GEN': name, bus, S_n, V_n, PF_n, P, V, N_par, H, D,
+               X_d, X_q, X_d_t, X_q_t, X_d_st, X_q_st,
+               T_d0_t, T_q0_t, T_d0_st, T_q0_st}
+gov / avr / pss  {model: name, gen, <model parameters>}  gen = generator name
+```
+
+## What the demo grids provide
+
+Counts from the pinned demo corpora:
+
+| Class | Svedala | Nordic44 |
+|---|---|---|
+| ConnectivityNode | 1193 | 89 |
+| Breaker / Disconnector | 439 / 1031 | 29 / 26 |
+| ACLineSegment | 97 | 68 |
+| PowerTransformer | 53 | 12 |
+| SynchronousMachine | 39 | 80 |
+| ConformLoad | 73 | 35 |
+| LinearShuntCompensator | 45 | 8 |
+| SvVoltage | 118 | 60 |
+| Dynamics classes (`SynchronousMachineTimeConstantReactance`, governors) | 0 | 0 |
+
+Consequences:
+
+- Neither grid carries dynamics data, so machine, governor, AVR and PSS
+  parameters come from the exporter's `defaults`. CIM dynamics data, when
+  present, overrides them.
+- Svedala is node-breaker, so buses are computed by merging ConnectivityNodes
+  through closed switches rather than read from the TP profile.
+
+## Dynamics for the Nordic44 demo
+
+`load_nordic44(create_dynamic=True)` loads the CGMES Dynamics profile and gives
+every synchronous machine a `SynchronousMachineTimeConstantReactance`. The
+parameters come from the Nordic44 model in TOPS (18 distinct generator sets,
+per unit on the machine base): each CIM machine takes the set whose `S_n` is
+nearest its `ratedS`, the first listed when two are equally near. TOPS names
+machines by bus number, which the CIM model does not carry, so names cannot be
+matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
+
+| TOPS | CIM attribute |
+|---|---|
+| `H`, `D` | `inertia`, `damping` |
+| `X_d`, `X_d_t`, `X_d_st` | `xDirectSync`, `xDirectTrans`, `xDirectSubtrans` |
+| `X_q`, `X_q_t`, `X_q_st` | `xQuadSync`, `xQuadTrans`, `xQuadSubtrans` |
+| `T_d0_t`, `T_d0_st` | `tpdo`, `tppdo` |
+| `T_q0_t`, `T_q0_st` | `tpqo`, `tppqo` |
+
+## How the TOPS tables are filled
+
+- **Buses.** `connectivity_buses` merges ConnectivityNodes through closed
+  switches and through lines with no impedance, which TOPS cannot take as a
+  branch. A bus is named after its smallest node mRID's name, with a short mRID
+  suffix when two buses share a name. Its `V_n` is the nominal voltage of the
+  node's container.
+- **Lines.** Unit `Ohm`: `r` and `x` in ohm, `bch` in siemens, over the whole
+  line. CIM `length` is not used; Nordic44 carries 0.
+- **Transformers.** `R` and `X` are per unit on the first winding's `ratedU`
+  and `ratedS`, the second winding referred across. The ratio is
+  `(U2 / Vn_to) / (U1 / Vn_from)` where `U` is the winding's rated voltage moved
+  by the tap changer, `neutralU * (1 + (step - neutralStep) * increment / 100)`,
+  and `Vn` is the nominal voltage of the bus. It goes in `ratio_from`.
+- **Loads.** `p` and `q` as the graph has them, in MW and Mvar.
+- **Shunts.** `Q = b * sections * V_n^2` in Mvar; positive is capacitive.
+- **Generators.** CIM `p` is negative when generating, so `P = -p`. `V` is the
+  `RegulatingControl.targetValue` over the bus voltage. The dynamics are the
+  `SynchronousMachineTimeConstantReactance` of the machine over the `defaults`.
+- **Slack.** The bus of the in-service machine with the largest `ratedS`.
+
+## Checked against
+
+The Nordic44 model with `create_dynamic=True` runs in TOPS: the initial state is
+an equilibrium, an undisturbed simulation stays there, and a line trip is
+survived (`tests/integration/test_sim_tops.py`). Voltages of the power flow
+match the state variables of the model exactly on the buses with a machine and
+within 3% on the others. Ignoring the tap changers makes that 4.3%, and
+reversing them 6%, so the tap handling is right and what is left comes from the
+source data.

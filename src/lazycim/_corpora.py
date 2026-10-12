@@ -136,8 +136,8 @@ CGMES_REF = "f256fdb119b57737d086db47425285c248d8ca1e"
 CGMES_PATH = "CGMES/RDFS"
 CGMES_LICENSE = "Apache-2.0"
 
-#: The profiles the test suite runs against. The Dynamics profile is 2.3 MB and
-#: irrelevant, so it is skipped.
+#: The profiles the test suite runs against. The Dynamics profile is 2.3 MB, so
+#: it is skipped unless asked for: see :data:`CGMES_DYNAMICS_FILE`.
 CGMES_FILES = (
     "61970-600-2_Equipment-AP-Voc-RDFS2020.rdf",
     "61970-600-2_EquipmentBoundary-AP-Voc-RDFS2020.rdf",
@@ -155,6 +155,9 @@ CGMES_DEMO_FILES = (
     *CGMES_FILES,
     "61970-600-2_Operation-AP-Voc-RDFS2020.rdf",
 )
+
+#: The Dynamics profile, for the demo models that create machine dynamics.
+CGMES_DYNAMICS_FILE = "61970-600-2_Dynamics-AP-Voc-RDFS2020.rdf"
 
 #: ENTSO-E CGMES SHACL constraint shapes, from the same Apache-2.0 repository.
 #: These are the stable ``CGMES/SHACL`` shapes; the ``RDFS_Beta_501_Ed2_CD``

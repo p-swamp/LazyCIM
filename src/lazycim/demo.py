@@ -57,8 +57,9 @@ from typing import TYPE_CHECKING, Any
 
 from rdflib import Graph, Literal, URIRef
 
-from lazycim import _corpora
+from lazycim import F, L, _corpora
 from lazycim._corpora import CorpusUnavailable
+from lazycim._nordic44_dynamics import machine_dynamics
 from lazycim.backends.memory import InMemoryGraphBackend
 from lazycim.constants import RDF_TYPE, RDFS_DOMAIN, RDFS_RANGE, RDFS_SUBCLASS_OF
 from lazycim.repository import CIMRepository
@@ -71,6 +72,7 @@ __all__ = [
     "CIM_NC",
     "NC",
     "CorpusUnavailable",
+    "add_nordic44_dynamics",
     "cache_dir",
     "cgmes_profile_files",
     "describe",
@@ -148,19 +150,29 @@ def microgrid_files() -> list[Path]:
     return _with_hint(_corpora.microgrid_files)
 
 
-def cgmes_profile_files() -> list[Path]:
+def cgmes_profile_files(*, dynamics: bool = False) -> list[Path]:
     """The ENTSO-E CGMES RDFS profiles the demo model uses.
 
     This is a wider set than the test suite runs against: it adds the Operation
     profile, so the Measurement classes have a schema and can be created even
     though Nordic44 carries no measurement data.
 
+    Parameters
+    ----------
+    dynamics : bool
+        Also fetch the Dynamics profile (2.3 MB), so machine dynamics have a
+        schema and can be created.
+
     Raises
     ------
     CorpusUnavailable
         When the files are neither cached nor downloadable.
     """
-    return _with_hint(_corpora.cgmes_rdfs_files, files=_corpora.CGMES_DEMO_FILES)
+    files = _corpora.CGMES_DEMO_FILES
+    if dynamics:
+        files = (*files, _corpora.CGMES_DYNAMICS_FILE)
+
+    return _with_hint(_corpora.cgmes_rdfs_files, files=files)
 
 
 def svedala_files() -> list[Path]:
@@ -212,17 +224,17 @@ def _with_hint(function, **kwargs):
 
 
 @cache
-def _parse_nordic44(ontology: bool) -> Graph:
+def _parse_nordic44(ontology: bool, dynamics: bool) -> Graph:
     backend = InMemoryGraphBackend("nordic44")
     backend.load(*nordic44_files(), format="xml")
 
     if ontology:
-        backend.load(*cgmes_profile_files(), format="xml")
+        backend.load(*cgmes_profile_files(dynamics=dynamics), format="xml")
 
     return backend.graph
 
 
-def nordic44_graph(ontology: bool = True) -> Graph:
+def nordic44_graph(ontology: bool = True, dynamics: bool = False) -> Graph:
     """The parsed Nordic44 graph, with the CGMES profiles merged in.
 
     Memoised, because parsing the corpus costs a couple of seconds and every
@@ -235,15 +247,17 @@ def nordic44_graph(ontology: bool = True) -> Graph:
         Whether to merge the CGMES RDFS profiles in. Without them LazyCIM falls
         back to inferring a schema from the instance data, which loses typed
         fields and the ability to create objects.
+    dynamics : bool
+        Whether the profiles include the Dynamics one. Needs ``ontology``.
 
     Notes
     -----
-    The cache sits on a private function taking one positional argument, rather
+    The cache sits on a private function taking positional arguments, rather
     than on this one. ``lru_cache`` keys on the shape of the call, so
     ``nordic44_graph()``, ``(True)`` and ``(ontology=True)`` would otherwise be
     three keys, and the corpus would be parsed once for each.
     """
-    return _parse_nordic44(bool(ontology))
+    return _parse_nordic44(bool(ontology), bool(dynamics))
 
 
 nordic44_graph.cache_clear = _parse_nordic44.cache_clear
@@ -254,6 +268,7 @@ def nordic44_backend(
     *,
     ontology: bool = True,
     fresh: bool = True,
+    dynamics: bool = False,
 ) -> InMemoryGraphBackend:
     """A backend over the Nordic44 demo model.
 
@@ -264,8 +279,10 @@ def nordic44_backend(
     fresh : bool
         Copy the memoised graph, so writes cannot leak into another caller's
         model. ``False`` shares it, which is faster but only safe for reading.
+    dynamics : bool
+        Whether the profiles include the Dynamics one. Needs ``ontology``.
     """
-    return _backend_over("nordic44", nordic44_graph(ontology), fresh=fresh)
+    return _backend_over("nordic44", nordic44_graph(ontology, dynamics), fresh=fresh)
 
 
 def _backend_over(name: str, source: Graph, *, fresh: bool) -> InMemoryGraphBackend:
@@ -285,6 +302,7 @@ def load_nordic44(
     *,
     ontology: bool = True,
     fresh: bool = True,
+    create_dynamic: bool = False,
     **repository_kwargs: Any,
 ) -> CIMRepository:
     """A repository over the Nordic44 demo model, ready to query.
@@ -296,6 +314,11 @@ def load_nordic44(
     fresh : bool
         Give this repository its own copy of the graph, so edits stay local to
         it. Leave it on unless you are only reading and want the speed.
+    create_dynamic : bool
+        Give every synchronous machine a ``SynchronousMachineTimeConstantReactance``
+        taken from the Nordic44 model in TOPS (github.com/hallvar-h/TOPS, MIT):
+        the parameters of the TOPS machine with the nearest rated power. The
+        model carries no dynamics of its own. Needs ``ontology`` and ``fresh``.
     **repository_kwargs : Any
         Passed to :class:`~lazycim.repository.CIMRepository`, for example
         ``batch_size``.
@@ -310,6 +333,9 @@ def load_nordic44(
     CorpusUnavailable
         When the corpus is neither cached nor downloadable. The message names
         the command that fills the cache.
+    ValueError
+        When ``create_dynamic`` is combined with ``ontology=False`` or
+        ``fresh=False``.
 
     Examples
     --------
@@ -317,10 +343,49 @@ def load_nordic44(
     >>> repo.query(L.ACLineSegments).count()            # doctest: +SKIP
     68
     """
-    repository_kwargs.setdefault("default_namespace", CIM100)
-    backend = nordic44_backend(ontology=ontology, fresh=fresh)
+    if create_dynamic and not ontology:
+        raise ValueError("create_dynamic needs the CGMES profiles: ontology=True")
+    if create_dynamic and not fresh:
+        raise ValueError("create_dynamic writes to the graph, so it needs fresh=True")
 
-    return CIMRepository(backend, **repository_kwargs)
+    repository_kwargs.setdefault("default_namespace", CIM100)
+    backend = nordic44_backend(ontology=ontology, fresh=fresh, dynamics=create_dynamic)
+    repo = CIMRepository(backend, **repository_kwargs)
+
+    if create_dynamic:
+        add_nordic44_dynamics(repo)
+
+    return repo
+
+
+def add_nordic44_dynamics(repo: CIMRepository) -> int:
+    """Give every synchronous machine without one a ``SynchronousMachineTimeConstantReactance``.
+
+    The parameters are those of the Nordic44 model in TOPS with the nearest
+    rated power; see ``load_nordic44(create_dynamic=True)``, which calls this.
+    The repository needs the Dynamics profile in its ontology, which is
+    ``cgmes_profile_files(dynamics=True)``. The result is committed.
+
+    Returns
+    -------
+    int
+        How many were added.
+    """
+    have = set(
+        repo.query(L.SynchronousMachineTimeConstantReactances)
+        .to_dataframe(machine=F.SynchronousMachine.mRID)
+        .get("machine", ())
+    )
+    added = 0
+    for machine in repo.query(L.SynchronousMachines).all():
+        if machine.mRID not in have:
+            repo.L.SynchronousMachineTimeConstantReactance(
+                SynchronousMachine=machine, **machine_dynamics(float(machine.ratedS))
+            )
+            added += 1
+    repo.commit()
+
+    return added
 
 
 # ======================================================

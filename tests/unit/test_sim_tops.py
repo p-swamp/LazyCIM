@@ -1,0 +1,260 @@
+"""The TOPS exporter on the three-bus grid of ``tests/fixtures/sim_grid.py``."""
+
+import pytest
+
+from lazycim.sim import SimExportError, get_exporter
+from lazycim.sim.tops import TopsExporter
+
+from ..fixtures.sim_grid import tiny_grid
+
+
+@pytest.fixture
+def sim():
+    return get_exporter("tops", tiny_grid()).build()
+
+
+def _rows(table):
+    """A TOPS table as a list of ``{column: value}`` dicts."""
+    header, *rows = table
+    return [dict(zip(header, row, strict=True)) for row in rows]
+
+
+def test_tops_is_registered():
+    assert isinstance(get_exporter("tops", tiny_grid()), TopsExporter)
+
+
+def test_the_system_scalars_are_options_with_the_slack_at_the_largest_machine(sim):
+    assert sim.model["base_mva"] == 1000
+    assert sim.model["f"] == 50
+    assert sim.model["slack_bus"] == "A1"
+
+
+def test_the_scalars_can_be_set():
+    sim = get_exporter("tops", tiny_grid(), base_mva=100, f=60, slack_bus="C").build()
+
+    assert (sim.model["base_mva"], sim.model["f"], sim.model["slack_bus"]) == (
+        100,
+        60,
+        "C",
+    )
+
+
+def test_buses_are_the_nodes_merged_through_closed_switches(sim):
+    assert sim.model["buses"] == [["name", "V_n"], ["A1", 400], ["B", 400], ["C", 132]]
+    assert sim.ids["buses"] == {"A1": "CN-A1", "B": "CN-B", "C": "CN-C"}
+
+
+def test_a_line_is_in_ohm_between_the_buses_of_its_terminals(sim):
+    assert sim.model["lines"] == [
+        ["name", "from_bus", "to_bus", "unit", "R", "X", "B"],
+        ["L1", "A1", "B", "Ohm", 1.6, 16.0, 0.0001],
+    ]
+    assert sim.ids["lines"] == {"L1": "L1"}
+
+
+def test_a_transformer_is_per_unit_on_its_first_winding(sim):
+    (row,) = _rows(sim.model["transformers"])
+
+    assert row == {
+        "name": "T1",
+        "from_bus": "B",
+        "to_bus": "C",
+        "S_n": 300.0,
+        "V_n_from": 400,
+        "V_n_to": 132,
+        "N_par": 1,
+        "R": pytest.approx(0.4 * 300 / 400**2),
+        "X": pytest.approx(24 * 300 / 400**2),
+        "ratio_from": pytest.approx(1.0125),
+        "ratio_to": 1,
+    }
+    assert sim.ids["transformers"] == {"T1": "T1"}
+
+
+def test_without_a_tap_changer_the_ratio_follows_the_rated_voltages():
+    repo = tiny_grid()
+    tap = repo.from_mRID("T1-TAP")
+    repo.delete(tap)
+    repo.commit()
+
+    (row,) = _rows(get_exporter("tops", repo).build().model["transformers"])
+
+    assert row["ratio_from"] == pytest.approx(1.0)
+
+
+# ======================================================
+# Loads and shunts
+# ======================================================
+
+
+def test_a_load_is_its_consumption_at_its_bus(sim):
+    assert sim.model["loads"] == [
+        ["name", "bus", "P", "Q", "model"],
+        ["LD1", "C", 50.0, 10.0, "Z"],
+    ]
+    assert sim.ids["loads"] == {"LD1": "LD1"}
+
+
+def test_the_load_model_is_an_option():
+    sim = get_exporter("tops", tiny_grid(), load_model="P").build()
+
+    assert sim.model["loads"][1][-1] == "P"
+
+
+def test_a_shunt_is_its_susceptance_in_mvar_at_nominal_voltage(sim):
+    assert sim.model["shunts"] == [
+        ["name", "bus", "V_n", "Q", "model"],
+        ["SH1", "B", 400, pytest.approx(0.001 * 2 * 400**2), "Z"],
+    ]
+    assert sim.ids["shunts"] == {"SH1": "SH1"}
+
+
+# ======================================================
+# Generators
+# ======================================================
+
+GEN_HEADER = [
+    "name",
+    "bus",
+    "S_n",
+    "V_n",
+    "P",
+    "V",
+    "H",
+    "D",
+    "X_d",
+    "X_q",
+    "X_d_t",
+    "X_q_t",
+    "X_d_st",
+    "X_q_st",
+    "T_d0_t",
+    "T_q0_t",
+    "T_d0_st",
+    "T_q0_st",
+]
+DEFAULTS = dict(
+    zip(
+        GEN_HEADER[6:],
+        [5.0, 0.0, 2.0, 1.9, 0.4, 0.8, 0.3, 0.3, 7.0, 0.7, 0.05, 0.035],
+        strict=True,
+    )
+)
+
+
+def test_a_machine_generates_what_the_graph_dispatches_at_its_voltage_target(sim):
+    (row,) = sim.model["generators"]["GEN"][1:]
+
+    assert sim.model["generators"]["GEN"][0] == GEN_HEADER
+    assert row[:6] == ["G1", "A1", 500.0, 400, 300.0, pytest.approx(404 / 400)]
+    assert sim.ids["generators"] == {"G1": "G1"}
+
+
+def test_the_dynamics_of_a_machine_come_from_the_graph(sim):
+    (row,) = sim.model["generators"]["GEN"][1:]
+
+    assert row[6:] == [4.5, 0.0, 1.8, 1.7, 0.3, 0.55, 0.2, 0.25, 8.0, 0.4, 0.03, 0.05]
+
+
+def test_defaults_give_dynamics_to_a_machine_that_has_none():
+    sim = get_exporter(
+        "tops", tiny_grid(with_dynamics=False), defaults=DEFAULTS
+    ).build()
+
+    (row,) = sim.model["generators"]["GEN"][1:]
+    assert row[6:] == list(DEFAULTS.values())
+
+
+def test_the_graph_wins_over_the_defaults():
+    sim = get_exporter("tops", tiny_grid(), defaults={**DEFAULTS, "H": 99.0}).build()
+
+    (row,) = sim.model["generators"]["GEN"][1:]
+    assert row[6] == 4.5
+
+
+def test_defaults_can_depend_on_the_machine():
+    seen = []
+
+    def defaults(name):
+        seen.append(name)
+        return DEFAULTS
+
+    get_exporter("tops", tiny_grid(with_dynamics=False), defaults=defaults).build()
+
+    assert seen == ["G1"]
+
+
+def test_a_machine_with_no_dynamics_and_no_defaults_is_an_error():
+    exporter = get_exporter("tops", tiny_grid(with_dynamics=False))
+
+    with pytest.raises(SimExportError) as error:
+        exporter.build()
+
+    assert error.value.problems == [
+        (
+            "G1",
+            "has no value for " + ", ".join(GEN_HEADER[6:]) + "; "
+            "add dynamics to the graph or pass defaults",
+        )
+    ]
+
+
+def test_a_machine_with_no_voltage_target_is_an_error():
+    repo = tiny_grid()
+    repo.delete(repo.from_mRID("RC-G1"))
+    repo.commit()
+
+    with pytest.raises(SimExportError) as error:
+        get_exporter("tops", repo).build()
+
+    assert error.value.problems == [("G1", "has no voltage target to regulate to")]
+
+
+def test_a_model_with_no_machine_needs_a_slack_bus():
+    repo = tiny_grid()
+    repo.delete(repo.from_mRID("T-G1-1"))
+    repo.delete(repo.from_mRID("G1"))
+    repo.commit()
+
+    with pytest.raises(SimExportError) as error:
+        get_exporter("tops", repo).build()
+
+    assert error.value.problems == [
+        ("slack_bus", "no machine to take it from; pass one")
+    ]
+    assert get_exporter("tops", repo, slack_bus="B").build().model["slack_bus"] == "B"
+
+
+def test_equipment_with_a_disconnected_terminal_is_left_out():
+    sim = get_exporter("tops", tiny_grid(line_connected=False)).build()
+
+    assert sim.model["lines"] == [["name", "from_bus", "to_bus", "unit", "R", "X", "B"]]
+    assert sim.ids["lines"] == {}
+
+
+def test_a_line_must_have_two_terminals():
+    repo = tiny_grid()
+    repo.delete(repo.from_mRID("T-L1-2"))
+    repo.commit()
+
+    with pytest.raises(SimExportError) as error:
+        get_exporter("tops", repo).build()
+
+    assert error.value.problems == [("L1", "has 1 terminals, expected 2")]
+
+
+def test_a_line_with_no_impedance_is_absorbed_into_its_bus():
+    sim = get_exporter("tops", tiny_grid(line_z=(0.0, 0.0))).build()
+
+    assert [row[0] for row in sim.model["buses"][1:]] == ["A1", "C"]
+    assert sim.model["lines"] == [["name", "from_bus", "to_bus", "unit", "R", "X", "B"]]
+    assert sim.model["transformers"][1][1] == "A1"
+
+
+def test_a_line_with_impedance_cannot_join_a_bus_to_itself():
+    repo = tiny_grid(line_ends=("CN-A1", "CN-A2"))
+
+    with pytest.raises(SimExportError) as error:
+        get_exporter("tops", repo).build()
+
+    assert error.value.problems == [("L1", "joins a bus to itself")]

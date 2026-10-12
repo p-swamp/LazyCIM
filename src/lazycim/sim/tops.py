@@ -1,0 +1,356 @@
+"""The model dict of TOPS, the Tiny Open Power System Simulator.
+
+TOPS (github.com/hallvar-h/TOPS) reads a dict of tables, each a list of rows
+under a header row. This module fills it from the graph; the format is
+described in the Simulator exporters page of the docs.
+
+Options
+-------
+base_mva : float
+    The system base, MVA. Default 1000.
+f : float
+    The nominal frequency, Hz. Default 50.
+slack_bus : str | None
+    The bus name to use as angle reference. Default: the bus of the in-service
+    machine with the largest rated power.
+load_model : str
+    The TOPS model of every load, constant impedance ``"Z"`` by default.
+defaults : dict[str, float] | Callable[[str], dict[str, float]] | None
+    Dynamic parameters for machines the graph has none for, by TOPS column
+    (``H``, ``X_d``, ...), or a function of the machine's name returning them.
+    What the graph holds wins.
+"""
+
+# SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any
+
+from lazycim import F, L
+from lazycim.sim.base import Exporter, SimModel, register, unique_names
+from lazycim.sim.topology import connectivity_buses, terminal_table
+
+#: Header of each table TOPS reads, in the order the rows are written.
+_HEADERS = {
+    "buses": ["name", "V_n"],
+    "lines": ["name", "from_bus", "to_bus", "unit", "R", "X", "B"],
+    "transformers": [
+        "name",
+        "from_bus",
+        "to_bus",
+        "S_n",
+        "V_n_from",
+        "V_n_to",
+        "N_par",
+        "R",
+        "X",
+        "ratio_from",
+        "ratio_to",
+    ],
+    "loads": ["name", "bus", "P", "Q", "model"],
+    "shunts": ["name", "bus", "V_n", "Q", "model"],
+}
+
+#: The columns of a TOPS ``GEN`` after its operating point, with the CIM
+#: ``SynchronousMachineTimeConstantReactance`` attribute each comes from.
+_DYNAMICS = {
+    "H": "inertia",
+    "D": "damping",
+    "X_d": "xDirectSync",
+    "X_q": "xQuadSync",
+    "X_d_t": "xDirectTrans",
+    "X_q_t": "xQuadTrans",
+    "X_d_st": "xDirectSubtrans",
+    "X_q_st": "xQuadSubtrans",
+    "T_d0_t": "tpdo",
+    "T_q0_t": "tpqo",
+    "T_d0_st": "tppdo",
+    "T_q0_st": "tppqo",
+}
+_GEN_HEADER = ["name", "bus", "S_n", "V_n", "P", "V", *_DYNAMICS]
+
+
+def _missing(value: Any) -> bool:
+    return value is None or value != value  # noqa: PLR0124 -- NaN is not equal to itself
+
+
+@register("tops")
+class TopsExporter(Exporter):
+    """Reads the graph into a TOPS model dict. See the module for the options."""
+
+    def convert(self) -> SimModel:
+        self.rows: dict[str, list[list[Any]]] = defaultdict(list)
+        self.ids: dict[str, dict[str, str]] = {c: {} for c in (*_HEADERS, "generators")}
+        self.used: set[str] = set()
+        self.slack: str | None = None
+
+        terminals = terminal_table(self.repo)
+        self._index_buses(terminals, connectivity_buses(self.repo, terminals))
+        self.lines()
+        self.transformers()
+        self.loads()
+        self.shunts()
+        self.generators()
+
+        buses = sorted(self.used)
+        self.rows["buses"] = [[name, self.kv[name]] for name in buses]
+        self.ids["buses"] = {name: self.bus_id[name] for name in buses}
+
+        return SimModel(self._model(), self.ids)
+
+    # ----------------------------------------------------------------------
+    # The graph, indexed
+    # ----------------------------------------------------------------------
+
+    def _index_buses(self, terminals, buses: dict[str, str]) -> None:
+        """Name every bus, and find the bus of every terminal."""
+        nodes = self.repo.query(L.ConnectivityNodes).to_dataframe(
+            mRID=F.mRID,
+            name=F.name,
+            kv=F.ConnectivityNodeContainer.BaseVoltage.nominalVoltage,
+        )
+        info = {r.mRID: (r.name, r.kv) for r in nodes.itertuples()}
+        ids = sorted(set(buses.values()))
+        names = unique_names(ids, [info[bus][0] for bus in ids])
+        self.kv = {names[bus]: info[bus][1] for bus in ids}
+        self.bus_id = {names[bus]: bus for bus in ids}
+
+        self.at: dict[str, tuple[str, bool]] = {}
+        self.ends: dict[str, list[str]] = defaultdict(list)
+        for row in terminals.sort_values("sequence").itertuples():
+            self.at[row.terminal] = (names[buses[row.node]], row.connected is not False)
+            self.ends[row.equipment].append(row.terminal)
+
+    def _buses(self, mrid: str, count: int = 2) -> list[str] | None:
+        """The buses of an equipment's terminals, or ``None`` if it is out of service."""
+        terminals = self.ends.get(mrid, [])
+        if len(terminals) != count:
+            self.fail(mrid, f"has {len(terminals)} terminals, expected {count}")
+            return None
+        if not all(self.at[t][1] for t in terminals):
+            return None
+
+        return [self.at[t][0] for t in terminals]
+
+    def _read(self, *tokens: Any, **columns: Any) -> list[tuple[Any, str]]:
+        """Each object of the classes with the columns asked for, and its row name.
+
+        Row names are distinct across the classes read together.
+        """
+        rows = [
+            row
+            for token in tokens
+            for row in self.repo.query(token)
+            .to_dataframe(mRID=F.mRID, name=F.name, **columns)
+            .itertuples()
+        ]
+        names = unique_names([r.mRID for r in rows], [r.name for r in rows])
+
+        return [(row, names[row.mRID]) for row in rows]
+
+    def _add(self, component: str, mrid: str, name: str, *values: Any) -> None:
+        self.rows[component].append([name, *values])
+        self.ids[component][name] = mrid
+
+    def _model(self) -> dict[str, Any]:
+        model: dict[str, Any] = {
+            "base_mva": self.options.get("base_mva", 1000),
+            "f": self.options.get("f", 50),
+            "slack_bus": self.slack,
+        }
+        for component, header in _HEADERS.items():
+            model[component] = [header, *self.rows[component]]
+        model["generators"] = {"GEN": [_GEN_HEADER, *self.rows["generators"]]}
+
+        return model
+
+    # ----------------------------------------------------------------------
+    # Components
+    # ----------------------------------------------------------------------
+
+    def lines(self) -> None:
+        """ACLineSegments, in ohm and siemens over their whole length."""
+        for row, name in self._read(L.ACLineSegments, r=F.r, x=F.x, bch=F.bch):
+            buses = self._buses(row.mRID)
+            if buses is None:
+                continue
+            if buses[0] == buses[1]:
+                if not (row.r == 0 and row.x == 0):
+                    self.fail(row.mRID, "joins a bus to itself")
+                continue
+            if any(_missing(v) for v in (row.r, row.x, row.bch)):
+                self.fail(row.mRID, "has no r, x or bch")
+                continue
+            self.used.update(buses)
+            self._add("lines", row.mRID, name, *buses, "Ohm", row.r, row.x, row.bch)
+
+    def transformers(self) -> None:
+        """Two-winding PowerTransformers, per unit on the first winding.
+
+        The ratio is that of the windings' rated voltages, tap changers
+        included, against the nominal voltages of the buses they join.
+        """
+        windings = self.repo.query(L.PowerTransformerEnds).to_dataframe(
+            mRID=F.mRID,
+            transformer=F.PowerTransformer.mRID,
+            number=F.endNumber,
+            terminal=F.Terminal.mRID,
+            r=F.r,
+            x=F.x,
+            rated_u=F.ratedU,
+            rated_s=F.ratedS,
+        )
+        taps = self.repo.query(L.RatioTapChangers).to_dataframe(
+            end=F.TransformerEnd.mRID,
+            step=F.step,
+            neutral_step=F.neutralStep,
+            increment=F.stepVoltageIncrement,
+            neutral_u=F.neutralU,
+        )
+        tap = {t.end: t for t in taps.itertuples()}
+        by_transformer = defaultdict(list)
+        for end in windings.itertuples():
+            by_transformer[end.transformer].append(end)
+
+        def rated(end) -> float:
+            """The winding's voltage, moved off its rating by the tap position."""
+            t = tap.get(end.mRID)
+            if t is None or any(
+                _missing(v) for v in (t.step, t.neutral_step, t.increment, t.neutral_u)
+            ):
+                return end.rated_u
+            return t.neutral_u * (1 + (t.step - t.neutral_step) * t.increment / 100)
+
+        for transformer, name in self._read(L.PowerTransformers):
+            mrid = transformer.mRID
+            ends = sorted(by_transformer.get(mrid, []), key=lambda e: e.number)
+            if len(ends) != 2:
+                self.fail(mrid, f"has {len(ends)} windings, only two are supported")
+                continue
+            buses = [self.at[e.terminal][0] for e in ends]
+            if not all(self.at[e.terminal][1] for e in ends):
+                continue
+            first, second = ends
+            if any(
+                _missing(v) for v in (first.r, first.x, first.rated_u, first.rated_s)
+            ):
+                self.fail(mrid, "has no r, x, ratedU or ratedS on its first winding")
+                continue
+            ratio = (rated(second) / self.kv[buses[1]]) / (
+                rated(first) / self.kv[buses[0]]
+            )
+            z_base = first.rated_u**2 / first.rated_s
+            turns = (first.rated_u / second.rated_u) ** 2
+            self.used.update(buses)
+            self._add(
+                "transformers",
+                mrid,
+                name,
+                *buses,
+                first.rated_s,
+                first.rated_u,
+                second.rated_u,
+                1,
+                (first.r + (second.r or 0) * turns) / z_base,
+                (first.x + (second.x or 0) * turns) / z_base,
+                ratio,
+                1,
+            )
+
+    def loads(self) -> None:
+        """Loads, by the active and reactive power the graph says they draw."""
+        model = self.options.get("load_model", "Z")
+        for row, name in self._read(
+            L.ConformLoads, L.NonConformLoads, L.EnergyConsumers, p=F.p, q=F.q
+        ):
+            buses = self._buses(row.mRID, 1)
+            if buses is None:
+                continue
+            if _missing(row.p) or _missing(row.q):
+                self.fail(row.mRID, "has no p or q")
+                continue
+            self.used.update(buses)
+            self._add("loads", row.mRID, name, buses[0], row.p, row.q, model)
+
+    def shunts(self) -> None:
+        """Linear shunt compensators, as Mvar at nominal voltage."""
+        for row, name in self._read(
+            L.LinearShuntCompensators, b=F.bPerSection, sections=F.sections
+        ):
+            buses = self._buses(row.mRID, 1)
+            if buses is None:
+                continue
+            if _missing(row.b) or _missing(row.sections):
+                self.fail(row.mRID, "has no bPerSection or sections")
+                continue
+            kv = self.kv[buses[0]]
+            self.used.update(buses)
+            q = row.b * row.sections * kv**2
+            self._add("shunts", row.mRID, name, buses[0], kv, q, "Z")
+
+    def generators(self) -> None:
+        """Synchronous machines, with the dynamics of the graph over the defaults."""
+        columns = {column: getattr(F, attr) for column, attr in _DYNAMICS.items()}
+        dynamics = {
+            row.machine: row._asdict()
+            for row in self.repo.query(L.SynchronousMachineTimeConstantReactances)
+            .to_dataframe(machine=F.SynchronousMachine.mRID, **columns)
+            .itertuples()
+        }
+        defaults = self.options.get("defaults") or {}
+        largest: tuple[float, str | None] = (0.0, None)
+        machines = self._read(
+            L.SynchronousMachines,
+            p=F.p,
+            s=F.ratedS,
+            target=F.RegulatingControl.targetValue,
+        )
+        for row, name in machines:
+            buses = self._buses(row.mRID, 1)
+            if buses is None:
+                continue
+            if _missing(row.p) or _missing(row.s):
+                self.fail(row.mRID, "has no p or ratedS")
+                continue
+            if _missing(row.target):
+                self.fail(row.mRID, "has no voltage target to regulate to")
+                continue
+            parameters = dict(defaults(name) if callable(defaults) else defaults)
+            found = dynamics.get(row.mRID, {})
+            parameters.update(
+                {
+                    c: found[c]
+                    for c in _DYNAMICS
+                    if c in found and not _missing(found[c])
+                }
+            )
+            absent = [c for c in _DYNAMICS if _missing(parameters.get(c))]
+            if absent:
+                self.fail(
+                    row.mRID,
+                    f"has no value for {', '.join(absent)}; "
+                    "add dynamics to the graph or pass defaults",
+                )
+                continue
+            bus = buses[0]
+            kv = self.kv[bus]
+            self.used.add(bus)
+            self._add(
+                "generators",
+                row.mRID,
+                name,
+                bus,
+                row.s,
+                kv,
+                -row.p,
+                row.target / kv,
+                *(parameters[c] for c in _DYNAMICS),
+            )
+            largest = max(largest, (row.s, bus), key=lambda pair: pair[0])
+
+        self.slack = self.options.get("slack_bus") or largest[1]
+        if self.slack is None and not machines:
+            self.fail("slack_bus", "no machine to take it from; pass one")

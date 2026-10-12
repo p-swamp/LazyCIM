@@ -1,0 +1,115 @@
+"""Nordic44, exported to TOPS and simulated.
+
+The dynamics are the ones ``load_nordic44(create_dynamic=True)`` takes from the
+TOPS Nordic44 model, so this checks the whole chain: graph, exporter, TOPS.
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+
+import numpy as np
+import pytest
+
+from lazycim import F, L
+from lazycim.demo import load_nordic44
+from lazycim.sim import get_exporter
+
+dps = pytest.importorskip("tops.dynamic")
+solvers = pytest.importorskip("tops.solvers")
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def exported():
+    repo = load_nordic44(create_dynamic=True)
+    return repo, get_exporter("tops", repo).build()
+
+
+@pytest.fixture
+def ps(exported):
+    system = dps.PowerSystemModel(model=deepcopy(exported[1].model))
+    system.init_dyn_sim()
+    return system
+
+
+def simulate(ps, t_end, trip=None):
+    """Run to ``t_end`` seconds, tripping line ``trip`` at 0.5 s; return the
+    speeds of every generator at each step."""
+    solver = solvers.ModifiedEulerDAE(
+        ps.state_derivatives, ps.solve_algebraic, 0, ps.x_0.copy(), t_end, max_step=5e-3
+    )
+    speeds, t, tripped = [], 0.0, False
+    while t < t_end:
+        if trip and t > 0.5 and not tripped:
+            tripped = True
+            ps.lines["Line"].event(ps, trip, "disconnect")
+        solver.step()
+        t = solver.t
+        speeds.append(ps.gen["GEN"].speed(solver.y, solver.v).copy())
+
+    return np.array(speeds)
+
+
+def test_the_model_has_every_component_of_the_grid(exported):
+    model = exported[1].model
+
+    counts = {
+        key: len(model[key]) - 1
+        for key in ("buses", "lines", "transformers", "loads", "shunts")
+    }
+    assert counts == {
+        "buses": 44,
+        "lines": 67,
+        "transformers": 12,
+        "loads": 48,
+        "shunts": 8,
+    }
+    assert len(model["generators"]["GEN"]) - 1 == 80
+
+
+def test_the_power_flow_agrees_with_the_voltages_of_the_state_variables(exported, ps):
+    """A bus with a machine is held at the machine's target, which the state
+    variables met. The other buses come out within 3% of them: the source's
+    state variables are not quite the solution of its own network.
+    """
+    repo, sim = exported
+    buses = dict(sim.model["buses"][1:])
+    with_machine = {row[1] for row in sim.model["generators"]["GEN"][1:]}
+    nodes = repo.query(L.Terminals).to_dataframe(
+        node=F.ConnectivityNode.mRID, topological=F.TopologicalNode.mRID
+    )
+    topological = {r.node: r.topological for r in nodes.itertuples() if r.topological}
+    state = repo.query(L.SvVoltages).to_dataframe(
+        topological=F.TopologicalNode.mRID, v=F.v
+    )
+    measured = dict(zip(state["topological"], state["v"], strict=True))
+
+    held, others = [], []
+    for index, name in enumerate(ps.buses["name"]):
+        expected = measured.get(topological.get(sim.ids["buses"][name]))
+        if expected and expected > 1:
+            error = abs(abs(ps.v_0[index]) * buses[name] - expected) / expected
+            (held if name in with_machine else others).append(error)
+
+    assert len(held) + len(others) == 42
+    assert max(held) < 1e-5
+    assert max(others) < 0.03
+
+
+def test_the_initial_state_is_an_equilibrium(ps):
+    assert np.abs(ps.state_derivatives(0, ps.x_0, ps.v_0)).max() < 1e-8
+
+
+def test_an_undisturbed_simulation_stays_at_equilibrium(ps):
+    speeds = simulate(ps, 2.0)
+
+    assert np.abs(speeds).max() < 1e-6
+
+
+def test_a_line_trip_is_survived(ps):
+    speeds = simulate(ps, 3.0, trip="420DAGALI-HAGAFOSS")
+
+    assert np.isfinite(speeds).all()
+    assert 1e-6 < np.abs(speeds).max() < 1e-2
