@@ -262,23 +262,39 @@ class CIMRepository:
             self._load([uri])
         return self.object_cache[uri]
 
-    def from_uris(self, uris: Iterable[str]) -> list[DynamicCIMObject]:
+    def from_uris(
+        self, uris: Iterable[str], *, fresh: bool = False
+    ) -> list[DynamicCIMObject]:
         """Fetch many CIM objects at once, in the order requested.
 
         Costs a bounded number of queries rather than a multiple of the number
         of objects; see :meth:`prefetch`.
+
+        Parameters
+        ----------
+        uris : Iterable[str]
+            The resources to fetch.
+        fresh : bool
+            Read every one from the store, including those already cached.
         """
         requested = list(uris)
-        self.prefetch(requested)
+        self.prefetch(requested, fresh=fresh)
         return [self.from_uri(uri) for uri in requested]
 
-    def prefetch(self, uris: Iterable[str]) -> None:
+    def prefetch(self, uris: Iterable[str], *, fresh: bool = False) -> None:
         """Load every resource in `uris` that is missing or expired, in bounded queries.
 
         Missing resources are loaded; cached ones whose fields expired under
         the :attr:`cache_policy` are refreshed in place, in the same batch.
         A cached object is never replaced -- a caller may still hold it, with
         pending edits on it -- so the call is idempotent.
+
+        Parameters
+        ----------
+        uris : Iterable[str]
+            The resources to load.
+        fresh : bool
+            Treat every cached resource as expired, whatever its policy says.
         """
         missing: list[str] = []
         expired: list[DynamicCIMObject] = []
@@ -292,6 +308,11 @@ class CIMRepository:
             cached = self.object_cache.get(uri)
             if cached is None:
                 missing.append(uri)
+            elif fresh:
+                # Same exemptions as a refresh(): pending work is not the
+                # store's to overwrite.
+                if uri not in self._created and uri not in self._deleted:
+                    expired.append(cached)
             elif self._expiry.is_stale(cached, now):
                 expired.append(cached)
 

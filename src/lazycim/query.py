@@ -102,19 +102,42 @@ class CIMQuery:
             index is not None for path in _paths(expression) for index in path.indices
         )
 
-    def all(self) -> list[DynamicCIMObject]:
+    @staticmethod
+    def _check_fresh(fresh: object) -> None:
+        if not isinstance(fresh, bool):
+            raise TypeError(
+                f"fresh must be a bool, got {type(fresh).__name__}; it is a query "
+                "option, so a projection column cannot be called 'fresh'."
+            )
+
+    def all(self, *, fresh: bool = False) -> list[DynamicCIMObject]:
         """Materialize all matching resources through the repository cache.
 
         The matches are loaded as one batch, so the cost is the plan query plus
         a bounded number of instance queries rather than one per result.
-        """
-        return self.repository.from_uris(self._matching_uris())
 
-    def first(self) -> DynamicCIMObject | None:
-        """Materialize the first matching resource, if present."""
+        Parameters
+        ----------
+        fresh : bool
+            Read the matches from the store even when they are cached, updating
+            the cached objects in place. Another repository's commits show up;
+            what the query does not match is left alone.
+        """
+        self._check_fresh(fresh)
+        return self.repository.from_uris(self._matching_uris(), fresh=fresh)
+
+    def first(self, *, fresh: bool = False) -> DynamicCIMObject | None:
+        """Materialize the first matching resource, if present.
+
+        Parameters
+        ----------
+        fresh : bool
+            Read it from the store even when it is cached; see :meth:`all`.
+        """
+        self._check_fresh(fresh)
         uris = self._matching_uris(limit=1)
         # Through the batch path, so an expired cached result is refreshed.
-        return self.repository.from_uris(uris)[0] if uris else None
+        return self.repository.from_uris(uris, fresh=fresh)[0] if uris else None
 
     def count(self) -> int:
         """Return the count of matching resources without loading them."""
@@ -135,10 +158,26 @@ class CIMQuery:
         """Return whether at least one matching resource exists."""
         return bool(self._matching_uris(limit=1))
 
-    def to_dataframe(self, depth: int = 0, **columns: Path) -> DataFrame:
-        """Materialize matching resources as a flattened pandas DataFrame."""
+    def to_dataframe(
+        self, depth: int = 0, *, fresh: bool = False, **columns: Path
+    ) -> DataFrame:
+        """Materialize matching resources as a flattened pandas DataFrame.
+
+        Parameters
+        ----------
+        depth : int
+            How many scopes an automatic projection reaches back.
+        fresh : bool
+            Read everything the projection touches from the store, even what is
+            cached, updating the cached objects in place. Costs one batch per
+            level of the paths, however many rows there are. ``fresh`` is an
+            option, so it cannot name a column.
+        **columns : Path
+            Named projections built from ``F``.
+        """
         import pandas as pd
 
+        self._check_fresh(fresh)
         if not isinstance(depth, int) or depth < 0:
             raise ValueError("depth must be a non-negative integer.")
         for name, column in columns.items():
@@ -156,7 +195,9 @@ class CIMQuery:
             self._resolve_scope_index(column, scope_count)
 
         scope_rows = self._scope_rows(plan)
-        self._prefetch_for_projection(scope_rows, columns, depth)
+        self._prefetch_for_projection(
+            scope_rows, columns, depth, refreshed=set() if fresh else None
+        )
         records: list[dict[str, Any]] = []
 
         for scope_row in scope_rows:
@@ -183,6 +224,7 @@ class CIMQuery:
         scope_rows: list[dict[int, str]],
         columns: dict[str, Path],
         depth: int,
+        refreshed: set[str] | None = None,
     ) -> None:
         """Warm the object cache for everything the projection is about to read.
 
@@ -194,16 +236,20 @@ class CIMQuery:
 
         Cost is bounded by how deep the paths go, not by how many rows there
         are, which is the property the tests assert.
+
+        With `refreshed`, the projection is fresh: everything it reaches is
+        read from the store, and `refreshed` records what already was so an
+        object reached twice, by two columns or two levels, is read once.
         """
         repository = self.repository
 
         # 1. Every resource the query itself matched, across all scopes.
-        repository.prefetch(
-            uri for scope_row in scope_rows for uri in scope_row.values()
+        self._prefetch(
+            [uri for scope_row in scope_rows for uri in scope_row.values()], refreshed
         )
 
         if not columns:
-            self._prefetch_automatic_projection(scope_rows, depth)
+            self._prefetch_automatic_projection(scope_rows, depth, refreshed)
             return
 
         # 2. Advance every column one segment at a time, in lockstep, so each
@@ -237,11 +283,12 @@ class CIMQuery:
 
             for path, values in frontiers:
                 containers = self._step_frontier(values, path, level)
-                self._collect_uris(containers, pending, index=path.indices[level])
+                self._collect_uris(
+                    containers, pending, index=path.indices[level], refreshed=refreshed
+                )
                 stepped.append((path, containers))
 
-            if pending:
-                repository.prefetch(pending)
+            self._prefetch(pending, refreshed)
 
             frontiers = [
                 (path, self._expand_frontier(containers, path, level))
@@ -284,8 +331,21 @@ class CIMQuery:
 
         return expanded
 
+    def _prefetch(self, uris: list[str], refreshed: set[str] | None) -> None:
+        """Load `uris`, reading them from the store when the query is fresh."""
+        if not uris:
+            return
+        if refreshed is None:
+            self.repository.prefetch(uris)
+        else:
+            self.repository.prefetch(uris, fresh=True)
+            refreshed.update(uris)
+
     def _prefetch_automatic_projection(
-        self, scope_rows: list[dict[int, str]], depth: int
+        self,
+        scope_rows: list[dict[int, str]],
+        depth: int,
+        refreshed: set[str] | None = None,
     ) -> None:
         """Warm the one hop an automatic projection expands.
 
@@ -305,14 +365,24 @@ class CIMQuery:
                 if obj is None:
                     continue
                 for value in self._object_fields(obj).values():
-                    self._collect_uris([value], pending)
+                    self._collect_uris([value], pending, refreshed=refreshed)
 
-        if pending:
-            repository.prefetch(pending)
+        self._prefetch(pending, refreshed)
 
     @staticmethod
-    def _needs_loading(repository: Any, cached: Any) -> bool:
-        """Whether a proxy's target is unresolved, or resolved but expired."""
+    def _needs_loading(
+        repository: Any,
+        cached: Any,
+        uri: str | None = None,
+        refreshed: set[str] | None = None,
+    ) -> bool:
+        """Whether a proxy's target is unresolved, or resolved but expired.
+
+        A fresh query (`refreshed` is a set) also wants a resolved target read
+        again, once, which is why it asks about the URI.
+        """
+        if refreshed is not None:
+            return uri not in refreshed
         if cached is None:
             return True
         tracker = getattr(repository, "_expiry", None)
@@ -320,7 +390,10 @@ class CIMQuery:
 
     @staticmethod
     def _collect_uris(
-        values: list[Any], pending: list[str], index: int | None = None
+        values: list[Any],
+        pending: list[str],
+        index: int | None = None,
+        refreshed: set[str] | None = None,
     ) -> None:
         """Record the URIs of any lazy containers among `values`.
 
@@ -330,18 +403,27 @@ class CIMQuery:
         """
         for value in values:
             if isinstance(value, LazyObject):
-                if CIMQuery._needs_loading(value._repo, value._cached):
+                if CIMQuery._needs_loading(
+                    value._repo, value._cached, value._target_uri, refreshed
+                ):
                     pending.append(value._target_uri)
             elif isinstance(value, LazyList):
                 if index is None:
                     pending.extend(
                         value._uris[position]
                         for position, cached in enumerate(value._cached)
-                        if CIMQuery._needs_loading(value._repo, cached)
+                        if CIMQuery._needs_loading(
+                            value._repo, cached, value._uris[position], refreshed
+                        )
                     )
                 else:
                     try:
-                        if CIMQuery._needs_loading(value._repo, value._cached[index]):
+                        if CIMQuery._needs_loading(
+                            value._repo,
+                            value._cached[index],
+                            value._uris[index],
+                            refreshed,
+                        ):
                             pending.append(value._uris[index])
                     except IndexError:
                         continue
