@@ -254,3 +254,14 @@ def test_asking_for_an_end_the_equipment_does_not_have_is_an_error():
 
     with pytest.raises(ValueError, match="L1 has no terminal 3"):
         breakers_isolating(repo, "L1", 3)
+
+
+def test_switches_can_be_told_not_to_join_nodes():
+    repo = _repo(
+        switch("Breaker", "B1", "CN1", "CN2", open=False), _line_with(0.0, 0.0)
+    )
+
+    # The impedance-free line still joins CN1 and CN2; a switch alone would not.
+    assert set(connectivity_buses(repo, switches=False).values()) == {"CN1"}
+    repo = _repo(switch("Breaker", "B1", "CN1", "CN2", open=False))
+    assert connectivity_buses(repo, switches=False) == {"CN1": "CN1", "CN2": "CN2"}

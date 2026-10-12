@@ -63,6 +63,8 @@ def tiny_grid(
     *,
     with_dynamics: bool = True,
     line_connected: bool = True,
+    breaker_open: bool = False,
+    line_name: str = "L1",
     line_z: tuple[float, float] = (1.6, 16.0),
     line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
 ) -> CIMRepository:
@@ -86,7 +88,7 @@ def tiny_grid(
         )
 
     # A1 -- breaker -- A2
-    g.add("Breaker", "B1", "B1", Switch_open=False)
+    g.add("Breaker", "B1", "B1", Switch_open=breaker_open)
     g.terminal("B1", 1, "CN-A1")
     g.terminal("B1", 2, "CN-A2")
 
@@ -94,7 +96,7 @@ def tiny_grid(
     g.add(
         "ACLineSegment",
         "L1",
-        "L1",
+        line_name,
         ACLineSegment_r=line_z[0],
         ACLineSegment_x=line_z[1],
         ACLineSegment_bch=0.0001,

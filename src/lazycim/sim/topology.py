@@ -66,7 +66,10 @@ def switch_states(repo: CIMRepository) -> dict[str, bool]:
 
 
 def connectivity_buses(
-    repo: CIMRepository, terminals: pd.DataFrame | None = None
+    repo: CIMRepository,
+    terminals: pd.DataFrame | None = None,
+    *,
+    switches: bool = True,
 ) -> dict[str, str]:
     """Group ConnectivityNodes into buses.
 
@@ -78,6 +81,9 @@ def connectivity_buses(
     ----------
     terminals : pd.DataFrame | None
         The result of :func:`terminal_table`, when the caller has it already.
+    switches : bool
+        Whether switches join nodes. With ``False`` they never do, so a caller
+        that models them as branches gets a bus per node.
 
     Returns
     -------
@@ -108,7 +114,7 @@ def connectivity_buses(
             low, high = sorted((find(a), find(b)))
             parent[high] = low
 
-    for mrid, is_open in switch_states(repo).items():
+    for mrid, is_open in switch_states(repo).items() if switches else ():
         if not is_open:
             join(mrid)
 

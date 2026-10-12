@@ -19,6 +19,21 @@ defaults : dict[str, float] | Callable[[str], dict[str, float]] | None
     Dynamic parameters for machines the graph has none for, by TOPS column
     (``H``, ``X_d``, ...), or a function of the machine's name returning them.
     What the graph holds wins.
+switches_as_branches : bool
+    Keep the ConnectivityNodes: one bus per node, and every switch a branch of
+    ``switch_impedance`` per unit, named after the switch with its mRID in
+    ``sim.ids["lines"]``. Default ``False``, which merges the nodes a closed
+    switch joins.
+switch_impedance : float
+    The reactance of a closed switch branch, per unit on the system base.
+    Default 1e-4.
+open_switches : str
+    How an open switch branch is exported. ``"impedance"`` (default) gives it
+    ``open_impedance`` per unit, so the power flow sees it open. ``"post_init"``
+    exports it closed, for :func:`disconnect_open_switches` to trip once the
+    simulation is initialised. Either way ``sim.ids["open_switches"]`` lists them.
+open_impedance : float
+    The reactance of an open switch branch, per unit. Default 1e6.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -31,7 +46,12 @@ from typing import Any
 
 from lazycim import F, L
 from lazycim.sim.base import Exporter, SimModel, register, unique_names
-from lazycim.sim.topology import connectivity_buses, terminal_table
+from lazycim.sim.topology import (
+    SWITCHES,
+    connectivity_buses,
+    switch_states,
+    terminal_table,
+)
 
 #: Header of each table TOPS reads, in the order the rows are written.
 _HEADERS = {
@@ -73,6 +93,9 @@ _DYNAMICS = {
 _GEN_HEADER = ["name", "bus", "S_n", "V_n", "P", "V", *_DYNAMICS]
 
 
+_OPEN_SWITCHES = ("impedance", "post_init")
+
+
 def _missing(value: Any) -> bool:
     return value is None or value != value  # noqa: PLR0124 -- NaN is not equal to itself
 
@@ -87,9 +110,21 @@ class TopsExporter(Exporter):
         self.used: set[str] = set()
         self.slack: str | None = None
 
+        as_branches = bool(self.options.get("switches_as_branches"))
+        mode = self.options.get("open_switches", "impedance")
+        if mode not in _OPEN_SWITCHES:
+            raise ValueError(
+                f"open_switches must be one of {_OPEN_SWITCHES}, not {mode!r}"
+            )
+        if as_branches:
+            self.ids["open_switches"] = {}
+
         terminals = terminal_table(self.repo)
-        self._index_buses(terminals, connectivity_buses(self.repo, terminals))
+        buses = connectivity_buses(self.repo, terminals, switches=not as_branches)
+        self._index_buses(terminals, buses)
         self.lines()
+        if as_branches:
+            self.switch_branches(mode)
         self.transformers()
         self.loads()
         self.shunts()
@@ -192,6 +227,32 @@ class TopsExporter(Exporter):
                 continue
             self.used.update(buses)
             self._add("lines", row.mRID, name, *buses, "Ohm", row.r, row.x, row.bch)
+
+    def switch_branches(self, mode: str) -> None:
+        """Every switch as a branch between the buses of its two nodes.
+
+        TOPS cannot start a line out of service, so an open switch is either
+        given a huge impedance or left closed for the caller to trip afterwards.
+        """
+        closed_x = self.options.get("switch_impedance", 1e-4)
+        open_x = self.options.get("open_impedance", 1e6)
+        states = switch_states(self.repo)
+        taken = set(self.ids["lines"])
+        for row, name in self._read(*SWITCHES):
+            terminals = self.ends.get(row.mRID, [])
+            if len(terminals) != 2:
+                continue
+            (a, a_on), (b, b_on) = (self.at[t] for t in terminals)
+            if a == b:
+                continue
+            if name in taken:
+                name = f"{name} [{row.mRID[:8]}]"
+            is_open = states[row.mRID] or not (a_on and b_on)
+            if is_open:
+                self.ids["open_switches"][name] = row.mRID
+            x = open_x if is_open and mode == "impedance" else closed_x
+            self.used.update((a, b))
+            self._add("lines", row.mRID, name, a, b, "pu", 0.0, x, 0.0)
 
     def transformers(self) -> None:
         """Two-winding PowerTransformers, per unit on the first winding.
@@ -360,3 +421,20 @@ class TopsExporter(Exporter):
         self.slack = self.options.get("slack_bus") or largest[1]
         if self.slack is None and not machines:
             self.fail("slack_bus", "no machine to take it from; pass one")
+
+
+def disconnect_open_switches(ps: Any, sim: SimModel) -> None:
+    """Trip the switches that were open in the graph, on an initialised TOPS system.
+
+    For a model built with ``switches_as_branches=True`` and
+    ``open_switches="post_init"``, where they were exported closed.
+
+    Parameters
+    ----------
+    ps : tops.dynamic.PowerSystemModel
+        The system, after ``init_dyn_sim``.
+    sim : SimModel
+        The model ``ps`` was built from.
+    """
+    for name in sim.ids.get("open_switches", {}):
+        ps.lines["Line"].event(ps, name, "disconnect")

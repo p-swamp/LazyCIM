@@ -113,3 +113,48 @@ def test_a_line_trip_is_survived(ps):
 
     assert np.isfinite(speeds).all()
     assert 1e-6 < np.abs(speeds).max() < 1e-2
+
+
+@pytest.fixture(scope="module")
+def branched():
+    repo = load_nordic44(create_dynamic=True)
+    return repo, get_exporter("tops", repo, switches_as_branches=True).build()
+
+
+@pytest.fixture
+def branched_ps(branched):
+    system = dps.PowerSystemModel(model=deepcopy(branched[1].model))
+    system.init_dyn_sim()
+    return system
+
+
+def test_switches_as_branches_keeps_a_bus_per_node_and_a_line_per_switch(branched):
+    repo, sim = branched
+    breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID)["mRID"])
+
+    assert len(sim.model["buses"]) - 1 == 88
+    assert len(sim.model["lines"]) - 1 == 122
+    mapped = list(sim.ids["lines"].values())
+    assert len(mapped) == len(set(mapped))
+    assert breakers <= set(mapped)
+
+
+def test_the_branched_model_starts_at_an_equilibrium(branched_ps):
+    assert (
+        np.abs(branched_ps.state_derivatives(0, branched_ps.x_0, branched_ps.v_0)).max()
+        < 1e-8
+    )
+
+
+def test_a_breaker_can_be_tripped_live_through_its_line(branched, branched_ps):
+    repo, sim = branched
+    breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID)["mRID"])
+    closed = [
+        name
+        for name, mrid in sim.ids["lines"].items()
+        if mrid in breakers and name not in sim.ids["open_switches"]
+    ]
+
+    speeds = simulate(branched_ps, 3.0, trip=closed[0])
+
+    assert np.isfinite(speeds).all()

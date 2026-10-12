@@ -3,7 +3,7 @@
 import pytest
 
 from lazycim.sim import SimExportError, get_exporter
-from lazycim.sim.tops import TopsExporter
+from lazycim.sim.tops import TopsExporter, disconnect_open_switches
 
 from ..fixtures.sim_grid import tiny_grid
 
@@ -268,3 +268,106 @@ def test_a_line_with_impedance_cannot_join_a_bus_to_itself():
         get_exporter("tops", repo).build()
 
     assert error.value.problems == [("L1", "joins a bus to itself")]
+
+
+# ----------------------------------------------------------------------
+# switches_as_branches
+# ----------------------------------------------------------------------
+
+
+def _branches(**options):
+    return get_exporter(
+        "tops",
+        tiny_grid(**options.pop("grid", {})),
+        switches_as_branches=True,
+        **options,
+    ).build()
+
+
+def _x(sim, name):
+    return {row[0]: row[5] for row in sim.model["lines"][1:]}[name]
+
+
+def test_with_switches_as_branches_every_node_is_a_bus():
+    sim = _branches()
+
+    assert sim.ids["buses"] == {
+        "A1": "CN-A1",
+        "A2": "CN-A2",
+        "B": "CN-B",
+        "C": "CN-C",
+    }
+    assert sim.ids["node_to_bus"] == {f"CN-{n}": n for n in ("A1", "A2", "B", "C")}
+
+
+def test_a_closed_switch_is_a_near_zero_impedance_line_with_its_mrid_in_ids():
+    sim = _branches()
+
+    lines = {row[0]: row for row in sim.model["lines"][1:]}
+    assert lines["B1"] == ["B1", "A1", "A2", "pu", 0.0, 1e-4, 0.0]
+    assert sim.ids["lines"]["B1"] == "B1"
+    assert sim.ids["lines"]["L1"] == "L1"
+
+
+def test_the_switch_impedance_is_an_option():
+    sim = _branches(switch_impedance=5e-3)
+
+    assert _x(sim, "B1") == 5e-3
+
+
+def test_an_open_switch_gets_a_huge_impedance_by_default():
+    sim = _branches(grid={"breaker_open": True})
+
+    lines = {row[0]: row for row in sim.model["lines"][1:]}
+    assert lines["B1"][5] == 1e6
+    assert sim.ids["open_switches"] == {"B1": "B1"}
+
+
+def test_the_open_impedance_is_an_option():
+    sim = _branches(grid={"breaker_open": True}, open_impedance=1e3)
+
+    assert _x(sim, "B1") == 1e3
+
+
+def test_post_init_keeps_an_open_switch_at_the_closed_impedance():
+    sim = _branches(grid={"breaker_open": True}, open_switches="post_init")
+
+    lines = {row[0]: row for row in sim.model["lines"][1:]}
+    assert lines["B1"][5] == 1e-4
+    assert sim.ids["open_switches"] == {"B1": "B1"}
+
+
+def test_a_closed_switch_is_not_listed_as_open():
+    assert _branches().ids["open_switches"] == {}
+
+
+def test_an_unknown_open_switches_mode_is_an_error():
+    with pytest.raises(ValueError, match="open_switches"):
+        _branches(open_switches="later")
+
+
+def test_disconnect_open_switches_trips_each_of_them_on_the_simulator():
+    sim = _branches(grid={"breaker_open": True}, open_switches="post_init")
+    calls = []
+
+    class Line:
+        def event(self, ps, name, event):
+            calls.append((ps, name, event))
+
+    ps = type("PS", (), {"lines": {"Line": Line()}})()
+    disconnect_open_switches(ps, sim)
+
+    assert calls == [(ps, "B1", "disconnect")]
+
+
+def test_without_the_option_switches_stay_merged_and_are_not_lines(sim):
+    assert "B1" not in sim.ids["lines"]
+    assert "open_switches" not in sim.ids
+
+
+def test_a_switch_named_like_a_line_gets_a_suffix():
+    sim = get_exporter(
+        "tops", tiny_grid(line_name="B1"), switches_as_branches=True
+    ).build()
+
+    assert sim.ids["lines"] == {"B1": "L1", "B1 [B1]": "B1"}
