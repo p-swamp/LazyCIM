@@ -514,14 +514,14 @@ class CIMRepository:
 
         field_predicates: dict[str, set[str]] = {}
         reverse_fields: set[str] = set()
-        values, rdf_types, _terms = self._group_instance_rows(
+        values, rdf_types, terms = self._group_instance_rows(
             uri,
             forward_rows,
             reverse_rows,
             field_predicates=field_predicates,
             reverse_fields=reverse_fields,
         )
-        fresh = self._build_instance(uri, values, rdf_types)
+        fresh = self._build_instance(uri, values, rdf_types, terms)
         self._transplant(obj, fresh)
         self._expiry.stamp(
             obj,
@@ -556,6 +556,8 @@ class CIMRepository:
                 )
             object.__setattr__(obj, "__class__", type(fresh))
         obj._rdf_type = fresh._rdf_type
+        # What the store holds now, so an edit removes the term it really holds.
+        obj._terms = fresh._terms
 
         fresh_fields = dict(fresh.__dict__)
         fresh_extra = dict(fresh.__pydantic_extra__ or {})
@@ -1288,6 +1290,7 @@ class CIMRepository:
         """The stored terms that read as `value`."""
         if isinstance(value, (DynamicCIMObject, LazyObject)):
             return [t for t in stored if t.is_reference and t.value == value.uri]
+
         def reads_as(term: Term) -> bool:
             if term.is_reference:
                 return term.value == value
