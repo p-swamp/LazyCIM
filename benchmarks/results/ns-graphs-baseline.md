@@ -98,8 +98,12 @@ empty default graph.
    The single-value commit takes 2 update requests in every tree.
 5. **Without the union default graph, LazyCIM reads nothing.**
 
-## Tests on main (db18e26)
+## Tests
 
-- Default and integration tiers: 1840 passed, 26 xfailed (`-m "not docs"`, 9 min 54 s).
-- Docs tier: 51 passed, 17 skipped.
-- **No test fails.** The 8 kgraphpy failures expected from earlier runs do not occur on this ref.
+- **main (db18e26):**
+  - Default and integration tiers: 1840 passed, 26 xfailed (`-m "not docs"`, 9 min 54 s).
+  - Docs tier: 51 passed, 17 skipped.
+- **tip (6d07ed4, all tiers):** 2181 passed, 16 skipped, 1 xfailed (24 min 16 s).
+- **No test fails on either ref in this environment** (`%USERPROFILE%\.venvs\LazyCIM`, kgraphpy installed).
+  The 8 kgraphpy failures expected from earlier runs do not occur here, so the baseline to keep is
+  "nothing fails".
