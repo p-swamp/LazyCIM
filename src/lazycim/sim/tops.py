@@ -98,6 +98,11 @@ class TopsExporter(Exporter):
         buses = sorted(self.used)
         self.rows["buses"] = [[name, self.kv[name]] for name in buses]
         self.ids["buses"] = {name: self.bus_id[name] for name in buses}
+        # The other way round: a node's mRID to its bus, since ids["buses"]
+        # only names the node a bus is called after.
+        self.ids["node_to_bus"] = {
+            node: name for node, name in self.node_bus.items() if name in self.used
+        }
 
         return SimModel(self._model(), self.ids)
 
@@ -118,6 +123,7 @@ class TopsExporter(Exporter):
         self.kv = {names[bus]: info[bus][1] for bus in ids}
         self.bus_id = {names[bus]: bus for bus in ids}
 
+        self.node_bus = {node: names[bus] for node, bus in buses.items()}
         self.at: dict[str, tuple[str, bool]] = {}
         self.ends: dict[str, list[str]] = defaultdict(list)
         for row in terminals.sort_values("sequence").itertuples():

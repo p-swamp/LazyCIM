@@ -44,6 +44,16 @@ def test_buses_are_the_nodes_merged_through_closed_switches(sim):
     assert sim.ids["buses"] == {"A1": "CN-A1", "B": "CN-B", "C": "CN-C"}
 
 
+def test_every_node_maps_to_the_bus_it_was_merged_into(sim):
+    # A1 and A2 are joined by the closed breaker B1; ids["buses"] only names A1.
+    assert sim.ids["node_to_bus"] == {
+        "CN-A1": "A1",
+        "CN-A2": "A1",
+        "CN-B": "B",
+        "CN-C": "C",
+    }
+
+
 def test_a_line_is_in_ohm_between_the_buses_of_its_terminals(sim):
     assert sim.model["lines"] == [
         ["name", "from_bus", "to_bus", "unit", "R", "X", "B"],
