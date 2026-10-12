@@ -158,3 +158,22 @@ def test_a_breaker_can_be_tripped_live_through_its_line(branched, branched_ps):
     speeds = simulate(branched_ps, 3.0, trip=closed[0])
 
     assert np.isfinite(speeds).all()
+
+
+def test_the_sv_fallback_regulates_machines_without_a_target_to_the_solved_voltage(
+    exported,
+):
+    _, with_targets = exported
+    wanted = {row[0]: row[5] for row in with_targets.model["generators"]["GEN"][1:]}
+    bare = load_nordic44(create_dynamic=True)
+    controls = bare.query(L.RegulatingControls).to_dataframe(mRID=F.mRID)
+    for mrid in controls["mRID"]:
+        bare.delete(bare.from_mRID(mrid))
+    bare.commit()
+
+    sim = get_exporter("tops", bare, voltage_fallback="sv").build()
+
+    got = {row[0]: row[5] for row in sim.model["generators"]["GEN"][1:]}
+    assert got.keys() == wanted.keys()
+    # The targets and the solved state agree to within a few per cent.
+    assert max(abs(got[n] - wanted[n]) for n in got) < 0.05

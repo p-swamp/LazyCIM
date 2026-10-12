@@ -65,6 +65,7 @@ def tiny_grid(
     line_connected: bool = True,
     breaker_open: bool = False,
     line_name: str = "L1",
+    sv_voltage: float | None = None,
     line_z: tuple[float, float] = (1.6, 16.0),
     line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
 ) -> CIMRepository:
@@ -161,7 +162,18 @@ def tiny_grid(
         RotatingMachine_q=-20.0,
         RegulatingCondEq_RegulatingControl=uri("RC-G1"),
     )
-    g.terminal("G1", 1, "CN-A1")
+    if sv_voltage is None:
+        g.terminal("G1", 1, "CN-A1")
+    else:
+        # The state of the grid: the voltage the solver found at G1's bus, in kV.
+        g.add("TopologicalNode", "TN-A")
+        g.add(
+            "SvVoltage",
+            "SV-A",
+            SvVoltage_TopologicalNode=uri("TN-A"),
+            SvVoltage_v=sv_voltage,
+        )
+        g.terminal("G1", 1, "CN-A1", Terminal_TopologicalNode=uri("TN-A"))
     if with_dynamics:
         g.add(
             "SynchronousMachineTimeConstantReactance",

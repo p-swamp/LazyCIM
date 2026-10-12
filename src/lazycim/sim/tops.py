@@ -34,6 +34,11 @@ open_switches : str
     simulation is initialised. Either way ``sim.ids["open_switches"]`` lists them.
 open_impedance : float
     The reactance of an open switch branch, per unit. Default 1e6.
+voltage_fallback : str | None
+    What a machine with no ``RegulatingControl.targetValue`` regulates to.
+    ``None`` (default) reports it as an error. ``"sv"`` takes the voltage the
+    state variables hold at its terminal, else the nominal voltage of its bus.
+    ``"nominal"`` takes the nominal voltage.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -94,6 +99,7 @@ _GEN_HEADER = ["name", "bus", "S_n", "V_n", "P", "V", *_DYNAMICS]
 
 
 _OPEN_SWITCHES = ("impedance", "post_init")
+_VOLTAGE_FALLBACKS = (None, "sv", "nominal")
 
 
 def _missing(value: Any) -> bool:
@@ -115,6 +121,11 @@ class TopsExporter(Exporter):
         if mode not in _OPEN_SWITCHES:
             raise ValueError(
                 f"open_switches must be one of {_OPEN_SWITCHES}, not {mode!r}"
+            )
+        if self.options.get("voltage_fallback") not in _VOLTAGE_FALLBACKS:
+            raise ValueError(
+                f"voltage_fallback must be one of {_VOLTAGE_FALLBACKS}, "
+                f"not {self.options['voltage_fallback']!r}"
             )
         if as_branches:
             self.ids["open_switches"] = {}
@@ -358,6 +369,24 @@ class TopsExporter(Exporter):
             q = row.b * row.sections * kv**2
             self._add("shunts", row.mRID, name, buses[0], kv, q, "Z")
 
+    def _solved_voltages(self) -> dict[str, float]:
+        """The kV the state variables hold at each equipment's terminal."""
+        state = self.repo.query(L.SvVoltages).to_dataframe(
+            node=F.TopologicalNode.mRID, v=F.v
+        )
+        solved = dict(zip(state.get("node", ()), state.get("v", ()), strict=True))
+        terminals = self.repo.query(L.Terminals).to_dataframe(
+            equipment=F.ConductingEquipment.mRID, node=F.TopologicalNode.mRID
+        )
+        return {
+            equipment: solved[node]
+            for equipment, node in zip(
+                terminals.get("equipment", ()), terminals.get("node", ()), strict=True
+            )
+            # An unlinked terminal has no node, read back as an empty list.
+            if isinstance(node, str) and solved.get(node, 0) > 0
+        }
+
     def generators(self) -> None:
         """Synchronous machines, with the dynamics of the graph over the defaults."""
         columns = {column: getattr(F, attr) for column, attr in _DYNAMICS.items()}
@@ -368,6 +397,8 @@ class TopsExporter(Exporter):
             .itertuples()
         }
         defaults = self.options.get("defaults") or {}
+        fallback = self.options.get("voltage_fallback")
+        solved = self._solved_voltages() if fallback == "sv" else {}
         largest: tuple[float, str | None] = (0.0, None)
         machines = self._read(
             L.SynchronousMachines,
@@ -382,7 +413,12 @@ class TopsExporter(Exporter):
             if _missing(row.p) or _missing(row.s):
                 self.fail(row.mRID, "has no p or ratedS")
                 continue
-            if _missing(row.target):
+            target = row.target
+            if _missing(target) and fallback:
+                # The solved voltage is what the grid was found at; the nominal
+                # one is what is left when the graph has no state.
+                target = solved.get(row.mRID, self.kv[buses[0]])
+            if _missing(target):
                 self.fail(row.mRID, "has no voltage target to regulate to")
                 continue
             parameters = dict(defaults(name) if callable(defaults) else defaults)
@@ -413,7 +449,7 @@ class TopsExporter(Exporter):
                 row.s,
                 kv,
                 -row.p,
-                row.target / kv,
+                target / kv,
                 *(parameters[c] for c in _DYNAMICS),
             )
             largest = max(largest, (row.s, bus), key=lambda pair: pair[0])

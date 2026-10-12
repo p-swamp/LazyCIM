@@ -371,3 +371,61 @@ def test_a_switch_named_like_a_line_gets_a_suffix():
     ).build()
 
     assert sim.ids["lines"] == {"B1": "L1", "B1 [B1]": "B1"}
+
+
+# ----------------------------------------------------------------------
+# voltage_fallback
+# ----------------------------------------------------------------------
+
+
+def _without_target(**grid):
+    repo = tiny_grid(**grid)
+    repo.delete(repo.from_mRID("RC-G1"))
+    repo.commit()
+    return repo
+
+
+def _v(sim):
+    return _rows(sim.model["generators"]["GEN"])[0]["V"]
+
+
+def test_the_nominal_fallback_regulates_to_one_per_unit():
+    sim = get_exporter("tops", _without_target(), voltage_fallback="nominal").build()
+
+    assert _v(sim) == 1.0
+
+
+def test_the_sv_fallback_regulates_to_the_solved_voltage():
+    repo = _without_target(sv_voltage=410.0)
+
+    sim = get_exporter("tops", repo, voltage_fallback="sv").build()
+
+    assert _v(sim) == 410.0 / 400
+
+
+def test_the_sv_fallback_uses_the_nominal_voltage_when_the_graph_has_no_state():
+    sim = get_exporter("tops", _without_target(), voltage_fallback="sv").build()
+
+    assert _v(sim) == 1.0
+
+
+def test_a_voltage_target_wins_over_the_fallback():
+    sim = get_exporter(
+        "tops", tiny_grid(sv_voltage=410.0), voltage_fallback="sv"
+    ).build()
+
+    assert _v(sim) == 404.0 / 400
+
+
+def test_an_unknown_voltage_fallback_is_an_error():
+    with pytest.raises(ValueError, match="voltage_fallback"):
+        get_exporter("tops", tiny_grid(), voltage_fallback="guess").build()
+
+
+def test_a_zero_solved_voltage_is_no_state_at_all():
+    # A dead node is stored with v = 0; regulating a machine to it would be absurd.
+    repo = _without_target(sv_voltage=0.0)
+
+    sim = get_exporter("tops", repo, voltage_fallback="sv").build()
+
+    assert _v(sim) == 1.0
