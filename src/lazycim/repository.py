@@ -47,6 +47,7 @@ from lazycim.lazy import (
     _RepoBoundClasses,
 )
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
+from lazycim.probe import ChangeToken, probe_query
 from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
 from lazycim.sparql import values_block
@@ -786,6 +787,71 @@ class CIMRepository:
             root_namespace=self._normalize_namespace(namespace)
             or self.default_namespace,
         )
+
+    # ======================================================
+    # Change detection
+    # ======================================================
+
+    def change_token(self, scope: CIMClass | None = None) -> ChangeToken:
+        """Fingerprint the store, to later learn whether it changed.
+
+        There is no change feed, so this runs one aggregate query over the
+        triples and costs a scan of them: cheap beside reloading every object,
+        not free on a very large store. Limit it with `scope` when only one
+        class matters.
+
+        The fingerprint is a heuristic. A difference proves the data changed; no
+        difference means it almost certainly did not, but an edit that leaves
+        the triple count, the total length and numeric sum of the values, and
+        their digests' checksum all unchanged would go unseen.
+
+        Parameters
+        ----------
+        scope : CIMClass | None
+            Cover only the instances of this class, as ``repo.query`` would
+            match them. ``None`` covers every triple.
+
+        Returns
+        -------
+        ChangeToken
+            Opaque; compare it with :meth:`changed_since`.
+        """
+        if scope is None:
+            return self._probe(None)
+        if not isinstance(scope, CIMClass):
+            raise TypeError("change_token() expects a CIM class token from L.")
+        namespace = self.default_namespace
+        return self._probe((scope.class_name, namespace or ""))
+
+    def changed_since(self, token: ChangeToken) -> bool:
+        """Whether the store differs from when `token` was taken.
+
+        Probes the same scope the token covers. Loads and refreshes nothing, so
+        what to do about a change, such as :meth:`refresh_all`, is up to the
+        caller.
+
+        Parameters
+        ----------
+        token : ChangeToken
+            From :meth:`change_token`.
+        """
+        if not isinstance(token, ChangeToken):
+            raise TypeError(f"changed_since() expects a ChangeToken, got {token!r}")
+        return self._probe(token.scope) != token
+
+    def _probe(self, scope: tuple[str, str] | None) -> ChangeToken:
+        """Run the fingerprint query for `scope` and wrap its one row."""
+        if scope is None:
+            sparql = probe_query()
+        else:
+            class_name, namespace = scope
+            plan = CIMQuery(
+                self, root_class=class_name, root_namespace=namespace or None
+            )._compile_plan()
+            sparql = probe_query(plan.patterns, plan.result_variable)
+        # An aggregate without GROUP BY always yields exactly one row.
+        (row,) = self._query(sparql, kind="probe")
+        return ChangeToken.from_row(scope, row)
 
     # ======================================================
     # Object creation and change tracking
