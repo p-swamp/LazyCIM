@@ -24,6 +24,8 @@ from ..fixtures.corpora import (
     ncp_shacl_file,
     nordic44_files,
     nordic44_profile_file,
+    svedala_files,
+    svedala_profile_files,
 )
 
 CIM = "http://iec.ch/TC57/CIM100#"
@@ -76,6 +78,56 @@ def nordic44_repository(nordic44_graph):
     """
     store = RecordingRDFStore(nordic44_graph)
     return CIMRepository(store, default_namespace=CIM), store
+
+
+# ======================================================
+# Svedala: a CGMES 3.0 grid with its Network Codes
+# ======================================================
+
+
+@pytest.fixture(scope="session")
+def svedala_memory_backend():
+    """Svedala and its vocabularies in the in-memory backend: the primary path."""
+    from lazycim.backends.memory import InMemoryGraphBackend
+
+    try:
+        files, profiles = svedala_files(), svedala_profile_files()
+    except CorpusUnavailable as error:
+        pytest.skip(f"Svedala corpus unavailable: {error}")
+
+    backend = InMemoryGraphBackend("svedala")
+    backend.load(*files, format="xml")
+    backend.load(*profiles, format="xml")
+    return backend
+
+
+@pytest.fixture(scope="session")
+def svedala_kgraphpy_backend():
+    """Svedala through the shipped kgraphpy backend, which also tracks its files."""
+    pytest.importorskip("kgraphpy", reason="needs the 'kgraphpy' extra")
+    from lazycim import KGraphPyBackend
+
+    try:
+        files, profiles = svedala_files(), svedala_profile_files()
+    except CorpusUnavailable as error:
+        pytest.skip(f"Svedala corpus unavailable: {error}")
+
+    return KGraphPyBackend(
+        "svedala",
+        files=[str(path) for path in files],
+        ontology=[str(path) for path in profiles],
+    )
+
+
+@pytest.fixture(params=["memory", "kgraphpy"])
+def svedala_repository(request):
+    """A fresh repository over Svedala, on each backend in turn.
+
+    The graph is session-scoped and shared, so a test that edits it has to put
+    it back; the repository, and with it every cache, is the test's own.
+    """
+    backend = request.getfixturevalue(f"svedala_{request.param}_backend")
+    return CIMRepository(backend, default_namespace=CIM)
 
 
 # ======================================================

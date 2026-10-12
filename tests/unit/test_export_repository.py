@@ -535,3 +535,43 @@ def test_a_loaded_object_in_another_namespace_can_be_edited(nc_exchange):
     }
     report = repo.export(target)
     assert [f.source.name for f in report.changed] == ["mini_CO.xml"]
+
+
+def test_an_edited_network_code_value_leaves_one_statement_to_export(nc_exchange):
+    """Pinned before the write path changes: an edit may not leave two values."""
+    from ..fixtures.nc_mini import CONTINGENCY_EQUIPMENT, CU
+
+    repo, target = nc_exchange
+    repo.from_uri(CONTINGENCY_EQUIPMENT).name = "once"
+    repo.commit()
+    repo.from_uri(CONTINGENCY_EQUIPMENT).name = "twice"
+    repo.commit()
+
+    repo.export(target)
+
+    written = load_cimxml_graph(target / "mini_CO.xml")
+    name = URIRef(f"{CU}IdentifiedObject.name")
+    assert set(written.objects(URIRef(CONTINGENCY_EQUIPMENT), name)) == {
+        Literal("twice")
+    }
+
+
+def test_a_network_code_object_stated_in_the_wrong_namespace_cannot_be_routed(
+    nc_exchange,
+):
+    """What a write path that retyped NC objects as ``cim:`` would hand to export."""
+    from lazycim.export import UnroutableTriplesError
+
+    from ..fixtures.nc_mini import CONTINGENCY_EQUIPMENT
+
+    repo, target = nc_exchange
+    repo.db.graph.add(
+        (
+            URIRef(CONTINGENCY_EQUIPMENT),
+            URIRef(f"{CIM}IdentifiedObject.name"),
+            Literal("in the wrong namespace"),
+        )
+    )
+
+    with pytest.raises(UnroutableTriplesError):
+        repo.export(target)
