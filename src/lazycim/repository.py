@@ -310,9 +310,18 @@ class CIMRepository:
     # Refreshing
     # ======================================================
 
-    # ======================================================
-    # Refreshing
-    # ======================================================
+    def refresh_all(self) -> None:
+        """Reload every loaded object from the store, in place, in one batch.
+
+        The answer to another repository having committed: whatever this one
+        holds is read again, and anything still referencing those objects sees
+        the new values. Pending edits, created and deleted objects are treated
+        as in :meth:`refresh`.
+
+        The ontology catalogs are not touched, so a schema edited elsewhere
+        still needs ``invalidate_caches(ontology=True)``.
+        """
+        self._refresh_objects(self.object_cache.values())
 
     def refresh(self, *targets: Any) -> None:
         """Reload objects from the store and update them in place, in one batch.
