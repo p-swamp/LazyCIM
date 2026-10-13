@@ -128,16 +128,16 @@ names. Every other query keeps its count; only its text changes.
 
 Measured against Oxigraph 0.5 over HTTP, on a store of 474,000 quads (twenty
 copies of Nordic44, each profile and vocabulary in its own graph), with
-`graphs="discover"`, minimum over five runs:
+`graphs="discover"`, the fastest of five runs, over several sessions:
 
 | | Union default graph | Plain default graph |
 | --- | --- | --- |
-| First query (discovery included) | 53–78 ms, 4 queries | 115–121 ms, 4 queries |
-| `.all()` on 1,360 lines | 0.8 s | 1.6 s |
+| First query (discovery included) | 53–78 ms, 4 queries | 101–121 ms, 4 queries |
+| `.all()` on 1,360 lines | 0.8–1.0 s | 1.6–2.4 s |
 | Flip one breaker and commit | 1 request, 4 ms | 1 request, 3 ms |
 
 Without a layout, on the union server, the first query took 50–57 ms and
-`.all()` 0.6–1.0 s. Without the union, a query over several merged graphs costs
+`.all()` 0.6–1.0 s. The full figures are in `benchmarks/results/ns-graphs-named.md`. Without the union, a query over several merged graphs costs
 Oxigraph more, which shows on the query that finds the objects pointing at
 those being loaded.
 
