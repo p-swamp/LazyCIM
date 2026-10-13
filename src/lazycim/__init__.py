@@ -16,6 +16,7 @@ from lazycim.debug import debug_object
 from lazycim.export import ProfileIndex
 from lazycim.expressions import F
 from lazycim.extensions import CollectionContext
+from lazycim.graphs import GraphLayout, UnownedPredicateError
 from lazycim.lazy import CIMClass, CIMField, LazyGraphClasses, LazyList, LazyObject
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
 from lazycim.namespaces import (
@@ -117,6 +118,7 @@ __all__ = [
     "F",
     "GraphBackendModel",
     "GraphDBBackend",
+    "GraphLayout",
     "InMemoryGraphBackend",
     "KGraphPyBackend",
     "L",
@@ -131,5 +133,6 @@ __all__ = [
     "ObjectDeletedError",
     "ProfileIndex",
     "SparqlJsonResult",
+    "UnownedPredicateError",
     "debug_object",
 ]

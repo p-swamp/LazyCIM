@@ -13,6 +13,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import contextmanager
+from dataclasses import replace
 from itertools import groupby
 from operator import itemgetter
 from time import monotonic, perf_counter
@@ -49,6 +50,7 @@ from lazycim.export import (
     export_files,
 )
 from lazycim.extensions import ExtensionRegistry
+from lazycim.graphs import GraphLayout
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -121,11 +123,20 @@ class CIMRepository:
         binds and treats each pair as one namespace; ``"off"`` does not look.
         ``{data IRI: ontology IRI}`` names them outright, for a store that
         binds no prefixes, such as a SPARQL server.
+    graphs : GraphLayout | Mapping[str, str] | "discover" | None
+        The named graphs the data and its vocabularies live in, for a store
+        that keeps each CGMES profile in a graph of its own. ``None`` (the
+        default) reads the store's default graph, as always. A
+        :class:`~lazycim.graphs.GraphLayout`, or ``{profile keyword: graph
+        IRI}`` for the data graphs, says where they are; ``"discover"`` reads
+        the store's graph names once and follows the ``cgmes:model:<keyword>``
+        and ``cgmes:schema:<keyword>`` convention.
 
     Raises
     ------
     ValueError
-        For `batch_size` below 1, or a namespace option outside its choices.
+        For `batch_size` below 1, or a namespace or graphs option outside its
+        choices.
     """
 
     def __init__(
@@ -140,9 +151,13 @@ class CIMRepository:
         search_order: Sequence[str] | None = None,
         namespace_mode: str = "auto",
         namespace_aliases: str | Mapping[str, str] = "apply",
+        graphs: GraphLayout | Mapping[str, str] | str | None = None,
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+        self._discover_graphs = graphs == "discover"
+        self._layout = None if self._discover_graphs else self._graph_layout(graphs)
+        self._reading_graphs = False
         if cache_policy is None:
             cache_policy = CachePolicy.from_env()
         elif not isinstance(cache_policy, CachePolicy):
@@ -219,6 +234,45 @@ class CIMRepository:
         True
         """
         return self._registry.view()
+
+    @property
+    def graphs(self) -> GraphLayout | None:
+        """The named graphs this repository reads and writes, or None.
+
+        None reads and writes the store's default graph. With
+        ``graphs="discover"``, the first look reads the store's graph names,
+        once; a store with no graph named by the convention has no layout.
+        """
+        if self._discover_graphs and self._layout is None:
+            self._layout = self._discovered_layout()
+            self._discover_graphs = False
+        return self._layout
+
+    @staticmethod
+    def _graph_layout(graphs: object) -> GraphLayout | None:
+        """The layout a ``graphs=`` value gives, other than ``"discover"``."""
+        if graphs is None or isinstance(graphs, GraphLayout):
+            return graphs
+        if isinstance(graphs, Mapping):
+            return GraphLayout(model=graphs)
+        raise ValueError(
+            "graphs must be None, 'discover', a GraphLayout or a mapping of "
+            f"profile keyword to graph IRI, got {graphs!r}"
+        )
+
+    def _discovered_layout(self) -> GraphLayout | None:
+        """The layout the store's graph names spell, read in one query."""
+        self._reading_graphs = True
+        try:
+            rows = self._query(
+                "SELECT DISTINCT ?g WHERE { GRAPH ?g { } }", kind="ontology"
+            )
+        finally:
+            self._reading_graphs = False
+        try:
+            return GraphLayout.from_graph_names(row["g"] for row in rows if "g" in row)
+        except ValueError:
+            return None
 
     @property
     def schema_cache(self) -> dict[str, dict[str, type]]:
@@ -2035,14 +2089,22 @@ class CIMRepository:
     # Query wrapper
     # ======================================================
 
-    def _dataset_clause(self, kind: str) -> str:
+    def _dataset_clause(self, kind: str, scope: str | None = None) -> str:
         """The dataset clause (``FROM <g>``…) for a query of `kind`, or ``""``.
 
         Every query passes through here, so this is the one place that decides
-        which graphs a query reads. With nothing configured the store's default
-        graph is read, as it always was.
+        which graphs a query reads. With no graph layout the store's default
+        graph is read, as it always was. With one, a query reads the model
+        graphs, or the schema graphs when it reads the vocabulary: `scope`
+        says which, else an ``ontology`` query is the vocabulary's.
         """
-        return ""
+        if self._reading_graphs:
+            return ""
+        layout = self.graphs
+        if layout is None:
+            return ""
+        role = scope or ("schema" if kind == "ontology" else "data")
+        return layout.dataset("schema" if role == "schema" else "data")
 
     def _query(
         self,
@@ -2050,6 +2112,7 @@ class CIMRepository:
         *,
         kind: str = "other",
         terms: bool | Collection[str] = False,
+        scope: str | None = None,
     ) -> list[dict[str, Any]]:
         """Execute a SPARQL query and normalize result bindings into a list of string dicts.
 
@@ -2066,8 +2129,11 @@ class CIMRepository:
             and language kept) rather than as plain strings: ``True`` for
             every column, or their names. Only what a caller needs, since a
             value fetch has tens of thousands of rows.
+        scope : str | None
+            ``"data"`` or ``"schema"``: which graphs of a layout it reads.
+            None leaves it to `kind`.
         """
-        sparql = with_dataset(sparql, self._dataset_clause(kind))
+        sparql = with_dataset(sparql, self._dataset_clause(kind, scope))
         logger.trace("Executing {} query:\n{}", kind, sparql)
         started = perf_counter()
         result = self.db.execute(sparql)
@@ -2193,6 +2259,11 @@ class CIMRepository:
         forward: dict[str, list[dict[str, Any]]] = {uri: [] for uri in uris}
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
 
+        # With named graphs, each value says which graph holds it: that is the
+        # graph an edit replaces it in.
+        in_graphs = self.graphs is not None
+        triple = "GRAPH ?g { ?s ?p ?o . }" if in_graphs else "?s ?p ?o ."
+
         for start in range(0, len(uris), self.batch_size):
             chunk = uris[start : start + self.batch_size]
 
@@ -2200,10 +2271,10 @@ class CIMRepository:
             # longer needs a query of its own.
             for row in self._query(
                 f"""
-                SELECT ?s ?p ?o
+                SELECT ?s ?p ?o{" ?g" if in_graphs else ""}
                 WHERE {{
                     {values_block("?s", chunk)}
-                    ?s ?p ?o .
+                    {triple}
                 }}
                 """,
                 kind=kind,
@@ -2213,9 +2284,10 @@ class CIMRepository:
             ):
                 subject = row.get("s")
                 if subject in forward:
-                    forward[subject].append(
-                        {"s": subject, "p": row["p"], "o": row["o"]}
-                    )
+                    term = row["o"]
+                    if in_graphs:
+                        term = replace(term, graph=row.get("g"))
+                    forward[subject].append({"s": subject, "p": row["p"], "o": term})
 
             try:
                 reverse_rows = self._query(

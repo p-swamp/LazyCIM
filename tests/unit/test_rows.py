@@ -2,6 +2,7 @@
 
 import pytest
 
+from lazycim._rdf import Term
 from lazycim._rows import (
     coerce_literal,
     forward_fields,
@@ -89,6 +90,27 @@ def test_a_repeated_literal_keeps_the_last_value():
     )
 
     assert fields.literals == {"name": "second"}
+
+
+def test_a_reference_stated_in_two_graphs_is_one_reference_with_both_terms():
+    target = "http://grid/node"
+    stated = [
+        {
+            "p": f"{CIM}Terminal.ConnectivityNode",
+            "o": Term(target, "uri", graph=graph),
+        }
+        for graph in ("cgmes:model:EQ", "cgmes:model:TP")
+    ]
+
+    fields = forward_fields(stated)
+
+    assert fields.references == {"ConnectivityNode": [target]}
+    assert fields.references_by_predicate == {
+        f"{CIM}Terminal.ConnectivityNode": [target]
+    }
+    # Both are kept as terms: an edit removes the value from each graph.
+    graphs = [t.graph for t in fields.terms[f"{CIM}Terminal.ConnectivityNode"]]
+    assert graphs == ["cgmes:model:EQ", "cgmes:model:TP"]
 
 
 # ======================================================

@@ -52,14 +52,14 @@ def test_with_no_dataset_the_queries_are_unchanged(repo, store):
 
     fresh = RecordingRDFStore(store.graph)
     marked = CIMRepository(fresh, default_namespace=CIM)
-    marked._dataset_clause = lambda kind: ""
+    marked._dataset_clause = lambda kind, scope=None: ""
     workload(marked, fresh)
 
     assert fresh.queries == plain
 
 
 def test_every_query_passes_through_the_dataset_clause(repo, store):
-    repo._dataset_clause = lambda kind: f"# dataset for {kind}\n"
+    repo._dataset_clause = lambda kind, scope=None: f"# dataset for {kind}\n"
 
     workload(repo, store)
 
@@ -71,7 +71,7 @@ def test_every_query_passes_through_the_dataset_clause(repo, store):
 def test_the_dataset_clause_is_told_what_the_query_is_for(repo, store):
     kinds: list[str] = []
 
-    def clause(kind: str) -> str:
+    def clause(kind: str, scope: str | None = None) -> str:
         kinds.append(kind)
         return ""
 

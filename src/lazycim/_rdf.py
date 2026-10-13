@@ -14,7 +14,7 @@ do on its own.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from rdflib import BNode, Graph, Literal, URIRef
@@ -83,12 +83,17 @@ class Term:
         The literal's datatype IRI; ``None`` for a plain or language literal.
     lang : str | None
         The literal's language tag.
+    graph : str | None
+        The named graph it was read from; ``None`` for the default graph, or
+        when the read did not say. Not part of equality: a term is the same
+        value wherever it is stored.
     """
 
     value: str
     kind: str | None = None
     datatype: str | None = None
     lang: str | None = None
+    graph: str | None = field(default=None, compare=False)
 
     @property
     def is_reference(self) -> bool:
