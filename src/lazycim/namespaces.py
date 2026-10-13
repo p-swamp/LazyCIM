@@ -74,17 +74,12 @@ class NamespaceAliasWarning(NamespaceWarning):
     def __init__(self, alias: NamespaceAlias) -> None:
         self.alias = alias
         same_prefix = "yes" if alias.same_prefix else "no"
-        if alias.applied:
-            outcome = "so they are treated as the same namespace"
-        else:
-            outcome = (
-                "so they are probably the same namespace (namespace_aliases="
-                "'apply' would treat them as one)"
-            )
         super().__init__(
             f"{alias.data_uri} is used in the data and {alias.canonical_uri} in "
             f"the ontology; {alias.matched} of {alias.total} names match "
-            f"(same prefix: {same_prefix}), {outcome}."
+            f"(same prefix: {same_prefix}), so they are treated as the same "
+            "namespace. To say so without looking, pass namespace_aliases="
+            f"{{{alias.data_uri!r}: {alias.canonical_uri!r}}}."
         )
 
 
@@ -151,8 +146,9 @@ class NamespaceAlias:
         Whether both are bound to the same prefix (``eu`` and ``eu1``); always
         true for a detected alias, as only such a pair is looked at.
     applied : bool
-        Whether reads and filters treat them as one namespace
-        (``namespace_aliases="apply"``) or the alias is only reported.
+        Whether reads and filters treat them as one namespace; true for every
+        alias a repository reports. A named alias has no evidence: its
+        `matched` and `total` are 0.
     """
 
     data_uri: str

@@ -111,8 +111,12 @@ class CIMRepository:
         ``"order"`` does the same silently. ``"strict"`` raises
         :class:`~lazycim.namespaces.AmbiguousNameError`. A qualified name such
         as ``eu:BoundaryPoint`` is never ambiguous.
-    namespace_aliases : {"apply", "suggest", "off"}
-        What to do with two namespace IRIs found to name the same things.
+    namespace_aliases : {"apply", "off"} | Mapping[str, str]
+        Namespaces the data states under another IRI than the ontology's.
+        ``"apply"`` (the default) looks for them in the prefixes the store
+        binds and treats each pair as one namespace; ``"off"`` does not look.
+        ``{data IRI: ontology IRI}`` names them outright, for a store that
+        binds no prefixes, such as a SPARQL server.
 
     Raises
     ------
@@ -132,7 +136,7 @@ class CIMRepository:
         search_order: Sequence[str] | None = None,
         namespace_mode: str = "auto",
         ambiguity: str = "warn",
-        namespace_aliases: str = "apply",
+        namespace_aliases: str | Mapping[str, str] = "apply",
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")

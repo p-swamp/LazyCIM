@@ -36,7 +36,7 @@ _PACKAGE_DIR = os.path.dirname(__file__)
 
 NAMESPACE_MODES = ("auto", "explicit")
 AMBIGUITY_POLICIES = ("warn", "order", "strict")
-ALIAS_POLICIES = ("apply", "suggest", "off")
+ALIAS_POLICIES = ("apply", "off")
 
 _PREFIX = re.compile(r"^[A-Za-z_][\w.-]*$")
 
@@ -133,9 +133,11 @@ class NamespaceRegistry:
         also what the store declares, an explicit prefix winning a clash.
     ambiguity : {"warn", "order", "strict"}
         What :meth:`choose` does when a name matches several namespaces.
-    aliases : {"apply", "suggest", "off"}
-        Whether namespaces found to be equivalent are merged (``apply``),
-        only reported (``suggest``) or not looked for (``off``).
+    aliases : {"apply", "off"} | Mapping[str, str]
+        ``apply`` looks for namespaces the data states under another IRI than
+        the ontology's and treats each pair as one; ``off`` does not look. A
+        mapping ``{data IRI: ontology IRI}`` names the pairs outright, for a
+        store that binds no prefixes to find them by; nothing is looked for.
 
     Raises
     ------
@@ -155,8 +157,11 @@ class NamespaceRegistry:
         search_order: Sequence[str] | None = None,
         mode: str = "auto",
         ambiguity: str = "warn",
-        aliases: str = "apply",
+        aliases: str | Mapping[str, str] = "apply",
     ) -> None:
+        self._named_aliases = self._validate_aliases(aliases)
+        if self._named_aliases is not None:
+            aliases = "apply"
         for label, value, choices in (
             ("namespace_mode", mode, NAMESPACE_MODES),
             ("ambiguity", ambiguity, AMBIGUITY_POLICIES),
@@ -236,6 +241,30 @@ class NamespaceRegistry:
                 )
             owners[uri] = prefix
         return explicit
+
+    @staticmethod
+    def _validate_aliases(aliases: object) -> dict[str, str] | None:
+        """The aliases a mapping names, normalized; None for a policy name."""
+        if isinstance(aliases, str) or not isinstance(aliases, Mapping):
+            return None
+        named: dict[str, str] = {}
+        for data_uri, canonical in aliases.items():
+            if not (
+                isinstance(data_uri, str)
+                and isinstance(canonical, str)
+                and data_uri.strip()
+                and canonical.strip()
+            ):
+                raise ValueError(
+                    f"namespace_aliases maps {data_uri!r} to {canonical!r}; "
+                    "both must be namespace IRIs"
+                )
+            data_uri = normalize_namespace(data_uri.strip())
+            canonical = normalize_namespace(canonical.strip())
+            if data_uri == canonical:
+                raise ValueError(f"namespace_aliases maps {data_uri} to itself")
+            named[data_uri] = canonical
+        return named
 
     @staticmethod
     def _validate_order(search_order: Sequence[str] | None) -> tuple[str, ...]:
@@ -666,6 +695,13 @@ class NamespaceRegistry:
         ``NamespaceAliasWarning``.
         """
         if self._alias_cache is not None:
+            return self._alias_cache
+        if self._named_aliases is not None:
+            # Named by the user: used as given, with nothing looked for or said.
+            self._alias_cache = tuple(
+                NamespaceAlias(data_uri, canonical, 0, 0, False, True)
+                for data_uri, canonical in sorted(self._named_aliases.items())
+            )
             return self._alias_cache
         if self._alias_policy == "off" or self._mode == "explicit" or self._detecting:
             return ()

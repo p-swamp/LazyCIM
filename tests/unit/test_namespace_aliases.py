@@ -172,27 +172,6 @@ def test_invalidating_the_caches_finds_them_again_without_a_second_word():
 # ======================================================
 
 
-def test_suggest_reports_the_alias_without_applying_it():
-    repo, _ = make(namespace_aliases="suggest")
-
-    with pytest.warns(NamespaceAliasWarning, match="probably the same") as caught:
-        [alias] = repo.namespaces.aliases
-
-    assert alias.applied is False
-    assert "namespace_aliases='apply'" in str(caught[0].message)
-    assert repo._registry.equivalents(EU_SHORT) == (EU_SHORT,)
-    assert repo._registry.canonical(DATA_SHORT) == DATA_SHORT
-
-
-def test_suggest_leaves_the_filters_as_they_were():
-    repo, _ = make(namespace_aliases="suggest")
-    find_aliases(repo)
-
-    found = repo.query(L.ACLineSegments).where(F[EU_SHORT] == "L2")
-
-    assert found.count() == 0
-
-
 def test_off_looks_for_nothing_and_says_nothing():
     repo, _ = make(namespace_aliases="off")
 
@@ -526,14 +505,3 @@ def test_a_prefix_the_user_named_is_not_taken_over():
 
     assert prefixes["eu"] == "http://mine/ns#"
     assert prefixes["eu1"] == EU
-
-
-def test_a_suggested_alias_does_not_relabel_or_accept_the_prefix():
-    repo, _ = data_bound(namespace_aliases="suggest")
-
-    with pytest.warns(NamespaceAliasWarning):
-        repo.namespaces.aliases
-
-    assert repo.namespaces.prefixes["eu1"] == EU
-    with pytest.raises(KeyError, match="'eu'"):
-        repo._registry.prefix_namespace("eu")
