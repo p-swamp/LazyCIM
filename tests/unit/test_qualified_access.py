@@ -19,7 +19,6 @@ from rdflib import Literal, URIRef
 
 from lazycim import (
     AmbiguousNameError,
-    AmbiguousNameWarning,
     CIMRepository,
     F,
     L,
@@ -79,7 +78,7 @@ def both_stated():
 @pytest.fixture
 def conflicted():
     """Both stated on LINE; the search order puts eu: first, silently."""
-    return make(both_stated(), search_order=["eu", "cim"], ambiguity="order")
+    return make(both_stated(), search_order=["eu", "cim"])
 
 
 @pytest.fixture
@@ -188,8 +187,8 @@ def test_an_owner_and_field_two_namespaces_declare_is_settled_by_the_policy(
     assert repo.from_uri(LINE)["IdentifiedObject.shortName"] == "L1"
 
 
-def test_an_owner_and_field_two_namespaces_declare_raises_in_strict_mode():
-    repo, _ = make(ambiguity="strict")
+def test_an_owner_and_field_two_namespaces_declare_raises_with_no_order_or_default():
+    repo, _ = make(default_namespace=None)
     node = repo.from_uri(NODE)
 
     with pytest.raises(AmbiguousNameError):
@@ -285,9 +284,9 @@ def test_a_short_name_edit_shows_in_the_qualified_read_after_it_is_committed(
     assert line["eu:IdentifiedObject.shortName"] == "X"
 
 
-def test_a_qualified_edit_never_asks_the_ambiguity_policy():
-    """Strict mode raises for ``node.shortName``; naming the namespace is the answer."""
-    repo, store = make(ambiguity="strict")
+def test_a_qualified_edit_never_asks_the_rule():
+    """With no default, ``node.shortName`` raises; naming the namespace is the answer."""
+    repo, store = make(default_namespace=None)
     node = repo.from_uri(NODE)
 
     with no_warnings():
@@ -443,7 +442,7 @@ def test_a_value_set_by_predicate_on_a_new_object_is_written(transparent):
 
 
 def test_a_hidden_predicate_set_on_a_new_object_is_written_beside_the_field():
-    repo, store = make(ambiguity="order", search_order=["eu", "cim"])
+    repo, store = make(search_order=["eu", "cim"])
     line = repo.L.ACLineSegment(name="New", shortName="eu one")
 
     line["cim:IdentifiedObject.shortName"] = "cim one"
@@ -863,14 +862,14 @@ def set_short_name(node, repo):
     repo.commit()
 
 
-def test_the_ambiguity_warning_suggests_the_qualified_forms():
-    repo, _ = make()
+def test_the_ambiguity_error_suggests_the_qualified_forms():
+    repo, _ = make(default_namespace=None)
     node = repo.from_uri(NODE)
 
-    with pytest.warns(AmbiguousNameWarning) as caught:
+    with pytest.raises(AmbiguousNameError) as raised:
         set_short_name(node, repo)
 
-    message = str(caught[0].message)
+    message = str(raised.value)
     assert "'cim:IdentifiedObject.shortName'" in message
     assert "'eu:IdentifiedObject.shortName'" in message
 

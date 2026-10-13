@@ -33,7 +33,6 @@ def mixed_store():
     "options",
     [
         {"namespace_mode": "all"},
-        {"ambiguity": "never"},
         {"namespace_aliases": "always"},
         {"namespaces": ["cim"]},
         {"namespaces": {"": CIM}},
@@ -74,16 +73,11 @@ def test_the_settings_reach_the_registry():
         namespaces={"mine": "http://mine/ns"},
         search_order=["mine"],
         namespace_mode="explicit",
-        ambiguity="strict",
         namespace_aliases="off",
     )
 
     registry = repo._registry
-    assert (registry.mode, registry.ambiguity, registry.alias_policy) == (
-        "explicit",
-        "strict",
-        "off",
-    )
+    assert (registry.mode, registry.alias_policy) == ("explicit", "off")
     assert repo.namespaces.prefixes == {"mine": "http://mine/ns#", "cim": CIM}
     assert repo.namespaces.search_order == ("mine",)
 

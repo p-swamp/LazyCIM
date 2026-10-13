@@ -14,7 +14,7 @@ from contextlib import contextmanager
 import pytest
 from rdflib import Literal, URIRef
 
-from lazycim import AmbiguousNameError, AmbiguousNameWarning, CIMRepository, F, L
+from lazycim import AmbiguousNameError, CIMRepository, F, L
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import RDF_TYPE
@@ -204,48 +204,36 @@ def set_short_name(repo):
     repo.commit()
 
 
-def test_a_new_value_for_a_name_two_namespaces_declare_warns_and_keeps_todays_pick():
+def test_a_new_value_for_a_name_two_namespaces_declare_is_the_default_ones():
     repo, store = make()
 
-    with pytest.warns(AmbiguousNameWarning) as caught:
-        set_short_name(repo)
-
-    # What the name always meant: the last declared, eu:'s.
-    assert stated(store, NODE, EU_SHORT) == {Literal("N")}
-    message = str(caught[0].message)
-    assert "cim:IdentifiedObject.shortName" in message
-    assert "eu:IdentifiedObject.shortName" in message
-    assert "write the qualified name" in message
-
-
-def test_the_search_order_settles_a_conflict_silently_in_order_mode():
-    repo, store = make(search_order=["cim", "eu"], ambiguity="order")
-
     with no_warnings():
-        repo.from_uri(NODE).shortName = "N"
-        repo.commit()
+        set_short_name(repo)
 
     assert stated(store, NODE, CIM_SHORT) == {Literal("N")}
     assert not stated(store, NODE, EU_SHORT)
 
 
-def test_the_search_order_settles_a_conflict_with_a_warning_in_warn_mode():
-    repo, store = make(search_order=["cim", "eu"])
+def test_the_search_order_settles_a_conflict_before_the_default():
+    repo, store = make(search_order=["eu", "cim"])
 
-    with pytest.warns(AmbiguousNameWarning):
+    with no_warnings():
         set_short_name(repo)
 
-    assert stated(store, NODE, CIM_SHORT) == {Literal("N")}
+    assert stated(store, NODE, EU_SHORT) == {Literal("N")}
+    assert not stated(store, NODE, CIM_SHORT)
 
 
-def test_a_conflict_raises_in_strict_mode():
-    repo, store = make(ambiguity="strict")
+def test_a_conflict_with_neither_an_order_nor_a_default_raises():
+    repo, store = make(default_namespace=None)
     node = repo.from_uri(NODE)
 
     node.shortName = "N"
-    with pytest.raises(AmbiguousNameError, match="shortName"):
+    with pytest.raises(AmbiguousNameError, match="Write the qualified name") as raised:
         repo.commit()
 
+    assert "'cim:IdentifiedObject.shortName'" in str(raised.value)
+    assert "'eu:IdentifiedObject.shortName'" in str(raised.value)
     assert not stated(store, NODE, EU_SHORT)
 
 
@@ -261,8 +249,8 @@ def test_an_object_that_states_one_of_them_keeps_that_one_without_a_word():
     assert not stated(store, LINE, CIM_SHORT)
 
 
-def test_an_object_created_with_a_conflicting_name_follows_the_policy():
-    repo, store = make(ambiguity="strict")
+def test_an_object_created_with_a_conflicting_name_follows_the_rule():
+    repo, store = make(default_namespace=None)
 
     repo.L.ACLineSegment(name="N", shortName="S")
     with pytest.raises(AmbiguousNameError):
@@ -276,32 +264,32 @@ def both_stated():
     return graph
 
 
-def test_reading_an_object_that_states_both_follows_the_policy():
+def test_reading_an_object_that_states_both_shows_the_default_ones():
     repo, _ = make(both_stated())
 
-    with pytest.warns(AmbiguousNameWarning, match="cim:IdentifiedObject.shortName"):
+    with no_warnings():
         line = repo.from_uri(LINE)
 
-    assert line.shortName == "L1"
+    assert line.shortName == "from cim"
     assert line._values_by_predicate[CIM_SHORT] == "from cim"
     assert line._values_by_predicate[EU_SHORT] == "L1"
 
 
 def test_reading_an_object_that_states_both_takes_the_search_order_first():
-    repo, _ = make(both_stated(), search_order=["cim"], ambiguity="order")
+    repo, _ = make(both_stated(), search_order=["eu"])
 
-    assert repo.from_uri(LINE).shortName == "from cim"
+    assert repo.from_uri(LINE).shortName == "L1"
 
 
-def test_reading_an_object_that_states_both_raises_in_strict_mode():
-    repo, _ = make(both_stated(), ambiguity="strict")
+def test_reading_an_object_that_states_both_raises_with_no_order_or_default():
+    repo, _ = make(both_stated(), default_namespace=None)
 
     with pytest.raises(AmbiguousNameError):
         repo.from_uri(LINE)
 
 
-def test_the_edit_of_an_object_that_states_both_follows_the_policy_it_was_read_with():
-    repo, store = make(both_stated(), search_order=["cim"], ambiguity="order")
+def test_the_edit_of_an_object_that_states_both_follows_the_rule_it_was_read_with():
+    repo, store = make(both_stated(), search_order=["cim"])
     line = repo.from_uri(LINE)
 
     line.shortName = "X"

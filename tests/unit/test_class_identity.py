@@ -9,7 +9,6 @@ from rdflib import Graph
 
 from lazycim import (
     AmbiguousNameError,
-    AmbiguousNameWarning,
     CIMRepository,
     DynamicModelFactory,
     L,
@@ -187,12 +186,12 @@ def test_a_local_name_no_ontology_declares_has_no_class_without_a_default():
     assert repo._class_iri_for(None) is None
 
 
-def test_a_local_name_two_namespaces_declare_is_the_default_ones_with_a_warning(mixed):
-    with pytest.warns(AmbiguousNameWarning) as caught:
+def test_a_local_name_two_namespaces_declare_is_the_default_ones(mixed):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         iri = mixed._class_iri_for("Equipment")
 
     assert iri == f"{CIM}Equipment"
-    assert "cu:Equipment" in str(caught[0].message)
 
 
 def test_that_name_is_settled_by_the_search_order_when_there_is_one():
@@ -200,18 +199,13 @@ def test_that_name_is_settled_by_the_search_order_when_there_is_one():
         bound_store(),
         default_namespace=CIM,
         search_order=["cu"],
-        ambiguity="order",
     )
 
     assert repo._class_iri_for("Equipment") == f"{CU}Equipment"
 
 
-def test_that_name_is_an_error_in_strict_mode():
-    repo = CIMRepository(
-        bound_store(),
-        default_namespace=CIM,
-        ambiguity="strict",
-    )
+def test_that_name_is_an_error_with_neither_an_order_nor_a_default():
+    repo = CIMRepository(bound_store())
 
     with pytest.raises(AmbiguousNameError):
         repo._class_iri_for("Equipment")

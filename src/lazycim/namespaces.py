@@ -27,41 +27,6 @@ class NamespaceWarning(UserWarning):
     """
 
 
-class AmbiguousNameWarning(NamespaceWarning):
-    """A short name matched candidates in more than one namespace.
-
-    Parameters
-    ----------
-    name : str
-        The short name that was used, e.g. ``"Equipment"``.
-    candidates : Sequence[str]
-        The IRIs it could mean.
-    chosen : str
-        The IRI that was used.
-    qualified : Sequence[str]
-        The candidates spelled with their prefix, which settle the choice when
-        written instead of the short name. Defaults to the IRIs themselves.
-    """
-
-    def __init__(
-        self,
-        name: str,
-        candidates: Sequence[str],
-        chosen: str,
-        qualified: Sequence[str] = (),
-    ) -> None:
-        self.name = name
-        self.candidates = tuple(candidates)
-        self.chosen = chosen
-        self.qualified = tuple(qualified) or self.candidates
-        super().__init__(
-            f"{name!r} is ambiguous: it matches {', '.join(self.qualified)}. "
-            f"Using {chosen}. To choose explicitly, write the qualified name "
-            f"({' or '.join(repr(form) for form in self.qualified)}), or set "
-            "search_order= or ambiguity= on the CIMRepository."
-        )
-
-
 class NamespaceAliasWarning(NamespaceWarning):
     """Two namespace IRIs were found to name the same things.
 
@@ -84,7 +49,10 @@ class NamespaceAliasWarning(NamespaceWarning):
 
 
 class AmbiguousNameError(LookupError):
-    """A short name matched candidates in more than one namespace, in strict mode.
+    """A short name matched candidates in several namespaces, none preferred.
+
+    Raised when neither the search order nor the default namespace has one of
+    them. Writing the qualified name settles it.
 
     Attributes
     ----------
@@ -92,15 +60,22 @@ class AmbiguousNameError(LookupError):
         The short name that was used.
     candidates : tuple[str, ...]
         The IRIs it could mean.
+    qualified : tuple[str, ...]
+        The candidates spelled with their prefix; the IRIs themselves when a
+        namespace has none.
     """
 
-    def __init__(self, name: str, candidates: Sequence[str]) -> None:
+    def __init__(
+        self, name: str, candidates: Sequence[str], qualified: Sequence[str] = ()
+    ) -> None:
         self.name = name
         self.candidates = tuple(candidates)
+        self.qualified = tuple(qualified) or self.candidates
         super().__init__(
-            f"{name!r} is ambiguous: it matches {', '.join(self.candidates)}. "
-            "Name the namespace, e.g. with its prefix, or set ambiguity='warn' "
-            "or 'order' on the CIMRepository."
+            f"{name!r} is ambiguous: it matches {', '.join(self.qualified)}. "
+            f"Write the qualified name "
+            f"({' or '.join(repr(form) for form in self.qualified)}), or set "
+            "search_order= on the CIMRepository to prefer a namespace."
         )
 
 
@@ -254,7 +229,6 @@ class NamespaceView(Mapping):
 
 __all__ = [
     "AmbiguousNameError",
-    "AmbiguousNameWarning",
     "NamespaceAlias",
     "NamespaceAliasWarning",
     "NamespaceInfo",

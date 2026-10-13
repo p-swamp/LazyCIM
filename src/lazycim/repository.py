@@ -97,20 +97,17 @@ class CIMRepository:
         here on a store that holds several CIM versions, where the labels a
         store binds depend on load order.
     search_order : Sequence[str] | None
-        Prefixes (or namespace IRIs), most preferred first. Used to settle a
-        short name that more than one namespace declares.
+        Prefixes (or namespace IRIs), most preferred first. A short name that
+        several namespaces declare means the first of these that has it, else
+        the `default_namespace` one; with neither it is an
+        :class:`~lazycim.namespaces.AmbiguousNameError` naming the qualified
+        spellings. A qualified name such as ``eu:BoundaryPoint`` is never
+        ambiguous.
     namespace_mode : {"auto", "explicit"}
         Where namespaces come from. ``"auto"`` (the default) combines
         `namespaces` with those the store's RDFS declares and its backend
         binds, an explicit prefix winning a clash. ``"explicit"`` uses only
         `namespaces` and `default_namespace`, and reads nothing from the store.
-    ambiguity : {"warn", "order", "strict"}
-        What a short name declared in several namespaces does. ``"warn"`` (the
-        default) uses the first in `search_order`, else the `default_namespace`
-        one, and warns with :class:`~lazycim.namespaces.AmbiguousNameWarning`.
-        ``"order"`` does the same silently. ``"strict"`` raises
-        :class:`~lazycim.namespaces.AmbiguousNameError`. A qualified name such
-        as ``eu:BoundaryPoint`` is never ambiguous.
     namespace_aliases : {"apply", "off"} | Mapping[str, str]
         Namespaces the data states under another IRI than the ontology's.
         ``"apply"`` (the default) looks for them in the prefixes the store
@@ -135,7 +132,6 @@ class CIMRepository:
         namespaces: Mapping[str, str] | None = None,
         search_order: Sequence[str] | None = None,
         namespace_mode: str = "auto",
-        ambiguity: str = "warn",
         namespace_aliases: str | Mapping[str, str] = "apply",
     ) -> None:
         if batch_size < 1:
@@ -164,7 +160,6 @@ class CIMRepository:
             default_namespace=self.default_namespace,
             search_order=search_order,
             mode=namespace_mode,
-            ambiguity=ambiguity,
             aliases=namespace_aliases,
         )
         # Only ever read for its truth, so False and None are the same here.
@@ -845,7 +840,8 @@ class CIMRepository:
         KeyError
             For a qualified name with a prefix no namespace has.
         AmbiguousNameError
-            When several namespaces declare it and ``ambiguity="strict"``.
+            When several namespaces declare it and neither the search order
+            nor the default namespace has one.
         """
         if not reference:
             return None
@@ -878,10 +874,9 @@ class CIMRepository:
         namespaces, all applicable to the class. `held` are the predicates the
         object already states for it; one of them is the value being read or
         replaced, so it is kept (an alias of a declared predicate counts). Only
-        when the object holds none, or several that conflict, does the
-        ``ambiguity`` policy choose: ``warn`` and ``order`` take the first of the
-        search order, else what the name meant before namespaces were told
-        apart, and ``strict`` raises.
+        when the object holds none, or several that conflict, does the rule of
+        ``NamespaceRegistry.choose`` decide: the first of the search order, else
+        the default namespace's, else it is an error.
 
         Returns
         -------
@@ -1669,7 +1664,7 @@ class CIMRepository:
 
         A key is ``prefix:Owner.field`` or a full IRI, or ``Owner.field`` when
         the class (or the object's own data) has one predicate of that name;
-        several, in different namespaces, go through the ``ambiguity`` policy.
+        several, in different namespaces, are settled as a short name is.
         A predicate the data states under an alias is the one the object holds.
 
         Raises

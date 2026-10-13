@@ -23,7 +23,6 @@ from typing import Any
 from lazycim.constants import CIMS_STEREOTYPE, UML_ENUMERATION
 from lazycim.namespaces import (
     AmbiguousNameError,
-    AmbiguousNameWarning,
     NamespaceAlias,
     NamespaceAliasWarning,
     NamespaceInfo,
@@ -35,7 +34,6 @@ from lazycim.namespaces import (
 _PACKAGE_DIR = os.path.dirname(__file__)
 
 NAMESPACE_MODES = ("auto", "explicit")
-AMBIGUITY_POLICIES = ("warn", "order", "strict")
 ALIAS_POLICIES = ("apply", "off")
 
 _PREFIX = re.compile(r"^[A-Za-z_][\w.-]*$")
@@ -131,8 +129,6 @@ class NamespaceRegistry:
     mode : {"auto", "explicit"}
         ``explicit`` knows only `namespaces` and `default_namespace`; ``auto``
         also what the store declares, an explicit prefix winning a clash.
-    ambiguity : {"warn", "order", "strict"}
-        What :meth:`choose` does when a name matches several namespaces.
     aliases : {"apply", "off"} | Mapping[str, str]
         ``apply`` looks for namespaces the data states under another IRI than
         the ontology's and treats each pair as one; ``off`` does not look. A
@@ -156,7 +152,6 @@ class NamespaceRegistry:
         default_namespace: str | None = None,
         search_order: Sequence[str] | None = None,
         mode: str = "auto",
-        ambiguity: str = "warn",
         aliases: str | Mapping[str, str] = "apply",
     ) -> None:
         self._named_aliases = self._validate_aliases(aliases)
@@ -164,7 +159,6 @@ class NamespaceRegistry:
             aliases = "apply"
         for label, value, choices in (
             ("namespace_mode", mode, NAMESPACE_MODES),
-            ("ambiguity", ambiguity, AMBIGUITY_POLICIES),
             ("namespace_aliases", aliases, ALIAS_POLICIES),
         ):
             if value not in choices:
@@ -175,7 +169,6 @@ class NamespaceRegistry:
         self._query = query
         self._backend = backend
         self._mode = mode
-        self._ambiguity = ambiguity
         self._alias_policy = aliases
         self.default_namespace = default_namespace
         self._explicit = self._validate_namespaces(namespaces)
@@ -292,10 +285,6 @@ class NamespaceRegistry:
     @property
     def mode(self) -> str:
         return self._mode
-
-    @property
-    def ambiguity(self) -> str:
-        return self._ambiguity
 
     @property
     def alias_policy(self) -> str:
@@ -623,10 +612,11 @@ class NamespaceRegistry:
 
         Only candidates from *different* namespaces are ambiguous; several in
         one namespace are not, and `legacy_pick` (what LazyCIM chose before
-        namespaces were tracked) settles them. Otherwise by ``ambiguity``:
-        ``warn`` uses the first candidate in the search order when there is
-        one, else `legacy_pick`, and warns; ``order`` does the same silently;
-        ``strict`` raises.
+        namespaces were tracked) settles them. Across namespaces, in order: the
+        first namespace of the search order that has one; else the default
+        namespace's (`legacy_pick` among them first); else it is an error. The
+        answer depends on the configuration and the candidates only, never on
+        their order or on what was read before.
 
         Returns
         -------
@@ -636,7 +626,8 @@ class NamespaceRegistry:
         Raises
         ------
         AmbiguousNameError
-            In ``strict`` mode, when the candidates span namespaces.
+            When the candidates span namespaces and neither the search order
+            nor the default namespace has one; it lists the qualified spellings.
         """
         unique = sorted(set(candidates))
         if not unique:
@@ -645,20 +636,15 @@ class NamespaceRegistry:
         if len({self.split(c)[0] for c in unique}) < 2:
             return legacy or unique[0]
 
-        if self._ambiguity == "strict":
-            raise AmbiguousNameError(name, unique)
         self._ensure()
         ordered = self._first_in_order(unique)
-        if self._ambiguity == "order":
-            return ordered or legacy or unique[0]
-        chosen = ordered or legacy or unique[0]
-        self._warn_once(
-            (name, tuple(unique)),
-            AmbiguousNameWarning(
-                name, unique, chosen, [self.qualify(c) for c in unique]
-            ),
-        )
-        return chosen
+        if ordered is not None:
+            return ordered
+        default = self.default_namespace
+        in_default = [c for c in unique if default and self.split(c)[0] == default]
+        if in_default:
+            return legacy if legacy in in_default else in_default[0]
+        raise AmbiguousNameError(name, unique, [self.qualify(c) for c in unique])
 
     def _first_in_order(self, candidates: Sequence[str]) -> str | None:
         """The candidate whose namespace comes first in the search order."""
