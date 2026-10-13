@@ -140,7 +140,7 @@ def test_a_prefix_names_the_namespace_without_discovery_in_explicit_mode():
 
     assert type(point)._class_iri == f"{EU}BoundaryPoint"
     assert store.query_count > 0  # the ontology of the class, not discovery
-    assert not any("subClassOf" in q and "UNION" in q for q in store.queries)
+    assert not any("AS ?kind" in q for q in store.queries)
 
 
 def test_a_class_nothing_declares_is_created_in_the_default_namespace_and_refused():
@@ -424,7 +424,7 @@ def test_naming_the_namespace_skips_the_lookup():
 
     repo.query(L.BoundaryPoints, namespace=EU).count()
 
-    assert not any("UNION" in query for query in store.queries)
+    assert not any("AS ?kind" in query for query in store.queries)
 
 
 def test_a_query_over_the_default_namespace_is_unchanged():
@@ -468,7 +468,7 @@ def test_an_explicit_repository_queries_the_default_namespace_only():
     repo, store = make(namespace_mode="explicit")
 
     assert repo.query(L.BoundaryPoints).count() == 0
-    assert not any("UNION" in query for query in store.queries)
+    assert not any("AS ?kind" in query for query in store.queries)
 
 
 def test_a_collection_of_a_loaded_object_keeps_its_own_class():

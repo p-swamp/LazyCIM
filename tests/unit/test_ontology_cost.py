@@ -86,20 +86,19 @@ def test_an_undeclared_range_is_cached_as_absent(cim_model):
 # ======================================================
 
 
-def test_discovering_a_schema_costs_one_domain_query(cim_model):
-    """The whole inheritance chain is asked for in one query, not one per class."""
+def test_once_the_schema_is_read_a_class_schema_costs_nothing(cim_model):
     repo, store = cim_model
-    repo._ontology.chain(f"{CIM}ACLineSegment")  # Isolate the domain cost.
+    repo._ontology.chain(f"{CIM}ACLineSegment")
 
     store.reset_counts()
     schema = repo._ontology.schema(f"{CIM}ACLineSegment")
 
     assert {"mRID", "name", "r", "x"} <= set(schema)
     assert (schema["mRID"], schema["name"], schema["r"]) == (str, str, float)
-    assert store.query_count == 1
+    assert store.query_count == 0
 
 
-def test_the_ontology_schema_costs_one_domain_query(cim_model):
+def test_once_the_schema_is_read_the_ontology_schema_costs_nothing(cim_model):
     repo, store = cim_model
     repo._ontology.chain(f"{CIM}ACLineSegment")
 
@@ -107,20 +106,44 @@ def test_the_ontology_schema_costs_one_domain_query(cim_model):
     schema = repo._ontology.ontology_schema("ACLineSegment", CIM)
 
     assert schema["r"][1] == f"{CIM}Conductor.r"
-    assert store.query_count == 1
+    assert store.query_count == 0
 
 
-def test_ontology_lookups_are_reported_as_ontology_work(cim_model):
+def test_the_whole_schema_is_one_query_whatever_classes_follow(cim_model):
     repo, _ = cim_model
+    ontology = repo._ontology
 
     with repo.measure() as work:
-        repo._ontology.ontology_schema("ACLineSegment", CIM)
-        repo._ontology.range_of(f"{CIM}Terminal.ConductingEquipment")
+        ontology.ontology_schema("ACLineSegment", CIM)
+        ontology.range_of(f"{CIM}Terminal.ConductingEquipment")
+        ontology.chain(f"{CIM}Terminal")
+        ontology.descendants(f"{CIM}Equipment")
+        ontology.domain_properties([f"{CIM}Terminal"])
 
-    # One subClassOf query per class, one domain query, one range query, and
-    # the one-off read of the store's namespaces (the top of the chain asks
-    # whether it is an alias of another class).
-    assert work.by_kind == {"ontology": len(ACLINESEGMENT_CHAIN) + 3}
+    # The schema, and the one-off read of the store's namespaces (the top of a
+    # chain asks whether it is an alias of another class).
+    assert work.by_kind == {"ontology": 2}
+
+
+def test_a_store_that_cannot_answer_the_whole_schema_is_asked_class_by_class(
+    cim_model,
+):
+    repo, store = cim_model
+    answer = store.execute
+
+    def refusing_the_schema_read(query):
+        if "?child ?parent ?property" in query:
+            raise ValueError("the store is away")
+        return answer(query)
+
+    store.execute = refusing_the_schema_read
+
+    assert repo._ontology.chain(f"{CIM}ACLineSegment") == ACLINESEGMENT_CHAIN
+    assert (
+        repo._ontology.range_of(f"{CIM}Terminal.ConductingEquipment")
+        == f"{CIM}ConductingEquipment"
+    )
+    assert "r" in repo._ontology.schema(f"{CIM}ACLineSegment")
 
 
 def test_domain_properties_carry_their_range_for_every_class_asked(cim_model):

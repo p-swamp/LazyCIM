@@ -170,11 +170,11 @@ def test_exists_is_a_single_query_at_any_size(synthetic_repository):
 
 
 def test_the_first_query_pays_for_namespace_discovery_once(synthetic_repository):
-    """Reading the store's namespaces, hierarchy and aliases is paid once.
+    """The first query pays two discovery reads beside its own, once.
 
-    The first query costs the discovery query, the one that reads the class
-    hierarchy (a class stands for its subclasses) and the predicate catalog
-    (which tells whether a namespace is an alias of another), beside its own.
+    The store's namespaces, and the whole schema in one read (the class
+    hierarchy a class stands for its subclasses through, with every domain
+    and range). The predicate catalog is not needed until something filters.
     """
     for n_lines in (SMALL, LARGE):
         repo, store = synthetic_repository(n_lines, default_namespace=CIM)
@@ -185,42 +185,37 @@ def test_the_first_query_pays_for_namespace_discovery_once(synthetic_repository)
         with repo.measure() as second:
             repo.query(L.ACLineSegments).count()
 
-        assert (first.queries, second.queries) == (4, 1)
+        assert (first.queries, second.queries) == (3, 1)
         assert first.by_kind["ontology"] == 2
-        assert first.by_kind["catalog"] == 1
+        assert first.by_kind.get("catalog", 0) == 0
         assert second.by_kind.get("ontology", 0) == 0
-        assert second.by_kind.get("catalog", 0) == 0
 
 
 def test_namespace_discovery_is_a_bounded_one_off_cost(synthetic_repository):
     """What namespaces cost is three reads, however large the graph and however
     many classes and queries follow.
 
-    The three are the store's namespaces, the class hierarchy (a class stands
-    for its subclasses) and the predicate catalog (which also says whether a
-    namespace is an alias). Each is read once per repository.
+    The three are the store's namespaces, the whole schema and the predicate
+    catalog (on the first filter). Each is read once per repository.
     """
-    firsts = []
+    totals = []
     for n_lines in (SMALL, LARGE):
         repo, _store = synthetic_repository(n_lines, default_namespace=CIM)
 
-        with repo.measure() as first:
+        with repo.measure() as work:
             repo.query(L.ACLineSegments).count()
-        with repo.measure() as later:
-            # Other classes, a deeper hierarchy walk, a filter: no new reads.
+            # Other classes, a deeper hierarchy walk, a filter.
             repo.query(L.Terminals).count()
             repo.query(L.ConductingEquipments).count()
             repo.query(L.ACLineSegments).where(F.name == "x").count()
 
-        namespace_reads = first.by_kind["ontology"] + first.by_kind["catalog"]
-        firsts.append((first.queries, namespace_reads))
-        assert namespace_reads == 3
-        assert later.by_kind.get("ontology", 0) == 0
-        assert later.by_kind.get("catalog", 0) == 0
-        assert later.queries == 3
+        one_off = work.by_kind["ontology"] + work.by_kind.get("catalog", 0)
+        totals.append((work.queries, one_off))
+        assert one_off == 3
+        assert work.by_kind["plan"] == 4
 
     # The same at any size.
-    assert firsts[0] == firsts[1]
+    assert totals[0] == totals[1]
 
 
 def test_first_does_not_pay_for_the_rows_it_skips(synthetic_repository):
@@ -250,23 +245,22 @@ def test_a_cached_object_costs_nothing(synthetic_repository):
 # ======================================================
 
 
-def test_ontology_discovery_is_repeated_for_every_new_class(synthetic_repository):
-    """B1 and B3 must collapse this to a bounded, one-off cost."""
-    repo, store = synthetic_repository(SMALL, default_namespace=CIM)
+def test_a_new_class_costs_no_ontology_query_once_the_schema_is_read(
+    synthetic_repository,
+):
+    """The whole schema is read once; a class seen later is answered from it."""
+    repo, _store = synthetic_repository(SMALL, default_namespace=CIM)
     repo.from_uri("http://grid/line-0")
-    store.reset_counts()
 
-    # A class not seen yet re-runs the whole subClassOf/domain walk.
-    repo.from_uri("http://grid/terminal-0-0")
+    with repo.measure() as work:
+        repo.from_uri("http://grid/terminal-0-0")
 
-    assert store.query_count > 3
+    assert work.by_kind.get("ontology", 0) == 0
+    assert work.by_kind["instance"] == 2
 
 
-def test_touching_an_absent_collection_costs_queries(synthetic_repository):
-    """_resolve_empty_collection runs a range query per ontology predicate.
-
-    B3 must make repeated access free by caching the resolution outcome.
-    """
+def test_touching_an_absent_collection_costs_no_query(synthetic_repository):
+    """Resolving an absent collection reads ranges, which came with the schema."""
     repo, store = synthetic_repository(SMALL, default_namespace=CIM)
     node = repo.from_mRID("CN-0-0")
     store.reset_counts()
@@ -275,7 +269,7 @@ def test_touching_an_absent_collection_costs_queries(synthetic_repository):
         with pytest.raises(AttributeError):
             node.Analogs
 
-    assert store.query_count > 0
+    assert store.query_count == 0
 
 
 def test_a_second_object_of_a_known_class_costs_no_ontology_queries(

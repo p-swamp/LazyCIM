@@ -32,8 +32,8 @@ def test_an_association_is_not_an_attribute(ontology):
     assert not ontology.is_attribute(f"{CIM}Terminal.ConductingEquipment")
 
 
-def test_a_property_that_was_never_read_is_not_an_attribute(ontology):
-    assert not ontology.is_attribute(f"{CIM}Breaker.open")
+def test_a_property_the_vocabulary_does_not_declare_is_not_an_attribute(ontology):
+    assert not ontology.is_attribute(f"{CIM}Breaker.undeclared")
 
 
 def test_the_declared_range_comes_with_the_domain(ontology):
@@ -52,7 +52,8 @@ def test_reading_the_data_type_costs_no_extra_query():
 
     repo._ontology.domain_properties(chain)
 
-    assert store.query_count == 1
+    # Read with the rest of the schema, once.
+    assert store.query_count == 0
 
 
 def test_clearing_forgets_what_was_read(ontology):

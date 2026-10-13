@@ -217,9 +217,8 @@ def test_a_class_without_declared_parents_asks_the_hook_for_its_canonical_form()
         return {"data:X": "onto:X"}.get(iri, iri)
 
     def query(text, **_kwargs):
-        if "<onto:X>" in text:
-            return [{"parent": "onto:Y"}]
-        return []
+        # The whole schema, read once: onto:X is beneath onto:Y.
+        return [{"child": "onto:X", "parent": "onto:Y"}]
 
     ontology = Ontology(query, canonical=canonical)
 
@@ -237,7 +236,7 @@ def test_a_canonical_form_that_is_the_class_itself_adds_nothing():
 def test_the_hook_is_not_asked_about_a_class_that_has_parents():
     seen = []
     ontology = Ontology(
-        lambda text, **k: [{"parent": "P"}] if "<C>" in text else [],
+        lambda text, **k: [{"child": "C", "parent": "P"}],
         canonical=lambda iri: seen.append(iri) or iri,
     )
 
@@ -266,7 +265,7 @@ def test_without_looking_for_aliases_nothing_is_read_for_a_class_chain():
 
     repo._ontology.chain(f"{CIM}IdentifiedObject")
 
-    assert not any("UNION" in query for query in store.queries)
+    assert not any("FILTER EXISTS" in query for query in store.queries)
 
 
 def test_a_data_namespace_named_by_the_user_is_still_an_alias():

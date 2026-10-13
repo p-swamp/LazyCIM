@@ -115,8 +115,10 @@ def test_a_store_that_cannot_answer_has_no_hierarchy_and_is_asked_again():
     ontology = Ontology(failing)
 
     assert ontology.descendants("A") == ("A",)
+    asked = len(calls)  # the whole schema, then the hierarchy alone
     assert ontology.descendants("A") == ("A",)
-    assert len(calls) == 2
+    assert asked == 2
+    assert len(calls) == 2 * asked
 
 
 def test_the_chain_of_a_class_is_unchanged_by_the_hierarchy():
