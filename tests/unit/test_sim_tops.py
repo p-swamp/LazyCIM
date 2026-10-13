@@ -1,11 +1,13 @@
 """The TOPS exporter on the three-bus grid of ``tests/fixtures/sim_grid.py``."""
 
 import pytest
+from rdflib import URIRef
 
+from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim import SimExportError, get_exporter
 from lazycim.sim.tops import TopsExporter, disconnect_open_switches
 
-from ..fixtures.sim_grid import tiny_grid
+from ..fixtures.sim_grid import CIM, tiny_grid
 
 
 @pytest.fixture
@@ -17,6 +19,23 @@ def _rows(table):
     """A TOPS table as a list of ``{column: value}`` dicts."""
     header, *rows = table
     return [dict(zip(header, row, strict=True)) for row in rows]
+
+
+def test_a_load_whose_class_is_a_kind_of_energy_consumer_is_exported_once():
+    # The CGMES vocabulary makes ConformLoad an EnergyConsumer; reading both
+    # classes must not export the same load twice.
+    repo = tiny_grid()
+    repo.db.graph.add(
+        (
+            URIRef(f"{CIM}ConformLoad"),
+            URIRef(RDFS_SUBCLASS_OF),
+            URIRef(f"{CIM}EnergyConsumer"),
+        )
+    )
+
+    sim = get_exporter("tops", repo).build()
+
+    assert [row["name"] for row in _rows(sim.model["loads"])] == ["LD1"]
 
 
 def test_tops_is_registered():

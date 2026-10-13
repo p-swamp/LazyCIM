@@ -212,12 +212,14 @@ class TopsExporter(Exporter):
     def _read(self, *tokens: Any, **columns: Any) -> list[tuple[Any, str]]:
         """Each object of the classes with the columns asked for, and its row name.
 
-        Row names are distinct across the classes read together.
+        Row names are distinct across the classes read together. Each class is
+        read for its own objects only, not its subclasses: the classes read
+        together may be a class and its subclasses, as the loads are.
         """
         rows = [
             row
             for token in tokens
-            for row in self.repo.query(token)
+            for row in self.repo.query(token, polymorphic=False)
             .to_dataframe(mRID=F.mRID, name=F.name, **columns)
             .itertuples()
         ]
