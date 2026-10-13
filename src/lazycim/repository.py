@@ -99,12 +99,11 @@ class CIMRepository:
     search_order : Sequence[str] | None
         Prefixes (or namespace IRIs), most preferred first. Used to settle a
         short name that more than one namespace declares.
-    namespace_mode : {"auto", "explicit", "discover"}
+    namespace_mode : {"auto", "explicit"}
         Where namespaces come from. ``"auto"`` (the default) combines
         `namespaces` with those the store's RDFS declares and its backend
         binds, an explicit prefix winning a clash. ``"explicit"`` uses only
         `namespaces` and `default_namespace`, and reads nothing from the store.
-        ``"discover"`` uses only what the store declares.
     ambiguity : {"warn", "order", "strict"}
         What a short name declared in several namespaces does. ``"warn"`` (the
         default) uses the first in `search_order`, else the `default_namespace`

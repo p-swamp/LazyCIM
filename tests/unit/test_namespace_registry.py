@@ -132,11 +132,11 @@ def test_a_namespace_is_normalised_like_the_default_namespace():
 
 def test_the_options_are_readable():
     registry = NamespaceRegistry(
-        lambda *a, **k: [], None, mode="discover", ambiguity="order", aliases="off"
+        lambda *a, **k: [], None, mode="explicit", ambiguity="order", aliases="off"
     )
 
     assert (registry.mode, registry.ambiguity, registry.alias_policy) == (
-        "discover",
+        "explicit",
         "order",
         "off",
     )
@@ -315,18 +315,6 @@ def test_the_explicit_mode_reads_nothing(store):
     assert registry.classes_named("BoundaryPoint") == []
     assert registry.view().prefixes == {"cim": CIM}
     assert store.query_count == 0
-
-
-def test_the_discover_mode_ignores_what_was_named(store):
-    registry = NamespaceRegistry(
-        querying(store),
-        Bindings({"cim": CIM}),
-        namespaces={"mine": "http://mine/ns#"},
-        mode="discover",
-    )
-
-    assert "mine" not in registry.view().prefixes
-    assert registry.view()["cim"].uri == CIM
 
 
 def test_the_classes_are_found_by_local_name(registry):

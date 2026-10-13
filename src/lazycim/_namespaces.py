@@ -32,7 +32,7 @@ from lazycim.namespaces import (
 #: Warnings skip every frame under this directory to reach the user's code.
 _PACKAGE_DIR = os.path.dirname(__file__)
 
-NAMESPACE_MODES = ("auto", "explicit", "discover")
+NAMESPACE_MODES = ("auto", "explicit")
 AMBIGUITY_POLICIES = ("warn", "order", "strict")
 ALIAS_POLICIES = ("apply", "suggest", "off")
 
@@ -118,10 +118,9 @@ class NamespaceRegistry:
         The namespace short names fall back to; registered like any other.
     search_order : Sequence[str] | None
         Prefixes (or namespace IRIs), most preferred first.
-    mode : {"auto", "explicit", "discover"}
-        ``explicit`` knows only `namespaces` and `default_namespace`;
-        ``discover`` only what the store declares; ``auto`` both, an explicit
-        prefix winning a clash.
+    mode : {"auto", "explicit"}
+        ``explicit`` knows only `namespaces` and `default_namespace`; ``auto``
+        also what the store declares, an explicit prefix winning a clash.
     ambiguity : {"warn", "order", "strict"}
         What :meth:`choose` does when a name matches several namespaces.
     aliases : {"apply", "suggest", "off"}
@@ -312,11 +311,9 @@ class NamespaceRegistry:
             bound = {str(prefix): str(uri) for prefix, uri in pairs}
         except (TypeError, ValueError, AttributeError):
             return {}
-        wanted = set(used)
-        if self._mode != "discover":
-            wanted |= set(self._explicit.values())
-            if self.default_namespace:
-                wanted.add(self.default_namespace)
+        wanted = set(used) | set(self._explicit.values())
+        if self.default_namespace:
+            wanted.add(self.default_namespace)
         return {
             prefix: uri
             for prefix, uri in sorted(bound.items())
@@ -345,16 +342,15 @@ class NamespaceRegistry:
             taken.add(candidate)
             entries[uri] = (candidate, {source})
 
-        if self._mode != "discover":
-            for prefix, uri in self._explicit.items():
-                add(uri, prefix, "explicit")
+        for prefix, uri in self._explicit.items():
+            add(uri, prefix, "explicit")
         bound_by_uri: dict[str, str] = {}
         for prefix, uri in bindings.items():
             bound_by_uri.setdefault(uri, prefix)
         # Explicit prefixes are claimed first, so a bound one that clashes with
         # them is relabelled by `add` rather than shadowing them.
         default = self.default_namespace
-        if default and self._mode != "discover":
+        if default:
             add(default, bound_by_uri.get(default), "default")
         for uri in sorted(used | set(bound_by_uri)):
             add(uri, bound_by_uri.get(uri), "ontology" if uri in used else "backend")

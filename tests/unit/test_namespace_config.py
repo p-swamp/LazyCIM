@@ -48,6 +48,11 @@ def test_a_bad_namespace_setting_is_a_value_error(options):
         CIMRepository(mixed_store(), **options)
 
 
+def test_the_discover_mode_is_gone_and_the_error_names_the_two_left():
+    with pytest.raises(ValueError, match="'auto', 'explicit', got 'discover'"):
+        CIMRepository(mixed_store(), namespace_mode="discover")
+
+
 def test_the_namespace_settings_are_keyword_only():
     with pytest.raises(TypeError):
         CIMRepository(mixed_store(), CIM, 100, {"cim": CIM})
