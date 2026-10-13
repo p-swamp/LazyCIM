@@ -19,7 +19,7 @@ from rdflib import Literal, URIRef
 from lazycim import CIMRepository, F, L, NamespaceAliasWarning, NamespaceWarning
 from lazycim._namespaces import NamespaceRegistry
 
-from ..conftest import RecordingRDFStore
+from ..conftest import RecordingRDFStore, reported_outside_lazycim
 from ..fixtures.namespaces import (
     CIM,
     EU,
@@ -121,7 +121,9 @@ def test_the_alias_warning_is_reported_where_the_user_looked():
     with pytest.warns(NamespaceAliasWarning) as caught:
         repo.namespaces.aliases
 
-    assert caught[0].filename == __file__
+    # Not compared with this file: under mutation testing, mutmut's trampoline
+    # sits between the library and the test.
+    assert reported_outside_lazycim(caught[0])
 
 
 def test_the_view_lists_the_alias():
