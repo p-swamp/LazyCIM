@@ -1105,12 +1105,11 @@ class CIMRepository:
         for obj in list(self._deleted.values()):
             operations.extend(self._deletion_operations(obj))
 
-        for kind, run in groupby(operations, key=itemgetter(0)):
-            triples = [operation for _kind, operation in run]
-            if kind == "add":
-                self._write_triples(triples)
-            else:
-                self._remove_triples(triples)
+        runs = [
+            (kind, [operation for _kind, operation in run])
+            for kind, run in groupby(operations, key=itemgetter(0))
+        ]
+        self._apply_runs(runs)
 
         self._refresh_terms(operations)
 
@@ -1122,6 +1121,28 @@ class CIMRepository:
         self._created.clear()
         self._modified.clear()
         self._deleted.clear()
+
+    def _apply_runs(self, runs: list[tuple[str, list[tuple]]]) -> None:
+        """Send a commit's runs of additions and removals, in order.
+
+        A backend with ``apply`` takes them all at once, as one request;
+        any other gets one call per run.
+        """
+        apply = getattr(self.db, "apply", None)
+        if apply is None:
+            for kind, triples in runs:
+                if kind == "add":
+                    self._write_triples(triples)
+                else:
+                    self._remove_triples(triples)
+            return
+        if not any(triples for _kind, triples in runs):
+            return
+        apply(runs)
+        self.stats.record_write(
+            written=sum(len(t) for kind, t in runs if kind == "add"),
+            removed=sum(len(t) for kind, t in runs if kind != "add"),
+        )
 
     def _write_triples(self, triples: list[tuple]) -> None:
         """Send additions to the backend, in one call when it supports it."""
