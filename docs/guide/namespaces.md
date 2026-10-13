@@ -55,7 +55,8 @@ data uses. See [What it costs](#what-it-costs).
 | --- | --- | --- |
 | `"auto"` (default) | what you name with `namespaces=` and `default_namespace`, plus what the store's RDFS declares and its backend binds. A prefix you name wins a clash. | almost always |
 | `"explicit"` | only `namespaces=` and `default_namespace`. Nothing is read from the store, and nothing is looked for. | you want exactly the behaviour from before namespaces were tracked, or no discovery queries |
-| `"discover"` | only what the store declares; `namespaces=` is ignored. | you want the store to be the single source of truth |
+
+With nothing named, `"auto"` knows only what the store declares.
 
 ```python
 explicit = load_nordic44(namespace_mode="explicit", namespaces={"eu": EU})
