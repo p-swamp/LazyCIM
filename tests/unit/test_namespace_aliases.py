@@ -14,13 +14,12 @@ import warnings
 from typing import ClassVar
 
 import pytest
-from rdflib import Graph, Literal, URIRef
+from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository, F, L, NamespaceAliasWarning, NamespaceWarning
 from lazycim._namespaces import NamespaceRegistry
 
 from ..conftest import RecordingRDFStore
-from ..fixtures.graphs import RDF_TYPE, add_property
 from ..fixtures.namespaces import (
     CIM,
     EU,
@@ -78,10 +77,11 @@ def test_a_data_namespace_with_the_ontologys_names_is_its_alias():
     assert len(aliases) == 1
     alias = aliases[0]
     assert (alias.data_uri, alias.canonical_uri) == (EU_DATA, EU)
-    # shortName is declared in cim: too, so it counts for no one namespace.
-    assert (alias.matched, alias.total) == (5, 6)
+    # Of the eight names only eu: declares, five are stated under EU_DATA;
+    # shortName is declared in cim: too, so it is no evidence for eu:.
+    assert (alias.matched, alias.total) == (5, 8)
     assert alias.applied is True
-    assert alias.same_prefix is False
+    assert alias.same_prefix is True
 
 
 def test_two_ontology_namespaces_are_never_aliased():
@@ -108,8 +108,8 @@ def test_the_alias_is_reported_once_naming_both_uris_and_the_evidence():
     message = str(warning.message)
     assert EU_DATA in message
     assert EU in message
-    assert "5 of 6 names match" in message
-    assert "same prefix: no" in message
+    assert "5 of 8 names match" in message
+    assert "same prefix: yes" in message
     assert "treated as the same namespace" in message
     assert warning.category is NamespaceAliasWarning
     assert issubclass(NamespaceAliasWarning, NamespaceWarning)
@@ -365,110 +365,6 @@ def test_stored_data_is_never_rewritten(eu_only):
 
 
 # ======================================================
-# The rule: evidence, not a guess
-# ======================================================
-
-ONTOLOGY = "http://onto.example/a#"
-OTHER_ONTOLOGY = "http://onto.example/b#"
-DATA = "http://data.example/a/1#"
-
-
-def evidence_graph(declared_in, stated):
-    """Ontologies declaring ``Thing.<name>`` in each namespace, and data stating names.
-
-    `declared_in` maps a namespace to the names it declares; `stated` is the list
-    of names the data states under ``DATA``.
-    """
-    graph = Graph()
-    for namespace, names in declared_in.items():
-        for name in names:
-            add_property(graph, f"{namespace}Thing.{name}", f"{namespace}Thing")
-    graph.add((URIRef("http://x/1"), URIRef(RDF_TYPE), URIRef(f"{DATA}Thing")))
-    for name in stated:
-        graph.add((URIRef("http://x/1"), URIRef(f"{DATA}Thing.{name}"), Literal(name)))
-    return graph
-
-
-def aliases_of(graph, **options):
-    repo = CIMRepository(RecordingRDFStore(graph), **options)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", NamespaceAliasWarning)
-        return repo.namespaces.aliases
-
-
-NAMES = ["a", "b", "c", "d", "e"]
-
-
-def test_five_names_of_which_four_resolve_is_enough():
-    # Thing itself is a sixth name, stated as the type, which resolves too.
-    graph = evidence_graph({ONTOLOGY: NAMES[:4]}, NAMES)
-
-    [alias] = aliases_of(graph)
-
-    assert (alias.data_uri, alias.canonical_uri) == (DATA, ONTOLOGY)
-    assert (alias.matched, alias.total) == (5, 6)
-
-
-def test_exactly_the_share_asked_for_is_enough():
-    graph = evidence_graph({ONTOLOGY: ["a", "b", "c"]}, ["a", "b", "c", "x"])
-
-    [alias] = aliases_of(graph)
-
-    assert (alias.matched, alias.total) == (4, 5)
-
-
-def test_below_the_share_is_not_an_alias():
-    graph = evidence_graph({ONTOLOGY: ["a", "b"]}, ["a", "b", "x", "y", "z"])
-
-    assert aliases_of(graph) == ()
-
-
-def test_too_few_names_are_not_an_alias():
-    graph = Graph()
-    for name in ("a", "b"):
-        add_property(graph, f"{ONTOLOGY}Thing.{name}", f"{ONTOLOGY}Thing")
-        graph.add((URIRef("http://x/1"), URIRef(f"{DATA}Thing.{name}"), Literal(name)))
-
-    assert aliases_of(graph) == ()
-
-
-def test_a_name_in_two_ontology_namespaces_counts_for_neither():
-    both = {ONTOLOGY: NAMES, OTHER_ONTOLOGY: NAMES}
-
-    assert aliases_of(evidence_graph(both, NAMES)) == ()
-
-
-def test_a_tie_between_two_ontology_namespaces_is_not_an_alias():
-    graph = evidence_graph(
-        {ONTOLOGY: ["a", "b", "c"], OTHER_ONTOLOGY: ["d", "e", "f"]},
-        ["a", "b", "c", "d", "e", "f"],
-    )
-
-    assert aliases_of(graph) == ()
-
-
-def test_names_split_across_two_ontologies_are_not_an_alias_of_either():
-    graph = evidence_graph(
-        {ONTOLOGY: ["a", "b", "c", "d"], OTHER_ONTOLOGY: ["e", "f"]},
-        ["a", "b", "c", "d", "e", "f"],
-    )
-
-    assert aliases_of(graph) == ()
-
-
-def test_a_namespace_the_ontology_declares_names_in_is_never_an_alias():
-    graph = evidence_graph({ONTOLOGY: NAMES, DATA: ["x"]}, NAMES)
-
-    assert aliases_of(graph) == ()
-
-
-def test_a_data_namespace_matching_no_ontology_is_not_an_alias():
-    graph = evidence_graph({ONTOLOGY: ["p", "q", "r"]}, NAMES)
-
-    assert aliases_of(graph) == ()
-
-
-# ======================================================
 # A shared prefix is only confidence
 # ======================================================
 
@@ -517,15 +413,15 @@ def test_the_prefixes_that_differ_are_not_the_same_prefix():
 def test_a_store_that_fails_while_the_data_is_read_is_asked_again():
     repo, _ = make()
     registry = repo._registry
-    real = registry._data_names
+    real = registry._stated
 
-    def failing():
+    def failing(iris):
         raise ValueError("the store is away")
 
-    registry._data_names = failing
+    registry._stated = failing
     assert registry.aliases() == ()
 
-    registry._data_names = real
+    registry._stated = real
     with pytest.warns(NamespaceAliasWarning):
         assert len(registry.aliases()) == 1
 
@@ -543,11 +439,11 @@ def test_looking_for_aliases_inside_the_search_does_not_start_another():
     registry = repo._registry
     seen = []
 
-    def data():
+    def stated(iris):
         seen.append(registry.aliases())
-        return {}
+        return set()
 
-    registry._data_names = data
+    registry._stated = stated
     registry.aliases()
 
     assert seen == [()]
@@ -613,19 +509,6 @@ def test_a_filter_by_the_data_prefix_matches_the_data():
         found = query.all()
 
     assert [line.uri for line in found] == [LINE_2]
-
-
-def test_a_prefix_the_data_uses_and_the_ontology_does_not_is_still_accepted():
-    class OtherPrefix(DataBoundStore):
-        prefixes: ClassVar[dict[str, str]] = {"cim": CIM, "ext": EU_DATA, "eu": EU}
-
-    repo = CIMRepository(OtherPrefix(multi_namespace_graph()), default_namespace=CIM)
-
-    with pytest.warns(NamespaceAliasWarning, match="same prefix: no"):
-        repo.namespaces.aliases
-
-    assert repo._registry.prefix_namespace("ext") == EU
-    assert repo.namespaces.prefixes["eu"] == EU
 
 
 def test_an_unknown_prefix_stays_an_error_beside_an_alias():

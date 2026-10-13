@@ -40,6 +40,7 @@ from ..fixtures.namespaces import (
     NC,
     NODE,
     URL,
+    bound_multi_namespace_graph,
     multi_namespace_graph,
 )
 
@@ -608,8 +609,11 @@ def test_a_filter_binds_the_predicates_of_every_namespace(mixed):
     assert f"<{EU}IdentifiedObject.shortName>" in plan.patterns
 
 
-def test_a_data_namespace_is_aliased_to_its_ontology_namespace(mixed):
-    repo, _ = mixed
+def test_a_data_namespace_is_aliased_to_its_ontology_namespace():
+    # Bound as the files bind them: the data's eu beside the ontology's.
+    repo = CIMRepository(
+        RecordingRDFStore(bound_multi_namespace_graph()), default_namespace=CIM
+    )
 
     with pytest.warns(NamespaceAliasWarning, match="treated as the same namespace"):
         aliases = {a.data_uri: a.canonical_uri for a in repo.namespaces.aliases}

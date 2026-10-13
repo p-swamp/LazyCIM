@@ -145,10 +145,11 @@ class NamespaceAlias:
     canonical_uri : str
         The IRI the ontology declares.
     matched, total : int
-        How many of the data's distinct names resolve in the canonical
-        namespace, out of how many were looked at.
+        How many of the names only the canonical namespace declares are
+        stated under the data's IRI, out of how many it declares.
     same_prefix : bool
-        Whether both are bound to the same prefix, which only adds confidence.
+        Whether both are bound to the same prefix (``eu`` and ``eu1``); always
+        true for a detected alias, as only such a pair is looked at.
     applied : bool
         Whether reads and filters treat them as one namespace
         (``namespace_aliases="apply"``) or the alias is only reported.

@@ -160,7 +160,6 @@ class CIMRepository:
             mode=namespace_mode,
             ambiguity=ambiguity,
             aliases=namespace_aliases,
-            data_names=self._predicates.data_namespaces,
         )
         # Only ever read for its truth, so False and None are the same here.
         self._namespace_warning_emitted = False  # pragma: no mutate

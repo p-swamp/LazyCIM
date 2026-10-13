@@ -300,7 +300,15 @@ def multi_namespace_graph() -> Graph:
 def bound_multi_namespace_graph() -> Graph:
     """The same graph with the prefixes a CIM/XML file would have bound."""
     graph = multi_namespace_graph()
-    for prefix, uri in (("cim", CIM), ("eu", EU), ("nc", NC), ("cu", CU)):
+    # The data's file declares eu too, for its own IRI; a graph cannot bind one
+    # prefix twice, so it gets eu1.
+    for prefix, uri in (
+        ("cim", CIM),
+        ("eu", EU),
+        ("eu1", EU_DATA),
+        ("nc", NC),
+        ("cu", CU),
+    ):
         graph.bind(prefix, uri)
     return graph
 

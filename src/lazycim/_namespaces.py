@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import re
 import warnings
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -42,10 +41,8 @@ ALIAS_POLICIES = ("apply", "suggest", "off")
 _PREFIX = re.compile(r"^[A-Za-z_][\w.-]*$")
 
 #: A namespace is taken for another's alias only on evidence: at least this
-#: many distinct names, of which at least this share resolve in that other
-#: namespace and in no other.
+#: many of the names only that other namespace declares are stated under it.
 ALIAS_MIN_NAMES = 3
-ALIAS_MIN_SHARE = 0.8
 
 _RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 _RDFS = "http://www.w3.org/2000/01/rdf-schema#"
@@ -139,10 +136,6 @@ class NamespaceRegistry:
     aliases : {"apply", "suggest", "off"}
         Whether namespaces found to be equivalent are merged (``apply``),
         only reported (``suggest``) or not looked for (``off``).
-    data_names : Callable | None
-        Returns each namespace the data states with the distinct names it
-        states in it (``PredicateCatalog.data_namespaces``); what alias
-        detection compares with the names the ontology declares.
 
     Raises
     ------
@@ -163,7 +156,6 @@ class NamespaceRegistry:
         mode: str = "auto",
         ambiguity: str = "warn",
         aliases: str = "apply",
-        data_names: Callable[[], Mapping[str, frozenset[str]]] | None = None,
     ) -> None:
         for label, value, choices in (
             ("namespace_mode", mode, NAMESPACE_MODES),
@@ -177,7 +169,6 @@ class NamespaceRegistry:
                 )
         self._query = query
         self._backend = backend
-        self._data_names = data_names
         self._mode = mode
         self._ambiguity = ambiguity
         self._alias_policy = aliases
@@ -670,27 +661,21 @@ class NamespaceRegistry:
     def aliases(self) -> tuple[NamespaceAlias, ...]:
         """The namespaces the data states under another IRI than the ontology's.
 
-        Detected once, the first time anything asks: it needs the names the
-        data states (the predicate catalog, one query) and the ones the
-        ontology declares. Each is reported by one ``NamespaceAliasWarning``.
+        Detected once, the first time anything asks, by at most one bounded
+        query (see :meth:`_detect`). Each is reported by one
+        ``NamespaceAliasWarning``.
         """
         if self._alias_cache is not None:
             return self._alias_cache
-        if (
-            self._alias_policy == "off"
-            or self._mode == "explicit"
-            or self._data_names is None
-            or self._detecting
-        ):
+        if self._alias_policy == "off" or self._mode == "explicit" or self._detecting:
             return ()
         self._ensure()
         self._detecting = True
         try:
             try:
-                data = self._data_names()
+                found = self._detect()
             except (ValueError, KeyError):
                 return ()
-            found = self._detect(data)
         finally:
             self._detecting = False
         self._alias_cache = found
@@ -722,7 +707,10 @@ class NamespaceRegistry:
             taken = (
                 prefix in self._infos and self._infos[prefix].uri != alias.canonical_uri
             )
-            if alias.same_prefix and not taken and prefix not in relabel:
+            # Only a plain label is taken over: when the data's is the
+            # numbered one (eu1), the ontology namespace already has eu.
+            plain = prefix == prefix.rstrip("0123456789")
+            if alias.same_prefix and plain and not taken and prefix not in relabel:
                 for label in [
                     p for p, uri in relabel.items() if uri == alias.canonical_uri
                 ]:
@@ -749,44 +737,74 @@ class NamespaceRegistry:
         }
         return len(stems) == 1 and "" not in stems
 
-    def _detect(self, data: Mapping[str, frozenset[str]]) -> tuple[NamespaceAlias, ...]:
-        """The data namespaces whose names are another ontology namespace's.
+    def _detect(self) -> tuple[NamespaceAlias, ...]:
+        """The data namespaces that state another ontology namespace's names.
 
-        A namespace the ontology declares names in is never an alias, so two
-        ontology namespaces (CIM100 and the CIM18 namespace) are never merged.
-        A name counts for a namespace when it resolves there and in no other
-        ontology namespace; it must be most of the names, and one namespace's.
+        A candidate is a namespace the store binds a prefix for, beside the
+        ontology namespace of the same prefix (``eu`` and ``eu1``: a store
+        cannot bind one prefix to two IRIs). The evidence is the names only
+        that ontology namespace declares -- a name two of them declare says
+        nothing -- of which at least ``ALIAS_MIN_NAMES`` must be stated under
+        the candidate. All candidates are asked about in one query, whose
+        every lookup fixes a predicate, a type or an object: it costs what the
+        vocabulary is, never what the store is. A namespace the ontology
+        declares names in is never an alias, so two ontology namespaces (CIM100
+        and the CIM18 one) are never merged.
         """
-        ontology = {info.uri for info in self._infos.values() if info.is_ontology}
-        found: list[NamespaceAlias] = []
-        for data_uri, names in sorted(data.items()):
-            if data_uri in ontology or len(names) < ALIAS_MIN_NAMES:
+        ontology = sorted(info.uri for info in self._infos.values() if info.is_ontology)
+        pairs = [
+            (data_uri, canonical, names)
+            for data_uri in sorted(self._bound_prefixes)
+            if data_uri not in ontology
+            for canonical in ontology
+            if self._same_prefix(data_uri, canonical)
+            and (names := self._own_names(canonical, ontology))
+        ]
+        if not pairs:
+            return ()
+        stated = self._stated(
+            {f"{data_uri}{name}" for data_uri, _c, names in pairs for name in names}
+        )
+        best: dict[str, NamespaceAlias] = {}
+        for data_uri, canonical, names in pairs:
+            matched = sum(f"{data_uri}{name}" in stated for name in names)
+            if matched < ALIAS_MIN_NAMES:
                 continue
-            votes: Counter[str] = Counter()
-            for name in names:
-                owners = [
-                    uri for uri in ontology if name in self._ontology_names.get(uri, ())
-                ]
-                if len(owners) == 1:
-                    votes[owners[0]] += 1
-            if not votes:
+            if data_uri in best and best[data_uri].matched >= matched:
                 continue
-            # Each name votes for one namespace only, so no two namespaces can
-            # both hold most of them: the best one is the only candidate.
-            canonical, matched = votes.most_common(1)[0]
-            if matched < ALIAS_MIN_SHARE * len(names):
-                continue
-            found.append(
-                NamespaceAlias(
-                    data_uri,
-                    canonical,
-                    matched,
-                    len(names),
-                    self._same_prefix(data_uri, canonical),
-                    self._alias_policy == "apply",
-                )
+            best[data_uri] = NamespaceAlias(
+                data_uri,
+                canonical,
+                matched,
+                len(names),
+                True,
+                self._alias_policy == "apply",
             )
-        return tuple(found)
+        return tuple(best[uri] for uri in sorted(best))
+
+    def _own_names(self, namespace: str, ontology: Sequence[str]) -> frozenset[str]:
+        """The names `namespace` declares and no other ontology namespace does."""
+        others: set[str] = set()
+        for uri in ontology:
+            if uri != namespace:
+                others |= self._ontology_names.get(uri, frozenset())
+        return self._ontology_names.get(namespace, frozenset()) - others
+
+    def _stated(self, iris: set[str]) -> set[str]:
+        """Which of `iris` the data states, as a predicate, a type or an object."""
+        values = " ".join(f"<{iri}>" for iri in sorted(iris))
+        rows = self._query(
+            f"""
+            SELECT ?iri WHERE {{
+                VALUES ?iri {{ {values} }}
+                FILTER EXISTS {{
+                    {{ ?s ?iri ?o }} UNION {{ ?s a ?iri }} UNION {{ ?s ?p ?iri }}
+                }}
+            }}
+            """,
+            kind="catalog",
+        )
+        return {row["iri"] for row in rows if "iri" in row}
 
     def view(self) -> NamespaceView:
         """A read-only description of the namespaces known now."""
