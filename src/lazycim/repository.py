@@ -627,6 +627,13 @@ class CIMRepository:
         obj._rdf_type = fresh._rdf_type
         # What the store holds now, so an edit removes the term it really holds.
         obj._terms = fresh._terms
+        # Each predicate's value as the store holds it now, but a pending edit
+        # of that predicate, or of its short name, keeps what the user set.
+        by_predicate = dict(fresh._values_by_predicate)
+        for predicate, value in obj._values_by_predicate.items():
+            if predicate in pending or property_name(predicate) in pending:
+                by_predicate[predicate] = value
+        obj._values_by_predicate = by_predicate
 
         fresh_fields = dict(fresh.__dict__)
         fresh_extra = dict(fresh.__pydantic_extra__ or {})

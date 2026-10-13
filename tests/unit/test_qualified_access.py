@@ -132,6 +132,27 @@ def test_qualified_access_reaches_the_value_the_short_name_hides(conflicted):
     assert line["eu:IdentifiedObject.shortName"] == "L1"
 
 
+def test_qualified_access_reads_what_a_refresh_brought_in(conflicted):
+    repo, store = conflicted
+    line = repo.from_uri(LINE)
+    store.graph.set((URIRef(LINE), URIRef(CIM_SHORT), Literal("changed elsewhere")))
+
+    repo.refresh(line)
+
+    assert line["cim:IdentifiedObject.shortName"] == "changed elsewhere"
+
+
+def test_a_pending_qualified_edit_survives_a_refresh(conflicted):
+    repo, store = conflicted
+    line = repo.from_uri(LINE)
+    line["cim:IdentifiedObject.shortName"] = "edited here"
+    store.graph.set((URIRef(LINE), URIRef(CIM_SHORT), Literal("changed elsewhere")))
+
+    repo.refresh(line)
+
+    assert line["cim:IdentifiedObject.shortName"] == "edited here"
+
+
 def test_a_declared_predicate_the_object_does_not_state_reads_as_none(transparent):
     repo, _ = transparent
 
