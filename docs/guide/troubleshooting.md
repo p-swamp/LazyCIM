@@ -112,32 +112,33 @@ several do. In `namespace_mode="explicit"` the namespace has to be the
 `default_namespace` or named, and without one the error says so. Without RDFS
 there is nothing to validate against.
 
-## `AmbiguousNameWarning` or `AmbiguousNameError`
+## `AmbiguousNameError`
 
 A short name such as `Equipment` is declared in more than one namespace, and
-LazyCIM used the `default_namespace` one (or the first in `search_order`). The
-message names the qualified forms that settle it:
+nothing says which one you mean: no namespace in `search_order` declares it, and
+neither does the `default_namespace`. The message names the qualified forms
+that settle it:
 
 ```py
 repo.query("cim:Equipment")
 repo.query(L.cim.Equipments)
 ```
 
-To choose once for the whole repository, pass `search_order=["cim"]` with
-`ambiguity="order"` (silent) or `"warn"`. `ambiguity="strict"` turns the choice
-into an `AmbiguousNameError`. On a model such as Svedala every class both
-namespaces declare warns once, even when the default namespace is the pick; use
-`"order"`, or filter the warning, if that is noise. See
+To choose once for the whole repository, set a `default_namespace` that
+declares it, or pass `search_order=["cim"]`. See
 [Namespaces](namespaces.md#when-a-short-name-is-ambiguous).
 
 ## `NamespaceAliasWarning`
 
 The data states a namespace under another IRI than the ontology declares it
 in (Nordic44's `eu:` under `CIM100-EuropeanExtension/1/0#`), and LazyCIM has
-treated them as one. It is shown once per repository, naming both IRIs and how
-many names matched. `namespace_aliases="suggest"` reports without applying it,
-and `"off"` does not look. Stored data is never rewritten by it. See
-[Aliases](namespaces.md#aliases).
+treated them as one. It is shown once per repository, naming both IRIs, how
+many names matched, and the `namespace_aliases={...}` mapping that says it
+outright, which looks for nothing and warns about nothing. `"off"` does not
+look. Stored data is never rewritten by it. See [Aliases](namespaces.md#aliases).
+
+A store that binds no prefixes (a SPARQL server) cannot show an alias this way;
+name it with `namespace_aliases={data IRI: ontology IRI}`.
 
 ## `Unknown namespace prefix 'eu'`
 

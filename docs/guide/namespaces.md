@@ -44,8 +44,9 @@ alias: http://iec.ch/TC57/CIM100-EuropeanExtension/1/0# -> http://iec.ch/TC57/CI
 
 Nothing is queried until something needs it. The first query that needs the
 namespaces reads them from the store once: one query for the RDFS and the
-prefixes it binds, and later, for the aliases below, one for the predicates the
-data uses. See [What it costs](#what-it-costs).
+prefixes it binds, and later, for the aliases below, one query that checks a
+few names. None of these reads more than the vocabulary, whatever the size of
+the data. See [What it costs](#what-it-costs).
 
 ## Where namespaces come from
 
@@ -108,76 +109,61 @@ assert any(row.startswith("shortName  [eu]") for row in shown.getvalue().splitli
 
 A choice is needed only when two namespaces declare the same short name for the
 same class: `cim:Equipment` and `cu:Equipment`, or a `shortName` declared in
-both `cim:` and `eu:`. The `ambiguity` argument says what then happens:
+both `cim:` and `eu:`. One rule settles it, in order:
 
-| `ambiguity` | A short name declared in several namespaces |
-| --- | --- |
-| `"warn"` (default) | uses `search_order`'s first match if you gave one, else the `default_namespace` one, and warns with `AmbiguousNameWarning`. The warning spells the qualified names that settle it. |
-| `"order"` | the same choice, silently |
-| `"strict"` | raises `AmbiguousNameError`, which lists the candidates |
+1. the first namespace in `search_order` that declares the name;
+2. else the `default_namespace` one;
+3. else it is an `AmbiguousNameError`, which spells the qualified names that
+   settle it.
 
-`search_order` is a list of prefixes (or IRIs), most preferred first.
-Qualified names (below) never go through this policy: they are the way to
-settle it.
+`search_order` is a list of prefixes (or IRIs), most preferred first. The rule
+depends only on what you configured and what the vocabulary declares, so every
+repository over the same store resolves a name the same way, and it never
+warns. Qualified names (below) never go through it: they are the way to settle
+it yourself.
 
 Svedala is the model for this. Its RDFS declares every class in both CIM100 and
-the CIM18 namespace:
+the CIM18 namespace, and its default namespace is CIM100:
 
 ```python
-from lazycim import AmbiguousNameError, AmbiguousNameWarning
+from lazycim import AmbiguousNameError
 from lazycim.demo import load_svedala
 
 CIM18 = "https://cim.ucaiug.io/ns#"
 
 svedala = load_svedala()
-with warnings.catch_warnings(record=True) as caught:
-    warnings.simplefilter("always")
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
     count = svedala.query(L.Equipments).count()
 
-assert any(issubclass(w.category, AmbiguousNameWarning) for w in caught)
-assert count > 0
+assert count == svedala.query("cim:Equipment").count()
 ```
 
-With `ambiguity="strict"` the same query raises:
-
-```python
-strict = load_svedala(ambiguity="strict")
-
-try:
-    strict.query(L.Equipments).count()
-except AmbiguousNameError as error:
-    assert CIM18 in str(error)
-else:
-    raise AssertionError("expected an AmbiguousNameError")
-```
-
-And with `search_order` and `"order"` it picks, and says nothing:
+A `search_order` puts another namespace first:
 
 ```python
 ordered = load_svedala(
-    namespaces={"cim": CIM, "cim18": CIM18},
-    search_order=["cim", "cim18"],
-    ambiguity="order",
+    namespaces={"cim": CIM, "cim18": CIM18}, search_order=["cim18", "cim"]
 )
 
-with warnings.catch_warnings():
-    warnings.simplefilter("error", AmbiguousNameWarning)
-    assert ordered.query(L.Equipments).count() == svedala.query(L.Equipments).count()
+assert ordered.query(L.Equipments).count() == ordered.query("cim18:Equipment").count()
 ```
 
-!!! note "What the warning is, today"
+With neither a `search_order` nor a default namespace that declares the name,
+there is nothing to go by, and the error says how to write it:
 
-    The default pick is the `default_namespace` one, so on Svedala the warning
-    does not change what a query returns; it tells you that the short name had
-    another reading. It is raised once per distinct short name per repository
-    (a script using thirty class names that both namespaces declare sees thirty
-    warnings), and under `"strict"` every such name raises, even with a default
-    namespace set. If that is noise for you, use `ambiguity="order"`, or
-    filter the warning:
+```python
+from lazycim import CIMRepository
 
-    ```py
-    warnings.simplefilter("ignore", AmbiguousNameWarning)
-    ```
+nameless = CIMRepository(svedala.db)
+
+try:
+    nameless.L.Equipment(name="E")
+except AmbiguousNameError as error:
+    assert "Write the qualified name" in str(error)
+else:
+    raise AssertionError("expected an AmbiguousNameError")
+```
 
 ## Qualified names
 
@@ -236,25 +222,39 @@ with warnings.catch_warnings(record=True) as caught:
 
 assert alias.data_uri == "http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#"
 assert alias.canonical_uri == EU
-assert (alias.matched, alias.total) == (6, 6)
+assert (alias.matched, alias.total) == (6, 32)
 assert alias.applied
 assert len(caught) == 1  # a NamespaceAliasWarning, once per repository
 ```
 
-The rule is deliberately cautious: the data namespace has to use at least three
-distinct names (predicates, class types, enumeration values), and at least 80%
-of them must resolve in exactly one ontology namespace and in no other. Two
-namespaces the ontology itself declares (CIM100 and the CIM18 namespace) are
-never merged. A shared prefix in the store's bindings (`eu` for both) only adds
-confidence.
+How it finds out: the data's files and the RDFS both call their namespace
+`eu`, and a store binds one prefix to one IRI only, so it binds the second as
+`eu1`. A namespace the store binds beside an ontology namespace of the same
+prefix is a candidate, and one query asks which of the names *only* that
+ontology namespace declares are stated under the candidate's IRI; here 6 of its
+32 are. At least three make an alias. That query looks each name up by itself,
+so it costs what the vocabulary is, never what the data is. Two namespaces the
+ontology itself declares (CIM100 and the CIM18 namespace) are never merged.
 
-`namespace_aliases` says what to do with what it finds:
+A store that binds no prefixes, such as a SPARQL server, gives nothing to pair.
+Name the alias yourself there; it is used as given, with nothing looked for:
+
+```python
+named = load_nordic44(
+    namespace_aliases={"http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#": EU}
+)
+
+[alias] = named.namespaces.aliases
+assert alias.canonical_uri == EU
+```
+
+`namespace_aliases` takes:
 
 | `namespace_aliases` | |
 | --- | --- |
-| `"apply"` (default) | treats the two as one and emits a `NamespaceAliasWarning` naming both IRIs and the evidence |
-| `"suggest"` | emits the same warning, saying they are probably the same, and changes nothing |
-| `"off"` | does not look; no catalog query, no warning |
+| `"apply"` (default) | looks as above, treats each pair as one namespace, and emits a `NamespaceAliasWarning` naming both IRIs, the evidence, and the mapping that says it outright |
+| `{data IRI: ontology IRI}` | treats those pairs as one; looks for nothing and says nothing |
+| `"off"` | does not look; no query, no warning |
 
 Once applied:
 
@@ -287,7 +287,7 @@ assert unmatched.count() == 0
     data's prefix is accepted for it too. Looking at `repo.namespaces` (its
     printout, or `.aliases`) is what looks for the alias; asking only for
     `repo.namespaces.prefixes` does not, so it can still show `eu1` until
-    something has. With `"suggest"` the namespace stays `eu1`.
+    something has.
 
 ## Prefixes are labels
 
@@ -354,21 +354,20 @@ The flag applies to the whole query, including every collection hop in it.
 
 ## What it costs
 
-A repository that mixes namespaces pays three one-off reads, on its first query,
-whatever the size of the graph and however many classes follow:
+A repository that mixes namespaces pays a few one-off reads, each the first
+time something needs it, and none of them reads more than the vocabulary:
 
 1. the store's namespaces, from the RDFS and the backend's prefix bindings;
 2. the class hierarchy, for subclasses;
-3. the predicate catalog, which the compiler binds fields from and which also
-   tells whether a namespace is an alias.
+3. the predicate catalog, from each property's `rdfs:domain`, which the
+   compiler binds fields from;
+4. for aliases, one query that checks the names of a candidate namespace.
 
-After that a `count()` is one query again. `namespace_mode="explicit"` skips the
-first, and `namespace_aliases="off"` the predicate catalog's part in aliasing.
-On a very large GraphDB store the catalog is a `DISTINCT` over every triple, the
-most expensive of the three: on the 120,000-triple Svedala graph held in
-rdflib it took about two minutes. If your store has no alias (the data and the
-RDFS state each namespace under the same IRI), `namespace_aliases="off"`
-spares it on queries that do not filter. See [Performance](performance.md).
+After that a `count()` is one query again, and the reads cost the same on a
+store of any size: no query the repository makes on its own walks every triple.
+`namespace_mode="explicit"` skips the first, and a named or `"off"`
+`namespace_aliases` the last. A store with no RDFS at all is the exception: its
+catalog can only be read from the data. See [Performance](performance.md).
 
 → [Querying](querying.md) · [Filtering with F](filtering.md) ·
 [Creating and editing](writing.md) · [Troubleshooting](troubleshooting.md)

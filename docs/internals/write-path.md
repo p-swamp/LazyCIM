@@ -87,7 +87,7 @@ Both are decided from what was *read*, not from the Python value:
   for it if it states one (an alias of the declared predicate counts), else the
   one the ontology declares. A new value in a namespace that is an alias uses
   the ontology's namespace; stored data is never rewritten. A short name that
-  two namespaces declare on the class is settled by the `ambiguity` policy,
+  two namespaces declare on the class is settled by the name rule (the first of
   unless the object holds one of them. A qualified key names it.
 - **The removal.** The exact RDF term that was read — `"0.05"` plain or
   `"0.05"^^xsd:double` — kept on the object (`_terms`) when it was
@@ -107,7 +107,7 @@ Both are decided from what was *read*, not from the Python value:
 1. Resolve the class IRI. A namespace you name wins (`repo.L.eu.X(...)`, an IRI
    or a registered prefix). Otherwise the name is settled among the namespaces
    whose ontology declares a class of that name, `default_namespace` being the
-   pick where it is one of them, under the repository's `ambiguity` policy. No
+   pick where it is one of them unless `search_order` names another first. No
    class and no default is a `ValueError` — there is nowhere to mint a URI.
 2. Validate every field name against the ontology schema of that class.
 3. Build the class from **ontology fields only**, never discovered ones.

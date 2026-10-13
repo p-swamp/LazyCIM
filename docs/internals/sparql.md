@@ -74,7 +74,8 @@ endpoint is under no obligation to.
 ## Predicates: bound, or matched by string
 
 Given a namespace, the compiler asks the repository's predicate catalogue for
-the URIs a field name could mean, and binds them:
+the URIs a field name could mean (read from each property's `rdfs:domain`, with
+the IRIs an alias makes them equal to), and binds them:
 
 ```sparql
 ?root <http://iec.ch/TC57/CIM100#IdentifiedObject.name> ?value_2 .
