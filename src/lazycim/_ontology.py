@@ -30,6 +30,20 @@ QueryFunction = Callable[..., list[dict[str, str]]]
 #: Root OWL/RDFS types a resource may carry that never name its CIM class.
 GENERIC_TYPE_SUFFIXES = ("#Thing", "#Resource", "/Thing", "/Resource")
 
+#: The whole schema in one read: every subclass link, and every property with
+#: its domain, range and datatype. Each pattern fixes its predicate, so the
+#: read costs what the vocabulary is, never what the data is.
+_SCHEMA_QUERY = f"""
+SELECT ?child ?parent ?property ?cls ?range ?dataType
+WHERE {{
+    {{ ?child <{RDFS_SUBCLASS_OF}> ?parent . }}
+    UNION
+    {{ ?property <{RDFS_DOMAIN}> ?cls .
+       OPTIONAL {{ ?property <{RDFS_RANGE}> ?range . }}
+       OPTIONAL {{ ?property <{CIMS_DATATYPE}> ?dataType . }} }}
+}}
+"""
+
 
 def python_type(range_uri: str | None) -> type:
     """Map an XSD datatype URI to the Python type of a field with that range."""
@@ -39,19 +53,36 @@ def python_type(range_uri: str | None) -> type:
 class Ontology:
     """Class hierarchy, properties and schemas, as declared in RDFS."""
 
-    def __init__(self, query: QueryFunction) -> None:
+    def __init__(
+        self,
+        query: QueryFunction,
+        canonical: Callable[[str], str] | None = None,
+        canonical_if_known: Callable[[str], str] | None = None,
+    ) -> None:
         self._query = query
+        #: The IRI the ontology declares a class or predicate under, for one
+        #: the data states under another namespace that is an alias of it. May
+        #: read the store (to find the aliases); only asked about what the
+        #: ontology itself does not mention.
+        self._canonical = canonical
+        #: The same, from what is already known: never reads the store.
+        self._canonical_if_known = canonical_if_known
         #: rdf:type -> field types, including fields discovered on instances.
         self.schemas: dict[str, dict[str, type]] = {}
         self._ontology_schemas: dict[str, dict[str, tuple[type, str]]] = {}
         self._field_predicates: dict[str, dict[str, tuple[str, ...]]] = {}
         self._chains: dict[str, tuple[str, ...]] = {}
+        #: Parent class -> its direct subclasses; None until the one query ran.
+        self._children: dict[str, tuple[str, ...]] | None = None
         self._ranges: dict[str, str | None] = {}
         self._domains: dict[str, list[tuple[str, str | None]]] = {}
         #: Properties that declare a ``cims:dataType``: attributes, not links.
         self._datatypes: set[str] = set()
         #: The range each property declared, as read with its class's domain.
         self._declared_ranges: dict[str, str | None] = {}
+        #: Class -> its direct superclasses, once the whole schema is read;
+        #: None until then, or while the store cannot answer that read.
+        self._parents: dict[str, tuple[str, ...]] | None = None
 
     def clear(self) -> None:
         """Forget everything, so the next lookup re-reads the ontology."""
@@ -59,10 +90,53 @@ class Ontology:
         self._ontology_schemas.clear()
         self._field_predicates.clear()
         self._chains.clear()
+        self._children = None
         self._ranges.clear()
         self._domains.clear()
         self._datatypes.clear()
         self._declared_ranges.clear()
+        self._parents = None
+
+    # ======================================================
+    # The whole schema, read once
+    # ======================================================
+
+    def _read_schema(self) -> bool:
+        """Read every subclass link and property once; whether it is in memory.
+
+        One query answers every later chain, domain and range lookup, for any
+        class. A store that cannot answer it (an error, not an empty answer) is
+        asked again next time, and meanwhile each lookup asks for its own part.
+        """
+        if self._parents is not None:
+            return True
+        try:
+            rows = self._query(_SCHEMA_QUERY, kind="ontology")
+        except (ValueError, KeyError):
+            return False
+        parents: dict[str, set[str]] = {}
+        children: dict[str, set[str]] = {}
+        domains: dict[str, set[tuple[str, str | None]]] = {}
+        for row in rows:
+            if row.get("child") and row.get("parent"):
+                parents.setdefault(row["child"], set()).add(row["parent"])
+                children.setdefault(row["parent"], set()).add(row["child"])
+            if row.get("property") and row.get("cls"):
+                prop, declared = row["property"], row.get("range")
+                domains.setdefault(row["cls"], set()).add((prop, declared))
+                self._declared_ranges.setdefault(prop, declared)
+                self._ranges.setdefault(prop, declared)
+                if row.get("dataType"):
+                    self._datatypes.add(prop)
+        self._parents = {cls: tuple(sorted(found)) for cls, found in parents.items()}
+        self._children = {cls: tuple(sorted(found)) for cls, found in children.items()}
+        for cls, properties in domains.items():
+            # Sorted so a colliding local name resolves the same way on every
+            # run; SPARQL does not promise an order.
+            self._domains.setdefault(
+                cls, sorted(properties, key=lambda item: (item[0], item[1] or ""))
+            )
+        return True
 
     # ======================================================
     # Types
@@ -129,14 +203,23 @@ class Ontology:
         chain = [rdf_type]
         complete = True
         try:
-            rows = self._query(
-                f"SELECT ?parent WHERE {{ <{rdf_type}> <{RDFS_SUBCLASS_OF}> ?parent . }}",
-                kind="ontology",
-            )
-            for row in rows:
-                ancestors, ancestors_complete = self._resolve_chain(
-                    row["parent"], visited
+            if self._read_schema():
+                parents = list((self._parents or {}).get(rdf_type, ()))
+            else:
+                rows = self._query(
+                    f"SELECT ?parent WHERE {{ <{rdf_type}> "
+                    f"<{RDFS_SUBCLASS_OF}> ?parent . }}",
+                    kind="ontology",
                 )
+                parents = [row["parent"] for row in rows]
+            if not parents and self._canonical is not None:
+                # No parent declared: a class of a namespace the data states
+                # beside the ontology's has its hierarchy under the ontology's
+                # name. (A class that is not an alias has the same IRI.)
+                twin = self._canonical(rdf_type)
+                parents = [twin] if twin != rdf_type else []
+            for parent in parents:
+                ancestors, ancestors_complete = self._resolve_chain(parent, visited)
                 chain.extend(ancestors)
                 complete = complete and ancestors_complete
         except (ValueError, KeyError):
@@ -146,6 +229,50 @@ class Ontology:
         if complete:
             self._chains[rdf_type] = resolved
         return resolved, complete
+
+    def descendants(self, class_iri: str) -> tuple[str, ...]:
+        """The class and every class beneath it, however deep.
+
+        The whole hierarchy is read once, in one query, and every later answer
+        is served from it: the downward counterpart of :meth:`chain`, which
+        walks up one class at a time. The class itself is first and the rest
+        sorted, so the same store always gives the same list. A class the
+        ontology does not mention has only itself, and a cyclic
+        ``rdfs:subClassOf`` terminates, listing each class once.
+        """
+        children = self._subclasses()
+        seen = {class_iri}
+        frontier = [class_iri]
+        while frontier:
+            next_frontier = []
+            for parent in frontier:
+                for child in children.get(parent, ()):
+                    if child not in seen:
+                        seen.add(child)
+                        next_frontier.append(child)
+            frontier = next_frontier
+        return (class_iri, *sorted(seen - {class_iri}))
+
+    def _subclasses(self) -> dict[str, tuple[str, ...]]:
+        """Parent -> direct subclasses, read once. Empty when the store cannot say."""
+        if self._children is not None:
+            return self._children
+        if self._read_schema():
+            return self._children or {}
+        try:
+            rows = self._query(
+                f"SELECT ?child ?parent WHERE {{ ?child <{RDFS_SUBCLASS_OF}> ?parent . }}",
+                kind="ontology",
+            )
+        except (ValueError, KeyError):
+            # Not cached: a store that failed is asked again, not taken to
+            # have no hierarchy.
+            return {}
+        grouped: dict[str, set[str]] = {}
+        for row in rows:
+            grouped.setdefault(row["parent"], set()).add(row["child"])
+        self._children = {parent: tuple(sorted(c)) for parent, c in grouped.items()}
+        return self._children
 
     # ======================================================
     # Properties
@@ -158,8 +285,11 @@ class Ontology:
 
         Asked for the whole inheritance chain in one query rather than one per
         class: a CGMES leaf sits six levels deep, so the per-class form costs
-        six round trips to learn one schema.
+        six round trips to learn one schema. Once the whole schema is read,
+        every class is answered from it.
         """
+        if self._read_schema():
+            return {cls: self._domains.get(cls, []) for cls in classes}
         unknown = [cls for cls in classes if cls not in self._domains]
 
         if unknown:
@@ -209,11 +339,18 @@ class Ontology:
         if predicate_uri in self._ranges:
             return self._ranges[predicate_uri]
 
-        rows = self._query(
-            f"SELECT ?range WHERE {{ {iri(predicate_uri)} <{RDFS_RANGE}> ?range . }}",
-            kind="ontology",
-        )
-        declared = rows[0]["range"] if rows else None
+        if self._read_schema():
+            declared = self._declared_ranges.get(predicate_uri)
+        else:
+            rows = self._query(
+                f"SELECT ?range WHERE {{ {iri(predicate_uri)} <{RDFS_RANGE}> ?range . }}",
+                kind="ontology",
+            )
+            declared = rows[0]["range"] if rows else None
+        if declared is None and self._canonical is not None:
+            twin = self._canonical(predicate_uri)
+            if twin != predicate_uri:
+                declared = self.range_of(twin)
         self._ranges[predicate_uri] = declared
         return declared
 
@@ -224,13 +361,24 @@ class Ontology:
         answers from what the domain queries already read, so it never costs a
         query, and is False for a predicate whose class has not been read.
         """
+        predicate_uri = self._known_twin(predicate_uri)
         return predicate_uri in self._datatypes or is_xsd(
             self._declared_ranges.get(predicate_uri)
         )
 
     def declared_range(self, predicate_uri: str) -> str | None:
         """The range read with ``predicate_uri``'s class, without a query of its own."""
-        return self._declared_ranges.get(predicate_uri)
+        return self._declared_ranges.get(self._known_twin(predicate_uri))
+
+    def _known_twin(self, predicate_uri: str) -> str:
+        """The ontology's name for a predicate, if it is already known to have one."""
+        # A fast path only: a predicate the ontology declared is not an alias.
+        if (
+            predicate_uri in self._declared_ranges  # pragma: no mutate
+            or self._canonical_if_known is None
+        ):
+            return predicate_uri
+        return self._canonical_if_known(predicate_uri)
 
     def range_matches(self, range_uri: str | None, concrete_rdf_type: str) -> bool:
         """Return True if `concrete_rdf_type` is (or is a subclass of) `range_uri`.

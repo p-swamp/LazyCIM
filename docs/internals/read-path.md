@@ -58,9 +58,10 @@ method returns a new one.
 `_compile_plan()` produces patterns, a result variable, and the variables bound
 at each scope:
 
-- **Root**: with a namespace, `?root a <NS#ACLineSegment>`. Without one, a
-  `?root a ?t` plus a `STRENDS` filter on the class name. With explicit URIs, a
-  `VALUES` block.
+- **Root**: with a namespace, `?root a <NS#ACLineSegment>`, or a `VALUES` over
+  the class, its subclasses and the names an alias gives them. Without a
+  namespace, a `?root a ?t` plus a `STRENDS` filter on the class name. With
+  explicit URIs, a `VALUES` block.
 - **Traversal**: one variable pair per segment. Collections compile in the
   *reverse* direction, because that is how RDF stores them.
 - **Filters**: each at the scope where it was added.

@@ -74,7 +74,8 @@ endpoint is under no obligation to.
 ## Predicates: bound, or matched by string
 
 Given a namespace, the compiler asks the repository's predicate catalogue for
-the URIs a field name could mean, and binds them:
+the URIs a field name could mean (read from each property's `rdfs:domain`, with
+the IRIs an alias makes them equal to), and binds them:
 
 ```sparql
 ?root <http://iec.ch/TC57/CIM100#IdentifiedObject.name> ?value_2 .
@@ -87,7 +88,15 @@ VALUES ?predicate_2 { <...Foo.name> <...Bar.name> }
 ?root ?predicate_2 ?value_2 .
 ```
 
-Without a namespace or a catalogue hit it falls back to a string test:
+A short name is bound to every predicate of that name the data states, in any
+namespace, narrowed to the ones stated on the owner's class where that is known
+(`name` on a line is not `Terminal.name`). A qualified name (`eu:X.y`, or
+`F.eu.y`) is exactly its predicate, plus the same name in a namespace the data
+states for it (an alias). A name no namespace has binds an IRI nothing is stated
+with, so the pattern matches nothing rather than everything.
+
+Only a store that knows no namespace at all falls back to a string test,
+anchored to a separator so `Terminal` does not match `ACDCTerminal`:
 
 ```sparql
 FILTER(STRENDS(STR(?predicate_2), ".name"))
@@ -95,6 +104,38 @@ FILTER(STRENDS(STR(?predicate_2), ".name"))
 
 Correct but slower, and looser. This is one of the concrete reasons to load the
 ontology.
+
+## Classes: one IRI, or a VALUES
+
+A root class and the members of a collection hop are typed with the class, every
+class beneath it, and the names an alias gives each of them. One class that
+nothing else stands for keeps the plain form:
+
+```sparql
+?root <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <...#ACLineSegment> .
+```
+
+Several become a VALUES over the types:
+
+```sparql
+VALUES ?type_1 { <...#ConductingEquipment> <...#Conductor> <...#ACLineSegment> }
+?root a ?type_1 .
+```
+
+The set comes from `Ontology.descendants`, which reads the whole `subClassOf`
+hierarchy in one query the first time it is asked and keeps it; it is cycle-safe.
+`polymorphic=False` (`repo.query(..., polymorphic=False)`) leaves the set as the
+one class and its aliases, which is the exact `rdf:type` the data states. A
+reasoner that materialised the ancestor types makes a resource match more than
+once, which `COUNT(DISTINCT ...)` and `SELECT DISTINCT` already absorb.
+
+## Aliased predicates
+
+A hop picks the link from a member class to the owner by name, then by range.
+The range of a predicate stated in an aliased data namespace is its ontology
+twin's: `Ontology.range_of` and `Ontology.chain` ask the registry for the
+ontology's name for something the ontology does not itself mention, so the range
+match finds it.
 
 ## Traversal and scopes
 

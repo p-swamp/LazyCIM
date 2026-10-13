@@ -17,6 +17,7 @@ from lazycim import (
     AmbiguousNameError,
     CIMRepository,
     L,
+    NamespaceAliasWarning,
     NamespaceWarning,
 )
 from lazycim.lazy import LazyList
@@ -32,6 +33,7 @@ from ..fixtures.namespaces import (
     EQUIPMENT,
     EU,
     LINE,
+    LINE_2,
     NODE,
     bound_multi_namespace_graph,
 )
@@ -138,7 +140,7 @@ def test_a_prefix_names_the_namespace_without_discovery_in_explicit_mode():
 
     assert type(point)._class_iri == f"{EU}BoundaryPoint"
     assert store.query_count > 0  # the ontology of the class, not discovery
-    assert not any("subClassOf" in q and "UNION" in q for q in store.queries)
+    assert not any("AS ?kind" in q for q in store.queries)
 
 
 def test_a_class_nothing_declares_is_created_in_the_default_namespace_and_refused():
@@ -416,11 +418,13 @@ def test_a_class_only_another_namespace_declares_is_found_by_its_short_name():
 
 
 def test_naming_the_namespace_skips_the_lookup():
-    repo, store = make()
+    # Looking for aliases is what else reads the store's namespaces, so it is
+    # off here: only the lookup of the class's namespace is being measured.
+    repo, store = make(namespace_aliases="off")
 
     repo.query(L.BoundaryPoints, namespace=EU).count()
 
-    assert not any("UNION" in query for query in store.queries)
+    assert not any("AS ?kind" in query for query in store.queries)
 
 
 def test_a_query_over_the_default_namespace_is_unchanged():
@@ -436,9 +440,13 @@ def test_a_name_two_namespaces_declare_queries_the_default_one():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        # The store states eu: under a second IRI; that is reported, once,
+        # by its own warning. The name itself is settled without one.
+        warnings.simplefilter("ignore", NamespaceAliasWarning)
         equipment = repo.query(L.Equipments).all()
 
-    assert [e.uri for e in equipment] == [EQUIPMENT]
+    # cim:Equipment, and the lines that are cim:Equipment too; not cu:Equipment.
+    assert {e.uri for e in equipment} == {EQUIPMENT, LINE, LINE_2}
 
 
 def test_a_search_order_settles_the_class_of_a_query():
@@ -460,7 +468,7 @@ def test_an_explicit_repository_queries_the_default_namespace_only():
     repo, store = make(namespace_mode="explicit")
 
     assert repo.query(L.BoundaryPoints).count() == 0
-    assert not any("UNION" in query for query in store.queries)
+    assert not any("AS ?kind" in query for query in store.queries)
 
 
 def test_a_collection_of_a_loaded_object_keeps_its_own_class():

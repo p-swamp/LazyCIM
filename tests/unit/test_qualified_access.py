@@ -711,7 +711,9 @@ def test_a_bare_name_or_anything_else_is_not_a_query(transparent, bad):
 def test_a_prefixed_class_does_not_match_the_same_name_elsewhere(transparent):
     repo, _ = transparent
 
-    assert repo.query("cim:Equipment").count() == 1
+    # Exactly typed: a polymorphic cim:Equipment is the lines too.
+    assert repo.query("cim:Equipment", polymorphic=False).count() == 1
+    assert repo.query("cim:Equipment").count() == 3
     assert repo.query("cu:Equipment").count() == 1
 
 

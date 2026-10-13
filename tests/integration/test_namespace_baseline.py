@@ -15,7 +15,7 @@ import warnings
 from contextlib import contextmanager
 
 import pytest
-from rdflib import Literal, URIRef
+from rdflib import RDF, Literal, URIRef
 
 from lazycim import CIMRepository, F, L, NamespaceAliasWarning
 
@@ -129,11 +129,6 @@ def test_nordic44_equipment_is_counted_by_its_exact_type(nordic44_repository):
     assert repo.query(L.Equipments).count() > 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR E: a query matches the exact rdf:type, so an abstract "
-    "class such as ConductingEquipment has no instances",
-)
 def test_nordic44_conducting_equipment_counts_its_subclasses(nordic44_repository):
     repo, _ = nordic44_repository
 
@@ -250,3 +245,67 @@ def test_svedala_has_no_alias(svedala_repository):
     # CIM100 and the CIM18 namespace declare the same names, and are never merged.
     assert aliases == ()
     assert not [w for w in caught if issubclass(w.category, NamespaceAliasWarning)]
+
+
+# ======================================================
+# Polymorphic queries and the data's alias namespace
+# ======================================================
+
+
+def test_nordic44_an_abstract_class_is_counted_through_its_subclasses(
+    nordic44_repository,
+):
+    repo, _ = nordic44_repository
+
+    through_subclasses = repo.query(L.ConductingEquipments).count()
+
+    assert through_subclasses >= repo.query(L.ACLineSegments).count() > 0
+    # What the exact type found before: nothing, the class is abstract.
+    assert repo.query(L.ConductingEquipments, polymorphic=False).count() == 0
+    # Equipment is stated as such, and is every conducting equipment too.
+    assert repo.query(L.Equipments).count() >= through_subclasses
+
+
+def test_nordic44_the_exact_type_still_counts_what_is_stated_as_it(
+    nordic44_repository,
+):
+    repo, _ = nordic44_repository
+
+    exact = repo.query(L.Equipments, polymorphic=False).count()
+
+    assert 0 < exact < repo.query(L.Equipments).count()
+
+
+def test_nordic44_limit_types_are_counted_once_whatever_namespace_types_them(
+    nordic44_repository,
+):
+    """Nordic44 types them ``cim:``, states their kind in the data's ``eu:``."""
+    repo, store = nordic44_repository
+    typed = {
+        subject
+        for iri in (
+            f"{CIM}OperationalLimitType",
+            f"{EU}OperationalLimitType",
+            f"{EU_DATA}OperationalLimitType",
+        )
+        for subject in store.graph.subjects(RDF.type, URIRef(iri))
+    }
+
+    with pytest.warns(NamespaceAliasWarning):
+        found = repo.query(L.OperationalLimitTypes).count()
+
+    assert found == len(typed)
+    assert found >= 13
+
+
+def test_nordic44_a_limit_type_has_the_fields_the_ontology_declares(
+    nordic44_repository,
+):
+    repo, _ = nordic44_repository
+
+    with pytest.warns(NamespaceAliasWarning):
+        limit = repo.query(L.OperationalLimitTypes).first()
+
+    assert {"kind", "direction", "acceptableDuration"} <= set(
+        type(limit)._ontology_fields
+    )

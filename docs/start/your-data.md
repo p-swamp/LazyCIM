@@ -115,7 +115,22 @@ Use the namespace your model actually uses — CIM16 and CIM17 models will diffe
 A namespace not ending in `#` or `/` gets a `#` appended.
 
 Without one, LazyCIM falls back to matching class and predicate names by string
-suffix. That works, but it is slower and looser, and creation is unavailable.
+suffix. That works, but it is slower and looser. (When the store's RDFS declares
+the class, creation finds its namespace without one; `namespace_mode="explicit"`
+keeps the older rule that creation needs a `default_namespace`.)
+
+### Models that mix namespaces
+
+`default_namespace` is the namespace short names fall back to, not the only one
+LazyCIM knows. CGMES 3.0 adds `eu:` to `cim:`, and the Network Codes add `nc:`
+and a second CIM namespace; LazyCIM reads those from the store's RDFS and
+prefix bindings, so a field of another namespace reads and writes by its short
+name, and `L.eu.BoundaryPoints` or `repo.query("eu:BoundaryPoint")` names one
+explicitly. Pass `namespaces={"cim": ..., "eu": ...}` to name them yourself,
+which is worth doing when a store holds several versions of CIM, since the
+prefixes a store binds can depend on load order.
+
+→ [Namespaces](../guide/namespaces.md)
 
 ## Formats other than CIM/XML
 

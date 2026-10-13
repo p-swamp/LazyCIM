@@ -58,6 +58,16 @@ The guard now carries a set through the recursion. A chain truncated by a cycle
 is returned but **never cached**, because it is not the right answer for a
 standalone lookup of that class.
 
+`Ontology.descendants` is the same hierarchy read the other way: one query for
+every `subClassOf` pair, cached, from which a class and everything beneath it
+are listed (cycle-safe, each class once). It is what lets a query for
+`ConductingEquipment` find its lines. `chain` is unchanged.
+
+A class or predicate stated in a namespace that is an alias of the ontology's
+has no declarations of its own. `chain` and `range_of` ask the registry for the
+ontology's name for such a name (only when the ontology has nothing for it, so
+its own names never pay), and the answer continues from there.
+
 ## Collecting the properties
 
 One query for the whole chain, not one per class:

@@ -223,7 +223,10 @@ def test_loading_an_object_traces_its_queries_and_materialization(captured_logs)
     assert [heading for heading, _, _ in executed] == [
         "Executing instance query:",
         "Executing instance query:",
+        # The whole schema, read once.
         "Executing ontology query:",
+        # The namespaces, read once: the top of the chain asks whether it is
+        # the alias of another class.
         "Executing ontology query:",
     ]
     assert "SELECT ?s ?p ?o" in executed[0][2]
@@ -352,9 +355,7 @@ def test_objects_are_cached_by_uri_and_mrid():
 
 def test_schema_discovery_survives_a_failing_ontology_query(captured_logs):
     """An ontology-less store still yields a usable, discovery-built model."""
-    store = _FailingStore(
-        sample_cim_graph(), "SELECT ?cls ?property ?range", ValueError("no ontology")
-    )
+    store = _FailingStore(sample_cim_graph(), "?range", ValueError("no ontology"))
     repo = CIMRepository(store)
 
     line = repo.from_uri(LINE_URI)

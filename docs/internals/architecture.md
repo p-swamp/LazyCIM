@@ -46,7 +46,7 @@ flowchart LR
 | --- | --- | --- |
 | `CIMRepository` | `repository.py` | The centre. Identity map, materialisation, change tracking, commit. |
 | `Ontology` | `_ontology.py` | RDFS discovery: class chains, properties, ranges and schemas, each cached. |
-| `PredicateCatalog` | `_catalog.py` | The predicates each namespace uses, by local name and by owning class. |
+| `PredicateCatalog` | `_catalog.py` | The predicates each class can state, read from the vocabulary (`rdfs:domain`, `rdfs:subClassOf`), by local name and by owning class. |
 | `CIMQuery` | `query.py` | An immutable query plan. Builds; does not execute. |
 | `_SparqlCompiler` | `query.py` | Lowers the filter AST and traversal into SPARQL 1.1. |
 | `DynamicModelFactory` | `models.py` | Builds Pydantic classes at runtime from discovered schema. |

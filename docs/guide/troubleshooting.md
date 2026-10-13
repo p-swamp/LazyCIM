@@ -105,9 +105,55 @@ else:
 
 ## `repo.L` is unavailable
 
-Creating objects needs both a `default_namespace` and the ontology in the
-graph. Without a namespace there is nothing to mint URIs into; without RDFS
+Creating objects needs the ontology in the graph, and a namespace to put the
+object in: the one you name (`repo.L.eu.BoundaryPoint(...)`), else the one the
+ontology declares the class in, with `default_namespace` settling it where
+several do. In `namespace_mode="explicit"` the namespace has to be the
+`default_namespace` or named, and without one the error says so. Without RDFS
 there is nothing to validate against.
+
+## `AmbiguousNameError`
+
+A short name such as `Equipment` is declared in more than one namespace, and
+nothing says which one you mean: no namespace in `search_order` declares it, and
+neither does the `default_namespace`. The message names the qualified forms
+that settle it:
+
+```py
+repo.query("cim:Equipment")
+repo.query(L.cim.Equipments)
+```
+
+To choose once for the whole repository, set a `default_namespace` that
+declares it, or pass `search_order=["cim"]`. See
+[Namespaces](namespaces.md#when-a-short-name-is-ambiguous).
+
+## `NamespaceAliasWarning`
+
+The data states a namespace under another IRI than the ontology declares it
+in (Nordic44's `eu:` under `CIM100-EuropeanExtension/1/0#`), and LazyCIM has
+treated them as one. It is shown once per repository, naming both IRIs, how
+many names matched, and the `namespace_aliases={...}` mapping that says it
+outright, which looks for nothing and warns about nothing. `"off"` does not
+look. Stored data is never rewritten by it. See [Aliases](namespaces.md#aliases).
+
+A store that binds no prefixes (a SPARQL server) cannot show an alias this way;
+name it with `namespace_aliases={data IRI: ontology IRI}`.
+
+## `Unknown namespace prefix 'eu'`
+
+A prefix in `"eu:..."`, `L.eu.X` or `F.eu.y` is not one the repository knows.
+The error lists the ones it does. Prefixes are labels the store's files bound,
+so the same namespace can be `eu1` when two files bind `eu` differently; name it
+yourself with `namespaces={"eu": "http://iec.ch/TC57/CIM100-European#"}`. See
+[Prefixes are labels](namespaces.md#prefixes-are-labels).
+
+## A query for a general class returns more than I expected
+
+A class stands for its subclasses, so `L.Equipments` counts lines too, and
+`L.ConductingEquipments` (abstract, with no instance of its own) finds them all.
+For the exact `rdf:type` the data states, pass `polymorphic=False`. See
+[Queries include subclasses](namespaces.md#queries-include-subclasses).
 
 ## A filter returns everything, or nothing
 

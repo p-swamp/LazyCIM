@@ -84,6 +84,9 @@ class CIMQuery:
     # caller named none: the namespace that declares the class is looked up when
     # the query is compiled, so that building a query still costs nothing.
     _root_inferred: bool = False
+    #: Whether a class stands for its subclasses too. False matches the exact
+    #: ``rdf:type`` the data states, at the root and at every collection hop.
+    polymorphic: bool = True
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -636,7 +639,10 @@ class CIMQuery:
 
     def _compile_plan(self) -> _CompiledPlan:
         compiler = _SparqlCompiler(
-            self.repository, self._root_class_namespace(), self.root_class
+            self.repository,
+            self._root_class_namespace(),
+            self.root_class,
+            polymorphic=self.polymorphic,
         )
         root_variable = "?root"
         patterns = [self._root_pattern(root_variable, compiler)]
@@ -665,7 +671,12 @@ class CIMQuery:
             return f"VALUES {root_variable} {{ {values} }}"
 
         if compiler._namespace is not None:
-            return f"{root_variable} <{RDF_TYPE}> <{compiler._namespace}{self.root_class}> ."
+            # One class: the exact form; several (its subclasses, the names
+            # an alias gives them): any of them.
+            types = compiler._classes[root_variable]
+            if len(types) == 1:
+                return f"{root_variable} <{RDF_TYPE}> <{types[0]}> ."
+            return compiler._type_pattern(root_variable, types)
 
         type_variable = compiler._variable("root_type")
         return f"""
@@ -706,8 +717,11 @@ class _SparqlCompiler:
         repository: CIMRepository,
         namespace: str | None = None,
         root_class: str | None = None,
+        *,
+        polymorphic: bool = True,
     ) -> None:
         self._repository = repository
+        self._polymorphic = polymorphic
         self._registry = repository._registry
         self._catalog = repository._predicates
         self._namespace = namespace
@@ -717,7 +731,7 @@ class _SparqlCompiler:
         #: Variable -> the classes (IRIs) its resources are known to have.
         self._classes: dict[str, tuple[str, ...]] = {}
         if namespace is not None and root_class is not None:
-            self._classes["?root"] = (f"{namespace}{root_class}",)
+            self._classes["?root"] = self._family((f"{namespace}{root_class}",))
 
     @property
     def _legacy(self) -> bool:
@@ -849,7 +863,7 @@ class _SparqlCompiler:
         if self._legacy:
             return self._suffix_hop(owner, predicate_variable, member, source_class)
         predicates = self._widen(self._link_predicates(source_class, owner, qualified))
-        types = self._widen(self._member_types(source_class, predicates, qualified))
+        types = self._family(self._member_types(source_class, predicates, qualified))
         self._classes[member] = types
         type_pattern = self._type_pattern(member, types)
         predicate_pattern = self._predicate_pattern(
@@ -933,6 +947,24 @@ class _SparqlCompiler:
         return tuple(
             sorted({f"{self._registry.split(p)[0]}{source_class}" for p in predicates})
         )
+
+    def _family(self, classes: tuple[str, ...]) -> tuple[str, ...]:
+        """What a pattern typed with `classes` has to accept.
+
+        The classes, each under the names the data may give it (a namespace the
+        data states beside the ontology's), and unless the query is exact,
+        every class beneath them. A single class that nothing else stands for
+        stays as it is, so the pattern keeps its plain form.
+        """
+        registry = self._registry
+        family = dict.fromkeys(classes)
+        if self._polymorphic and classes:
+            ontology = self._repository._ontology
+            for seed in sorted({e for c in classes for e in registry.equivalents(c)}):
+                family.update(dict.fromkeys(ontology.descendants(seed)))
+        for member in list(family):
+            family.update(dict.fromkeys(registry.equivalents(member)))
+        return tuple(family)
 
     def _type_pattern(self, variable: str, types: tuple[str, ...]) -> str:
         """Bind `variable` to resources typed with one of `types`."""

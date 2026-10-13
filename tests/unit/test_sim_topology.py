@@ -1,9 +1,11 @@
 """Buses from ConnectivityNodes merged through the switches that conduct."""
 
 import pytest
+from rdflib import URIRef
 
 from lazycim import CIMRepository
 from lazycim.backends.memory import InMemoryGraphBackend
+from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim.topology import (
     breakers_isolating,
     connectivity_buses,
@@ -137,6 +139,28 @@ def test_a_switch_with_one_terminal_is_ignored():
 
 def test_a_grounding_switch_does_not_merge_anything():
     repo = _repo(switch("GroundDisconnector", "G1", "CN1", "CN2", open=False))
+
+    assert connectivity_buses(repo) == {"CN1": "CN1", "CN2": "CN2"}
+
+
+@pytest.mark.parametrize("kind", ["Switch", "ProtectedSwitch"])
+def test_a_plain_switch_class_merges_its_two_nodes(kind):
+    repo = _repo(switch(kind, "S1", "CN1", "CN2", open=False))
+
+    assert connectivity_buses(repo) == {"CN1": "CN1", "CN2": "CN1"}
+
+
+def test_a_grounding_switch_does_not_merge_anything_when_it_is_a_kind_of_switch():
+    # The CGMES vocabulary makes GroundDisconnector a Switch; reading the
+    # Switch class must still mean that class itself, not every kind of switch.
+    repo = _repo(switch("GroundDisconnector", "G1", "CN1", "CN2", open=False))
+    repo.db.graph.add(
+        (
+            URIRef(f"{CIM}GroundDisconnector"),
+            URIRef(RDFS_SUBCLASS_OF),
+            URIRef(f"{CIM}Switch"),
+        )
+    )
 
     assert connectivity_buses(repo) == {"CN1": "CN1", "CN2": "CN2"}
 

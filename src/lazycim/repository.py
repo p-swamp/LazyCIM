@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from itertools import groupby
 from operator import itemgetter
@@ -145,7 +152,11 @@ class CIMRepository:
         self.db = cim_db
         self.batch_size = batch_size
         self.models = DynamicModelFactory()
-        self._ontology = Ontology(self._query)
+        self._ontology = Ontology(
+            self._query,
+            canonical=lambda iri: self._registry.ontology_form(iri),
+            canonical_if_known=lambda iri: self._registry.known_ontology_form(iri),
+        )
         self.object_cache: dict[str, DynamicCIMObject] = {}
         self._predicates = PredicateCatalog(
             self._query,
@@ -1043,7 +1054,11 @@ class CIMRepository:
         self._extensions.register(cim_class, methods, accepts_filters=accepts_filters)
 
     def query(
-        self, cim_class: CIMClass | str, namespace: str | None = None
+        self,
+        cim_class: CIMClass | str,
+        namespace: str | None = None,
+        *,
+        polymorphic: bool = True,
     ) -> CIMQuery:
         """Create a lazy query rooted in all instances of a CIM class.
 
@@ -1052,6 +1067,12 @@ class CIMRepository:
         its namespace: ``"eu:BoundaryPoint"`` or a full IRI. A bare string such
         as ``"ACLineSegment"`` is not accepted. `namespace` is a prefix or an
         IRI; naming a different one than the class's own is a ``ValueError``.
+
+        A class stands for its subclasses too: ``L.ConductingEquipments`` is
+        every conducting equipment, whatever concrete class the data types it
+        with, and the same goes for the collections the query steps through.
+        ``polymorphic=False`` matches only the exact ``rdf:type`` the data
+        states.
         """
         if isinstance(cim_class, str):
             cim_class = self._class_token(cim_class)
@@ -1066,6 +1087,7 @@ class CIMRepository:
             # Only with a default namespace to start from: without one the
             # class is matched in any namespace, as before.
             _root_inferred=not explicit and self.default_namespace is not None,
+            polymorphic=polymorphic,
         )
 
     def _class_token(self, text: str) -> CIMClass:
@@ -2023,7 +2045,11 @@ class CIMRepository:
         return ""
 
     def _query(
-        self, sparql: str, *, kind: str = "other", terms: bool = False
+        self,
+        sparql: str,
+        *,
+        kind: str = "other",
+        terms: bool | Collection[str] = False,
     ) -> list[dict[str, Any]]:
         """Execute a SPARQL query and normalize result bindings into a list of string dicts.
 
@@ -2035,17 +2061,29 @@ class CIMRepository:
             What the query is for, recorded in `repo.stats.by_kind`. Keyword-only
             with a default so existing call sites keep working; see
             :data:`lazycim.stats.QUERY_KINDS`.
+        terms : bool | Collection[str]
+            The columns to read as :class:`~lazycim._rdf.Term` (kind, datatype
+            and language kept) rather than as plain strings: ``True`` for
+            every column, or their names. Only what a caller needs, since a
+            value fetch has tens of thousands of rows.
         """
         sparql = with_dataset(sparql, self._dataset_clause(kind))
         logger.trace("Executing {} query:\n{}", kind, sparql)
         started = perf_counter()
         result = self.db.execute(sparql)
+        as_terms = None if terms is True else frozenset(terms or ())
+
+        def wanted(key: str) -> bool:
+            return as_terms is None or key in as_terms
 
         if isinstance(result, list):
             rows = result
             if terms:
                 rows = [
-                    {key: Term.from_binding(value) for key, value in row.items()}
+                    {
+                        key: Term.from_binding(value) if wanted(key) else value
+                        for key, value in row.items()
+                    }
                     for row in result
                 ]
         else:
@@ -2055,7 +2093,7 @@ class CIMRepository:
             for row in bindings:
                 normalized: dict[str, Any] = {}
                 for key, value in row.items():
-                    if terms:
+                    if terms and wanted(key):
                         normalized[key] = Term.from_binding(value)
                     elif isinstance(value, dict) and "value" in value:
                         normalized[key] = value["value"]
@@ -2169,14 +2207,14 @@ class CIMRepository:
                 }}
                 """,
                 kind=kind,
-                terms=True,
+                # The subject and predicate are always IRIs; only the object
+                # keeps the term it was stored as.
+                terms=("o",),
             ):
-                subject = row["s"].value if "s" in row else None
+                subject = row.get("s")
                 if subject in forward:
-                    # The subject and predicate are always IRIs; only the
-                    # object keeps the term it was stored as.
                     forward[subject].append(
-                        {"s": subject, "p": row["p"].value, "o": row["o"]}
+                        {"s": subject, "p": row["p"], "o": row["o"]}
                     )
 
             try:

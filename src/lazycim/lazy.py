@@ -70,7 +70,8 @@ class LazyGraphClasses:
     def _singular(name: str) -> str:
         if name.endswith("ies"):
             return f"{name[:-3]}y"
-        if name.endswith("ses"):
+        # The inverse of pluralize(): a stem ending in s, x, ch or sh took "es".
+        if name.endswith(("ses", "xes", "ches", "shes")):
             return name[:-2]
         if name.endswith("s") and not name.endswith("ss"):
             return name[:-1]

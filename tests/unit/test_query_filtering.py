@@ -194,6 +194,8 @@ def test_namespaced_predicate_catalog_is_cached(topology_repository) -> None:
     queries_after_first_compile = store.query_count
     query._compile_plan()
 
+    # The store's namespaces, the class hierarchy a root class is read through
+    # (it stands for its subclasses) and the predicate catalog: once each.
     assert repository.stats.by_kind["catalog"] == 1
     assert store.query_count == queries_after_first_compile
 

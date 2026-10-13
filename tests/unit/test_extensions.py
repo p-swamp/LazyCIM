@@ -303,11 +303,6 @@ def test_method_after_several_associations(repo) -> None:
     assert {t.mRID for t in inspect.ctx.owners()} == {"TERM-1-1", "TERM-1-2"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Query traversal matches the collection's exact class: Analogs are "
-    "not found through Terminal.Measurements, extensions or not.",
-)
 def test_method_through_an_abstract_collection(telemetry) -> None:
     query = (
         telemetry.query(L.Terminals)
