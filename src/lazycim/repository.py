@@ -148,7 +148,9 @@ class CIMRepository:
         self._ontology = Ontology(self._query)
         self.object_cache: dict[str, DynamicCIMObject] = {}
         self._predicates = PredicateCatalog(
-            self._query, lambda iri: self._registry.split(iri)
+            self._query,
+            lambda iri: self._registry.split(iri),
+            lambda: self._registry.has_ontology(),
         )
         self.default_namespace = self._normalize_namespace(default_namespace)
         self._registry = NamespaceRegistry(
@@ -2103,18 +2105,18 @@ class CIMRepository:
     def _uri_from_mrid(self, mrid: str) -> str | None:
         """Find the subject URI for a given mRID literal.
 
-        When a default namespace is configured the search is restricted to the
-        predicates that actually carry an mRID; otherwise every triple in the
-        store has to be considered, which is the slowest lookup the library can
-        issue. The catalog it reads is already cached, so binding costs nothing.
+        The plain-literal match first: with the value fixed it is an index
+        lookup whatever the predicate, so the mRID of any namespace is found by
+        its local name, even one no vocabulary declares. The string comparison
+        that also matches a typed literal cannot use that index, so it is
+        restricted to the mRID predicates the vocabulary declares; with no
+        namespace known it has to consider every triple, the slowest lookup the
+        library can issue.
         """
         value = sparql_literal(mrid)
-        predicates = self._mrid_predicates()
-        # The plain-literal match first, since it is the one an index can
-        # serve; the string comparison also matches typed literals.
-        for match in (
-            f"?s ?p {value} .",
-            f"?s ?p ?value . FILTER(STR(?value) = {value})",
+        for predicates, match in (
+            ("", f'?s ?p {value} . FILTER(STRENDS(STR(?p), ".mRID"))'),
+            (self._mrid_predicates(), f"?s ?p ?value . FILTER(STR(?value) = {value})"),
         ):
             rows = self._query(
                 f"SELECT ?s WHERE {{ {predicates} {match} }} LIMIT 1", kind="lookup"

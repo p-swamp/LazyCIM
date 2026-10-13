@@ -1,11 +1,12 @@
-"""Which predicates, types and names the data actually uses, read once.
+"""Which predicates each class and each property name can mean, read once.
 
-Unlike the ontology, this is read from instance triples, so it works on a
-store that declares no RDFS at all. One query lists every predicate with the
-types of the subjects that state it, and the enumeration-value IRIs the data
-points at; everything is then partitioned by namespace in memory. The compiler
-consults it for every property and collection hop it lowers, and alias
-detection reads the names of each namespace the data states.
+The vocabulary answers it: each property's ``rdfs:domain`` says whose it is,
+and ``rdfs:subClassOf`` passes it down to the subclasses. That read fixes a
+predicate in every lookup, so its cost follows the size of the vocabulary,
+never of the store. Only a store that declares no RDFS at all is asked about
+its instance triples instead -- every predicate with the types of the
+subjects that state it -- because nothing else can answer there. The
+compiler consults the catalog for every property and collection hop it lowers.
 """
 
 from __future__ import annotations
@@ -23,19 +24,27 @@ QueryFunction = Callable[..., list[dict[str, str]]]
 #: Splits an IRI into ``(namespace, local name)``.
 SplitFunction = Callable[[str], tuple[str, str]]
 
-#: Every predicate with the type of each subject that states it (the type is
-#: absent for an untyped subject), and, in the same pass, every IRI object that
-#: reads as an enumeration value (``...#LimitKind.highVoltage``): the last
-#: segment carries a dot. A resource is named ``#_uuid`` or ``urn:uuid:...``,
-#: which has none.
-_CATALOG_QUERY = """
-SELECT DISTINCT ?predicate ?type ?value
-WHERE {
-    { ?subject ?predicate ?object .
-      OPTIONAL { ?subject a ?type } }
+_RDFS = "http://www.w3.org/2000/01/rdf-schema#"
+
+#: What the vocabulary says: each property with its domain, and each class
+#: with its direct superclasses. Every pattern fixes its predicate.
+_SCHEMA_QUERY = f"""
+SELECT DISTINCT ?predicate ?type ?class ?parent
+WHERE {{
+    {{ ?predicate <{_RDFS}domain> ?type . }}
     UNION
-    { ?subject ?other ?value .
-      FILTER(isIRI(?value) && REGEX(STR(?value), "[#/][^#/.]+[.][^#/]+$")) }
+    {{ ?class <{_RDFS}subClassOf> ?parent . }}
+}}
+"""
+
+#: For a store with no vocabulary: every predicate with the type of each
+#: subject that states it (absent for an untyped subject). This reads every
+#: triple, so it is asked only when the vocabulary says nothing.
+_DATA_QUERY = """
+SELECT DISTINCT ?predicate ?type
+WHERE {
+    ?subject ?predicate ?object .
+    OPTIONAL { ?subject a ?type }
 }
 """
 
@@ -83,22 +92,20 @@ def _sorted_values(index: dict[str, set[str]]) -> dict[str, tuple[str, ...]]:
 
 @dataclass(frozen=True)
 class _Index:
-    """Everything one read of the data says, indexed for lookup."""
+    """Everything one read says, indexed for lookup."""
 
     #: Namespace -> its predicates.
     by_namespace: dict[str, NamespacePredicates]
     #: The same, over every namespace at once.
     everywhere: NamespacePredicates
-    #: Type IRI -> the predicates its subjects state.
+    #: Type IRI -> the predicates its objects can state, inherited ones too.
     used_on: dict[str, frozenset[str]]
-    #: Local class name -> the type IRIs the data states with it.
+    #: Local class name -> the type IRIs with it.
     types: dict[str, tuple[str, ...]]
-    #: Namespace -> the distinct local names the data states in it.
-    names: dict[str, frozenset[str]]
 
 
 class PredicateCatalog:
-    """Predicate, type and name indexes of the data, discovered on first use.
+    """Predicate and type indexes, read from the vocabulary on first use.
 
     Parameters
     ----------
@@ -107,21 +114,31 @@ class PredicateCatalog:
     split : Callable | None
         Splits an IRI into its namespace and local name; the namespace
         registry's. Defaults to cutting at the last ``#`` or ``/``.
+    has_schema : Callable | None
+        Whether the store declares a vocabulary (the registry's
+        ``has_ontology``); without one, only the instance triples are read.
+        Defaults to asking the vocabulary first.
     """
 
-    def __init__(self, query: QueryFunction, split: SplitFunction | None = None):
+    def __init__(
+        self,
+        query: QueryFunction,
+        split: SplitFunction | None = None,
+        has_schema: Callable[[], bool] | None = None,
+    ):
         self._query = query
         self._split = split or _plain_split
+        self._has_schema = has_schema or (lambda: True)
         self._loaded = False
         self._pairs: set[tuple[str, str | None]] = set()
-        self._values: set[str] = set()
+        self._parents: dict[str, set[str]] = {}
         self._index_cache: _Index | None = None
 
     def clear(self) -> None:
-        """Forget everything, so the next lookup re-reads the data."""
+        """Forget everything, so the next lookup reads again."""
         self._loaded = False
         self._pairs = set()
-        self._values = set()
+        self._parents = {}
         self._index_cache = None
 
     def add(self, predicate: str, subject_type: str | None = None) -> None:
@@ -161,22 +178,12 @@ class PredicateCatalog:
         return _targeting(self._read().everywhere.by_owner.get(owner, ()), target_class)
 
     def used_on(self, class_iri: str) -> frozenset[str]:
-        """The predicates stated by subjects typed `class_iri`; empty if none are."""
+        """The predicates an object typed `class_iri` can state; empty if unknown."""
         return self._read().used_on.get(class_iri, frozenset())
 
     def types_named(self, local: str) -> tuple[str, ...]:
-        """The types the data states whose local name is `local`, in any namespace."""
+        """The types whose local name is `local`, in any namespace."""
         return self._read().types.get(local, ())
-
-    def data_namespaces(self) -> dict[str, frozenset[str]]:
-        """Each namespace the data states, with the distinct names it states in it.
-
-        A name is the part of an IRI after the namespace: a predicate
-        (``IdentifiedObject.shortName``), a type (``OperationalLimitType``) or
-        an enumeration value (``LimitKind.highVoltage``). ``rdf:type`` itself is
-        not a name the data states.
-        """
-        return self._read().names
 
     # ======================================================
     # Reading
@@ -191,46 +198,67 @@ class PredicateCatalog:
     def _read(self) -> _Index:
         if not self._loaded:
             self._pairs = set()
-            self._values = set()
-            for row in self._query(_CATALOG_QUERY, kind="catalog"):
-                if "predicate" in row:
-                    self._pairs.add((row["predicate"], row.get("type")))
-                if "value" in row:
-                    self._values.add(row["value"])
+            self._parents = {}
+            if self._has_schema():
+                for row in self._query(_SCHEMA_QUERY, kind="catalog"):
+                    if "predicate" in row:
+                        self._pairs.add((row["predicate"], row.get("type")))
+                    if "class" in row and "parent" in row:
+                        self._parents.setdefault(row["class"], set()).add(
+                            row["parent"]
+                        )
+            if not self._pairs:
+                for row in self._query(_DATA_QUERY, kind="catalog"):
+                    if "predicate" in row:
+                        self._pairs.add((row["predicate"], row.get("type")))
             self._loaded = True
             self._index_cache = None
         if self._index_cache is None:
             self._index_cache = self._build()
         return self._index_cache
 
+    def _ancestors(self, iri: str) -> set[str]:
+        """`iri` and every class above it, through the subclass links."""
+        seen = {iri}
+        pending = [iri]
+        while pending:
+            for parent in self._parents.get(pending.pop(), ()):
+                if parent not in seen:
+                    seen.add(parent)
+                    pending.append(parent)
+        return seen
+
     def _build(self) -> _Index:
-        predicates = {predicate for predicate, _type in self._pairs}
+        predicates = {predicate for predicate, _type in self._pairs} - {RDF_TYPE}
         grouped: defaultdict[str, set[str]] = defaultdict(set)
         for predicate in predicates:
             grouped[self._split(predicate)[0]].add(predicate)
-        used_on: defaultdict[str, set[str]] = defaultdict(set)
-        names: defaultdict[str, set[str]] = defaultdict(set)
+        own: defaultdict[str, set[str]] = defaultdict(set)
         for predicate, subject_type in self._pairs:
-            if subject_type is not None:
-                used_on[subject_type].add(predicate)
-        for predicate in predicates - {RDF_TYPE}:
-            namespace, local = self._split(predicate)
-            names[namespace].add(local)
-        for iri in {t for _p, t in self._pairs if t is not None} | self._values:
-            namespace, local = self._split(iri)
-            names[namespace].add(local)
+            if subject_type is not None and predicate != RDF_TYPE:
+                own[subject_type].add(predicate)
+        classes = (
+            set(own)
+            | set(self._parents)
+            | {p for parents in self._parents.values() for p in parents}
+        )
+        used_on = {
+            iri: frozenset(
+                p for ancestor in self._ancestors(iri) for p in own.get(ancestor, ())
+            )
+            for iri in classes
+        }
         typed: defaultdict[str, set[str]] = defaultdict(set)
-        for subject_type in {t for _p, t in self._pairs if t is not None}:
-            typed[self._split(subject_type)[1]].add(subject_type)
+        for iri in classes:
+            typed[self._split(iri)[1]].add(iri)
         return _Index(
             {
                 namespace: NamespacePredicates.from_uris(namespace, uris)
                 for namespace, uris in grouped.items()
             },
             NamespacePredicates.from_any(predicates, self._split),
-            {iri: frozenset(found) for iri, found in used_on.items()},
+            used_on,
             _sorted_values(typed),
-            {namespace: frozenset(found) for namespace, found in names.items()},
         )
 
 

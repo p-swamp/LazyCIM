@@ -29,7 +29,7 @@ from lazycim import (
 from lazycim.lazy import CIMClass, CIMField
 
 from ..conftest import RecordingRDFStore
-from ..fixtures.graphs import RDF_TYPE
+from ..fixtures.graphs import RDF_TYPE, add_property
 from ..fixtures.namespaces import (
     BOUNDARY_POINT,
     CIM,
@@ -552,6 +552,8 @@ def test_a_prefix_attribute_filter_on_a_property_the_namespace_lacks_matches_not
 
 def test_a_field_named_like_a_prefix_wins_and_says_so():
     graph = bound_multi_namespace_graph()
+    # A field the vocabulary declares, as a property of an unrelated class.
+    add_property(graph, f"{CIM}Thing.eu", f"{CIM}Thing")
     graph.add((URIRef(LINE), URIRef(f"{CIM}Thing.eu"), Literal("x")))
     repo, _ = make(graph)
 
@@ -565,6 +567,8 @@ def test_a_field_named_like_a_prefix_wins_and_says_so():
 
 def test_a_field_named_like_a_prefix_warns_once():
     graph = bound_multi_namespace_graph()
+    # A field the vocabulary declares, as a property of an unrelated class.
+    add_property(graph, f"{CIM}Thing.eu", f"{CIM}Thing")
     graph.add((URIRef(LINE), URIRef(f"{CIM}Thing.eu"), Literal("x")))
     repo, _ = make(graph)
     query = repo.query(L.ACLineSegments).where(F.eu.shortName == "L1")

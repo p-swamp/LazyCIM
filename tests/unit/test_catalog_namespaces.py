@@ -1,4 +1,4 @@
-"""The predicate catalog spans every namespace the data states, in one query."""
+"""The predicate catalog spans every namespace the vocabulary declares, in one query."""
 
 from __future__ import annotations
 
@@ -15,9 +15,7 @@ from ..fixtures.namespaces import (
     CONTINGENCY_EQUIPMENT,
     CU,
     EU,
-    EU_DATA,
     LINE,
-    NC,
     bound_multi_namespace_graph,
     multi_namespace_graph,
 )
@@ -43,9 +41,8 @@ def test_the_catalog_is_one_query_whatever_namespaces_are_asked_about(mixed):
         repo._predicates.named(EU, "fromEndName")
         repo._predicates.named_any("shortName")
         repo._predicates.owned_by_any("Terminal")
-        repo._predicates.data_namespaces()
 
-    assert work.by_kind == {"catalog": 1}
+    assert work.by_kind["catalog"] == 1
 
 
 def test_named_stays_within_its_namespace(mixed):
@@ -63,9 +60,11 @@ def test_named_stays_within_its_namespace(mixed):
 def test_named_any_spans_namespaces(mixed):
     repo, _ = mixed
 
+    # The data's EU_DATA spelling is an alias of eu:, not a name of its own:
+    # the compiler widens to it, the catalog lists what the vocabulary says.
     assert repo._predicates.named_any("shortName") == (
+        f"{CIM}IdentifiedObject.shortName",
         f"{EU}IdentifiedObject.shortName",
-        f"{EU_DATA}IdentifiedObject.shortName",
     )
     assert repo._predicates.named_any("mRID") == (
         f"{CIM}IdentifiedObject.mRID",
@@ -99,47 +98,37 @@ def test_a_predicate_is_listed_with_the_types_that_state_it(mixed):
     assert repo._predicates.used_on("http://nowhere/ns#Thing") == frozenset()
 
 
-def test_the_names_the_data_states_are_grouped_by_namespace(mixed):
-    repo, _ = mixed
+def test_a_predicate_only_the_data_states_is_not_a_name_of_the_vocabulary():
+    graph = multi_namespace_graph()
+    graph.add((URIRef(LINE), URIRef(f"{CIM}ACLineSegment.undeclared"), Literal("x")))
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
 
-    names = repo._predicates.data_namespaces()
+    assert repo._predicates.named_any("undeclared") == ()
 
-    assert names[EU_DATA] == {
-        "IdentifiedObject.shortName",
-        "OperationalLimitType",
-        "OperationalLimitType.kind",
-        "OperationalLimitType.direction",
-        "OperationalLimitType.acceptableDuration",
-        "LimitKind.highVoltage",
-    }
-    assert names[EU] == {
-        "BoundaryPoint",
-        "BoundaryPoint.ConnectivityNode",
-        "BoundaryPoint.fromEndName",
-        "IdentifiedObject.shortName",
-        # The graph holds its own RDFS, whose enumeration value is typed.
-        "LimitKind",
-    }
-    assert "ContingencyElement.Contingency" in names[CU]
-    assert "Contingency" in names[NC]
-    # rdf:type is how a type is stated, not a name the data states.
-    assert not any("type" == local for found in names.values() for local in found)
+
+def test_a_store_with_no_vocabulary_is_catalogued_from_its_data():
+    graph = multi_namespace_graph()
+    for triple in list(graph):
+        if str(triple[1]).startswith("http://www.w3.org/2000/01/rdf-schema#"):
+            graph.remove(triple)
+    graph.add((URIRef(LINE), URIRef(f"{CIM}ACLineSegment.undeclared"), Literal("x")))
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    assert repo._predicates.named_any("undeclared") == (
+        f"{CIM}ACLineSegment.undeclared",
+    )
 
 
 def test_without_a_registry_a_namespace_ends_at_the_last_separator():
     rows = [
         {"predicate": "http://a/ns#X.p", "type": "http://a/ns#X"},
-        {"predicate": "http://b/ns/Y.q"},
-        {"predicate": "plain"},
-        {"value": "http://a/ns#Kind.one"},
+        {"predicate": "http://b/ns/Y.q", "type": "http://b/ns/Y"},
     ]
     catalog = PredicateCatalog(lambda query, **kw: rows)
 
-    assert catalog.data_namespaces() == {
-        "http://a/ns#": {"X.p", "X", "Kind.one"},
-        "http://b/ns/": {"Y.q"},
-        "": {"plain"},
-    }
+    assert catalog.named("http://a/ns#", "p") == ("http://a/ns#X.p",)
+    assert catalog.owned_by("http://b/ns/", "Y") == ("http://b/ns/Y.q",)
+    assert catalog.types_named("Y") == ("http://b/ns/Y",)
 
 
 # ======================================================
@@ -198,7 +187,7 @@ def test_invalidating_the_caches_rereads_the_catalog(mixed):
     with repo.measure() as work:
         repo._predicates.named_any("name")
 
-    assert work.by_kind == {"catalog": 1}
+    assert work.by_kind["catalog"] == 1
 
 
 # ======================================================
@@ -213,14 +202,15 @@ def test_a_network_code_object_is_found_by_its_mrid_in_cu(mixed):
     assert repo.from_mRID("CO-1").uri.endswith("Contingency_1")
 
 
-def test_the_mrid_lookup_binds_every_namespaces_mrid_predicate(mixed):
+def test_the_typed_mrid_lookup_binds_every_namespaces_mrid_predicate(mixed):
     repo, store = mixed
 
-    repo.from_mRID("CE-1")
+    with pytest.raises(ValueError, match="NO-SUCH-MRID"):
+        repo.from_mRID("NO-SUCH-MRID")
 
-    lookup = next(q for q in store.queries if "SELECT ?s" in q)
-    assert f"<{CIM}IdentifiedObject.mRID>" in lookup
-    assert f"<{CU}IdentifiedObject.mRID>" in lookup
+    *_, typed = [q for q in store.queries if "SELECT ?s" in q]
+    assert f"<{CIM}IdentifiedObject.mRID>" in typed
+    assert f"<{CU}IdentifiedObject.mRID>" in typed
 
 
 def test_a_default_namespace_object_is_still_found_by_its_mrid(mixed):
@@ -251,11 +241,3 @@ def test_the_mrid_lookup_scans_when_no_namespace_is_known():
     assert repo.from_mRID("LINE-1").uri == LINE
     lookup = next(q for q in store.queries if "SELECT ?s" in q)
     assert "VALUES" not in lookup
-
-
-def test_the_catalog_lists_enumeration_values_and_types_of_the_data(mixed):
-    repo, _ = mixed
-
-    names = repo._predicates.data_namespaces()
-
-    assert "LimitKind.highVoltage" in names[EU_DATA]

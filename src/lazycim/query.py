@@ -848,8 +848,8 @@ class _SparqlCompiler:
         )
         if self._legacy:
             return self._suffix_hop(owner, predicate_variable, member, source_class)
-        predicates = self._link_predicates(source_class, owner, qualified)
-        types = self._member_types(source_class, predicates, qualified)
+        predicates = self._widen(self._link_predicates(source_class, owner, qualified))
+        types = self._widen(self._member_types(source_class, predicates, qualified))
         self._classes[member] = types
         type_pattern = self._type_pattern(member, types)
         predicate_pattern = self._predicate_pattern(
@@ -957,8 +957,23 @@ class _SparqlCompiler:
             {owner} {predicate_variable} {value} .
             FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{name}")}))
         """
-        predicates = self._predicates_for(name, self._classes.get(owner, ()))
+        predicates = self._widen(
+            self._predicates_for(name, self._classes.get(owner, ()))
+        )
         return self._predicate_pattern(owner, predicate_variable, value, predicates)
+
+    def _widen(self, iris: tuple[str, ...]) -> tuple[str, ...]:
+        """`iris` and every IRI an alias makes them equal to, sorted.
+
+        The vocabulary declares one spelling; data stated under an alias
+        namespace (Nordic44's ``CIM100-EuropeanExtension/1/0#`` for the
+        ontology's ``CIM100-European#``) uses the other, and must match too.
+        """
+        if not iris:
+            return iris
+        return tuple(
+            sorted({same for iri in iris for same in self._registry.equivalents(iri)})
+        )
 
     def _scalar(
         self, path: Path, operator: str, value: object, base_variable: str

@@ -20,6 +20,7 @@ from ..fixtures.namespaces import (
     LINE,
     LINE_2,
     TERMINAL,
+    bound_multi_namespace_graph,
     multi_namespace_graph,
 )
 
@@ -75,8 +76,11 @@ def test_a_filter_through_two_hops_binds_the_link_of_each(mixed):
     assert uris(found) == {LINE}
 
 
-def test_a_filter_on_a_field_in_another_namespace_finds_what_states_it(mixed):
-    repo, _ = mixed
+def test_a_filter_on_a_field_in_another_namespace_finds_what_states_it():
+    # Line 2 states it under the data's own IRI for eu:, known once bound.
+    repo = CIMRepository(
+        RecordingRDFStore(bound_multi_namespace_graph()), default_namespace=CIM
+    )
 
     assert uris(repo.query(L.ACLineSegments).where(F.shortName == "L1").all()) == {LINE}
     assert uris(repo.query(L.ACLineSegments).where(F.shortName == "L2").all()) == {

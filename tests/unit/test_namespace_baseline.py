@@ -127,12 +127,13 @@ def test_a_two_hop_path_from_a_line_binds_the_second_hop_by_predicate(mixed):
         F.Terminals.ConductingEquipment.name == "x"
     )
 
-    # The second hop is narrowed to what the data states on a Terminal: not
-    # ACDCTerminal.ConductingEquipment as well. What `name` means on the
-    # equipment it reaches is not known, so every namespace's name is tried.
+    # The second hop takes what the vocabulary gives a Terminal, its own
+    # predicate and the one it inherits from ACDCTerminal. What `name` means on
+    # the equipment it reaches is not known, so every namespace's name is tried.
     assert plan_text(query) == (
         f"{ROOT} {TERMINALS_HOP} "
-        "?node_1 <cim:Terminal.ConductingEquipment> ?node_3 . "
+        "VALUES ?predicate_4 { <cim:ACDCTerminal.ConductingEquipment> "
+        "<cim:Terminal.ConductingEquipment> } ?node_1 ?predicate_4 ?node_3 . "
         "VALUES ?property_5 { <cim:IdentifiedObject.name> <cim:Terminal.name> "
         f"<{CU}IdentifiedObject.name> }} "
         '?node_3 ?property_5 ?value_6 . FILTER(?value_6 = "x")'
@@ -167,14 +168,20 @@ def test_two_collection_hops_in_a_row_each_bind_their_own_namespace(mixed):
     )
 
 
-def test_a_field_of_another_namespace_binds_every_namespace_that_states_it(mixed):
-    """``shortName`` is stated in ``eu:`` and under Nordic44's IRI for it."""
-    repo, _ = mixed
-
+def test_a_field_of_another_namespace_binds_every_namespace_that_declares_it():
+    """``shortName`` is declared in ``cim:`` and ``eu:``; the data also states
+    it under Nordic44's IRI for ``eu:``, an alias once its prefix is bound."""
+    repo = CIMRepository(
+        RecordingRDFStore(bound_multi_namespace_graph()), default_namespace=CIM
+    )
     query = repo.query(L.ACLineSegments).where(F.shortName == "L1")
 
-    assert plan_text(query) == (
-        f"{ROOT} VALUES ?property_1 {{ <{EU}IdentifiedObject.shortName> "
+    with pytest.warns(NamespaceAliasWarning):
+        text = plan_text(query)
+
+    assert text == (
+        f"{ROOT} VALUES ?property_1 {{ <cim:IdentifiedObject.shortName> "
+        f"<{EU}IdentifiedObject.shortName> "
         f"<{EU_DATA}IdentifiedObject.shortName> }} "
         '?root ?property_1 ?value_2 . FILTER(?value_2 = "L1")'
     )
@@ -208,8 +215,11 @@ def test_a_field_stated_in_another_namespace_reads_by_its_short_name(mixed):
     assert repo.from_uri(LINE_2).shortName == "L2"
 
 
-def test_a_filter_on_a_field_of_another_namespace_finds_it(mixed):
-    repo, _ = mixed
+def test_a_filter_on_a_field_of_another_namespace_finds_it():
+    # Line 2 states it under the data's own IRI for eu:, known once bound.
+    repo = CIMRepository(
+        RecordingRDFStore(bound_multi_namespace_graph()), default_namespace=CIM
+    )
 
     found = repo.query(L.ACLineSegments).where(F.shortName == "L1").all()
     assert [o.name for o in found] == ["Line 1"]

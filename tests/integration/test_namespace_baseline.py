@@ -171,11 +171,11 @@ KIND_DATA = f"{EU_DATA}OperationalLimitType.kind"
 def test_nordic44_states_the_european_extension_under_an_alias(nordic44_repository):
     repo, _ = nordic44_repository
 
-    with pytest.warns(NamespaceAliasWarning, match="6 of 6 names match") as caught:
+    with pytest.warns(NamespaceAliasWarning, match="6 of 32 names match") as caught:
         [alias] = repo.namespaces.aliases
 
     assert (alias.data_uri, alias.canonical_uri) == (EU_DATA, EU)
-    assert (alias.matched, alias.total) == (6, 6)
+    assert (alias.matched, alias.total) == (6, 32)
     assert alias.applied is True
     # The data file and the RDFS both bind eu, so the store numbered one apart.
     assert alias.same_prefix is True
