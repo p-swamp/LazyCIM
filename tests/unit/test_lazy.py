@@ -45,6 +45,11 @@ def repo():
         # -ses -> drop "es", for stems that already end in s.
         ("Buses", "Bus"),
         ("Losses", "Loss"),
+        # -ches, -shes and -xes -> drop "es", the inverse of pluralize().
+        ("Switches", "Switch"),
+        ("ProtectedSwitches", "ProtectedSwitch"),
+        ("Bushes", "Bush"),
+        ("Boxes", "Box"),
         # A trailing "ss" is part of the stem, not a plural.
         ("Class", "Class"),
     ],

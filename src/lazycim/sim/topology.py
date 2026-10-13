@@ -52,7 +52,9 @@ def switch_states(repo: CIMRepository) -> dict[str, bool]:
     """
     states: dict[str, bool] = {}
     for switches in SWITCHES:
-        table = repo.query(switches).to_dataframe(
+        # Each class for its own objects only: Switch's subclasses include the
+        # grounding switches, which never join two nodes.
+        table = repo.query(switches, polymorphic=False).to_dataframe(
             mRID=F.mRID, open=F.open, normalOpen=F.normalOpen
         )
         for mrid, present, normal in zip(
