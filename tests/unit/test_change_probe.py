@@ -151,6 +151,10 @@ def test_a_probe_costs_one_query(repo):
 
 
 def test_a_scoped_probe_costs_one_query(repo):
+    # The first one also learns the class's namespace and subclasses, once per
+    # repository; what a poll pays every time is the probe alone.
+    repo.change_token(L.ACLineSegment)
+
     with repo.measure() as work:
         repo.change_token(L.ACLineSegment)
 
