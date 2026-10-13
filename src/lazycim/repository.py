@@ -46,6 +46,7 @@ from lazycim.export import (
     DEFAULT_PRECEDENCE,
     ExportReport,
     PendingChangesError,
+    ProfileIndex,
     RouteHook,
     export_files,
 )
@@ -158,6 +159,7 @@ class CIMRepository:
         self._discover_graphs = graphs == "discover"
         self._layout = None if self._discover_graphs else self._graph_layout(graphs)
         self._reading_graphs = False
+        self._profiles: ProfileIndex | None = None
         if cache_policy is None:
             cache_policy = CachePolicy.from_env()
         elif not isinstance(cache_policy, CachePolicy):
@@ -314,6 +316,7 @@ class CIMRepository:
             self._registry.invalidate()
             self._empty_collection_cache.clear()
             self._predicates.clear()
+            self._profiles = None
             self._extensions.clear_cache()
             # TTLs were resolved against the class chains just dropped.
             self._expiry.forget_resolution()
@@ -1375,11 +1378,13 @@ class CIMRepository:
         for obj in list(self._deleted.values()):
             operations.extend(self._deletion_operations(obj))
 
+        layout = self.graphs
+        placed = operations if layout is None else self._placed(operations, layout)
         runs = [
             (kind, [operation for _kind, operation in run])
-            for kind, run in groupby(operations, key=itemgetter(0))
+            for kind, run in groupby(placed, key=itemgetter(0))
         ]
-        self._apply_runs(runs)
+        self._apply_runs(runs, quads=layout is not None)
 
         self._refresh_terms(operations)
         self._record_in_catalog(operations)
@@ -1394,13 +1399,112 @@ class CIMRepository:
         self._edited_at.clear()
         self._deleted.clear()
 
-    def _apply_runs(self, runs: list[tuple[str, list[tuple]]]) -> None:
+    def _placed(
+        self, operations: list[tuple[str, tuple]], layout: GraphLayout
+    ) -> list[tuple[str, tuple]]:
+        """Each operation as a quad, in the named graph it applies to.
+
+        A removal is made in the graph(s) the removed term was read from; an
+        addition goes where the value it replaces is held, else to the graph
+        of the profile that owns its predicate (see :meth:`_owner_graph`). A
+        new object is typed in every graph that receives one of its values,
+        as each profile's file types it. Deleting an object deletes it from
+        every data graph, and never from a schema graph.
+
+        Raises
+        ------
+        UnownedPredicateError
+            Before anything is sent, for a new value no profile's graph owns
+            when the layout has no unowned graph.
+        """
+        placed: list[tuple[str, tuple]] = []
+        typed: dict[str, set[str]] = {}
+        for kind, (subject, predicate, value) in operations:
+            if predicate is None:
+                placed.append((kind, (subject, predicate, value, layout.data_graphs)))
+            elif predicate == RDF_TYPE and kind == "add":
+                placed.append((kind, (subject, predicate, value, None)))
+            elif kind == "remove":
+                graphs = self._graphs_holding(subject, predicate, value)
+                for graph in graphs or [self._owner_graph(layout, predicate)]:
+                    placed.append((kind, (subject, predicate, value, graph)))
+            else:
+                held = self._graphs_holding(subject, predicate, None)
+                graph = held[0] if held else self._owner_graph(layout, predicate)
+                typed.setdefault(subject, set()).add(graph)
+                placed.append((kind, (subject, predicate, value, graph)))
+
+        quads: list[tuple[str, tuple]] = []
+        for kind, (subject, predicate, value, graph) in placed:
+            if graph is not None:
+                quads.append((kind, (subject, predicate, value, graph)))
+                continue
+            graphs = typed.get(subject) or {
+                self._owner_graph(layout, None, class_iri=value)
+            }
+            quads.extend((kind, (subject, predicate, value, g)) for g in sorted(graphs))
+        return quads
+
+    def _graphs_holding(self, subject: str, predicate: str, value: Any) -> list[str]:
+        """The graphs the object read `predicate` from, for `value` or any."""
+        obj = self.object_cache.get(subject) or next(
+            (o for o in self._deleted.values() if o.uri == subject), None
+        )
+        if obj is None:
+            return []
+        terms = obj._terms.get(predicate, ())
+        return sorted(
+            {
+                term.graph
+                for term in terms
+                if term.graph is not None
+                and (value is None or term.to_rdflib() == value)
+            }
+        )
+
+    def _owner_graph(
+        self, layout: GraphLayout, predicate: str | None, *, class_iri: str = ""
+    ) -> str:
+        """The graph of the profile whose vocabulary declares `predicate`.
+
+        Or that declares `class_iri`, for a type. When several profiles do,
+        the first in CGMES order (EQ, TP, SSH, SV, GL, OP) that the layout
+        has a graph for; with none, the layout's unowned graph.
+        """
+        index = self._profile_index()
+        profiles = (
+            index.profiles_of_predicate(predicate)
+            if predicate is not None
+            else index.profiles_of_class(class_iri)
+        )
+        keywords = {k for k in (index.keyword(p) for p in profiles) if k}
+        rank = {keyword: n for n, keyword in enumerate(DEFAULT_PRECEDENCE)}
+        ordered = sorted(keywords, key=lambda k: (rank.get(k, len(rank)), k))
+        in_layout = [k for k in ordered if k in layout.model]
+        keyword = (in_layout or ordered or [None])[0]
+        return layout.write_target(keyword, predicate=predicate or class_iri)
+
+    def _profile_index(self) -> ProfileIndex:
+        """Which profile's vocabulary declares each predicate, read once."""
+        if self._profiles is None:
+            self._profiles = ProfileIndex.from_store(self)
+        return self._profiles
+
+    def _apply_runs(
+        self, runs: list[tuple[str, list[tuple]]], *, quads: bool = False
+    ) -> None:
         """Send a commit's runs of additions and removals, in order.
 
         A backend with ``apply`` takes them all at once, as one request;
-        any other gets one call per run.
+        any other gets one call per run. Quads, placed in named graphs, need
+        a backend with ``apply``.
         """
         apply = getattr(self.db, "apply", None)
+        if apply is None and quads:
+            raise TypeError(
+                f"{type(self.db).__name__} cannot write to named graphs; use a "
+                "backend with apply(), such as GraphDBBackend, or graphs=None"
+            )
         if apply is None:
             for kind, triples in runs:
                 if kind == "add":

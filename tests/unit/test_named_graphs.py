@@ -4,10 +4,8 @@ The layout of a central grid-state graph: ``cgmes:model:EQ``, ``cgmes:model:SSH`
 and so on for the data, ``cgmes:schema:<keyword>`` for the vocabularies. A
 repository has to read it whether or not the server unions its graphs into the
 default one, and a change has to land in the graph that holds the value it
-replaces, with the schema graphs never written to.
-
-The tests marked ``xfail(strict=True)`` pin what named-graph support must do and
-does not do yet; each must start passing, and lose its mark, when it does.
+replaces, with the schema graphs never written to. The repository is told so
+with ``graphs="discover"``, which reads the store's graph names once.
 """
 
 import pytest
@@ -28,17 +26,11 @@ SSH = model_graph("SSH")
 SCHEMA_GRAPHS = [schema_graph(keyword) for keyword in ("EQ", "SSH", "TP")]
 OPEN = URIRef(f"{CIM}Switch.open")
 
-NOT_YET = "named graphs are not supported yet"
-no_union_not_yet = pytest.mark.xfail(
-    reason=f"{NOT_YET}: without a union default graph nothing is read",
-    strict=True,
-)
-
 
 @pytest.fixture(
     params=[
         pytest.param(True, id="union"),
-        pytest.param(False, id="no-union", marks=no_union_not_yet),
+        pytest.param(False, id="no-union"),
     ]
 )
 def union(request) -> bool:
@@ -52,7 +44,7 @@ def backend(union) -> DatasetSparqlBackend:
 
 @pytest.fixture
 def repo(backend) -> CIMRepository:
-    return CIMRepository(backend, default_namespace=CIM)
+    return CIMRepository(backend, default_namespace=CIM, graphs="discover")
 
 
 def flip_the_breaker(repo: CIMRepository) -> str:
@@ -89,7 +81,6 @@ def test_a_breaker_is_read_from_its_eq_and_ssh_graphs(repo):
 # ======================================================
 
 
-@pytest.mark.xfail(reason=f"{NOT_YET}: an edit lands in the default graph", strict=True)
 def test_flipping_a_breaker_leaves_one_value_in_its_ssh_graph(repo, backend):
     subject = flip_the_breaker(repo)
 
@@ -105,7 +96,6 @@ def test_a_commit_leaves_every_schema_graph_unchanged(repo, backend):
     assert {g: graph_triples(backend.dataset, g) for g in SCHEMA_GRAPHS} == before
 
 
-@pytest.mark.xfail(reason=f"{NOT_YET}: updates name no graph", strict=True)
 def test_every_update_names_its_graph_and_none_uses_with(repo, backend):
     flip_the_breaker(repo)
 
