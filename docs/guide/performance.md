@@ -24,7 +24,7 @@ assert work.queries > 0
 ```
 
 ```text
-QueryStats(queries=10, rows=1317, seconds=0.249, writes=0, instance=2, ontology=7, plan=1)
+QueryStats(queries=6, rows=3541, seconds=0.532, writes=0, catalog=1, instance=2, ontology=2, plan=1)
 ```
 
 | Field | Meaning |
@@ -38,7 +38,7 @@ QueryStats(queries=10, rows=1317, seconds=0.249, writes=0, instance=2, ontology=
 
 The kinds are `ontology` (schema discovery), `instance` (loading objects),
 `plan` (the query itself), `catalog`, `lookup` and `other`. A block dominated
-by `ontology` is doing first-touch schema work that will not repeat.
+by `ontology` or `catalog` is doing first-touch work that will not repeat.
 
 `repo.reset_stats()` zeroes the counters outside a block.
 
@@ -49,7 +49,7 @@ Measured on the 68-line Nordic44 model:
 | Operation | Queries | Grows with model size? |
 | --- | --- | --- |
 | `count()`, `exists()` | 1 | no |
-| `all()` on 68 objects | 10 | no |
+| `all()` on 68 objects | 3 (6 the first time) | no |
 | DataFrame, 68 rows across a relationship | 19 | no |
 | `len(collection)` | 0 | no |
 
@@ -70,15 +70,15 @@ assert work.queries == 1
 Loading a set of objects costs:
 
 1. one **plan** query returning the matching URIs
-2. **ontology** queries, the first time a class is seen — its inheritance
-   chain and the properties declared over it
+2. **ontology** queries, once per repository: the store's namespaces, and the
+   whole schema (every class's ancestors and properties) in one read
 3. **instance** queries, two per batch: one for the objects' own triples, one
    for references pointing at them
 
 Only the third grows with how much you load, and it grows per *batch*, not per
 object.
 
-The ontology cost is paid once per class per repository:
+The ontology cost is paid once per repository, whatever classes follow:
 
 ```python
 fresh = load_nordic44()
@@ -172,8 +172,8 @@ N+1.
 
 ## Caches, and when to drop them
 
-Everything is cached per repository: loaded objects, the inheritance chains,
-the properties per class, the predicate catalogue per namespace. Loaded fields
+Everything is cached per repository: loaded objects, the schema (inheritance
+and properties, read once), the predicate catalogue. Loaded fields
 expire only under a [cache policy](caching.md); the rest never does.
 
 That means memory grows with what you touch, and without a policy a model

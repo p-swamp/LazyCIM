@@ -358,9 +358,10 @@ A repository that mixes namespaces pays a few one-off reads, each the first
 time something needs it, and none of them reads more than the vocabulary:
 
 1. the store's namespaces, from the RDFS and the backend's prefix bindings;
-2. the class hierarchy, for subclasses;
+2. the whole schema in one read: every class's ancestors (for subclasses) and
+   every property's domain and range, so no class costs a query of its own;
 3. the predicate catalog, from each property's `rdfs:domain`, which the
-   compiler binds fields from;
+   compiler binds fields from when something filters;
 4. for aliases, one query that checks the names of a candidate namespace.
 
 After that a `count()` is one query again, and the reads cost the same on a
