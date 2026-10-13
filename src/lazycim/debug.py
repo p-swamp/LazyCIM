@@ -31,7 +31,8 @@ def debug_object(obj: Any) -> None:
     ontology_fields = type(obj)._ontology_fields
     for name, value in obj._field_values().items():
         provenance = _provenance(name, ontology_fields, value)
-        print(f"{name:30} {_state(value):12} {provenance:10} {value}")
+        label = f"{name}{_namespace_mark(obj, name, value)}"
+        print(f"{label:30} {_state(value):12} {provenance:10} {value}")
         if isinstance(value, LazyList) and value.is_loaded:
             for index, element in enumerate(value):
                 print(f"    [{index}] {element}")
@@ -45,6 +46,22 @@ def _state(value: Any) -> str:
         counts = f"({value.loaded_count}/{len(value)})"
         return f"LOADED {counts}" if value.is_loaded else f"LAZY_LIST {counts}"
     return "LOADED"
+
+
+def _namespace_mark(obj: Any, name: str, value: Any) -> str:
+    """``  [eu]`` for a field stated in another namespace than its class's, else nothing."""
+    repo = obj._repo
+    class_iri = obj._type_iri()
+    if repo is None or class_iri is None:
+        return ""
+    predicate = repo._predicate_shown(obj, name, value)
+    if predicate is None:
+        return ""
+    registry = repo._registry
+    namespace = registry.split(predicate)[0]
+    if namespace == registry.split(class_iri)[0]:
+        return ""
+    return f"  [{registry.prefix_of(namespace)}]"
 
 
 def _provenance(name: str, ontology_fields: frozenset[str], value: Any) -> str:

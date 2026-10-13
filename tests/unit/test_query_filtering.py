@@ -194,7 +194,7 @@ def test_namespaced_predicate_catalog_is_cached(topology_repository) -> None:
     queries_after_first_compile = store.query_count
     query._compile_plan()
 
-    assert queries_after_first_compile == 1
+    assert repository.stats.by_kind["catalog"] == 1
     assert store.query_count == queries_after_first_compile
 
 

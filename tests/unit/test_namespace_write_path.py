@@ -15,14 +15,13 @@ from rdflib import Graph, Literal, URIRef
 
 from lazycim import (
     AmbiguousNameError,
-    AmbiguousNameWarning,
     CIMRepository,
     L,
     NamespaceWarning,
 )
 from lazycim.lazy import LazyList
 
-from ..conftest import RecordingRDFStore, reported_outside_lazycim
+from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import RDF_TYPE, add_property, add_subclass_chain
 from ..fixtures.namespaces import (
     BOUNDARY_POINT,
@@ -77,41 +76,29 @@ def test_a_class_the_default_namespace_declares_is_created_there_without_a_word(
     assert objects(store, line.uri, RDF_TYPE) == {URIRef(f"{CIM}ACLineSegment")}
 
 
-def test_a_name_two_namespaces_declare_is_created_in_the_default_one_with_a_warning():
+def test_a_name_two_namespaces_declare_is_created_in_the_default_one():
     repo, store = make()
 
-    with pytest.warns(AmbiguousNameWarning) as caught:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         equipment = repo.L.Equipment(name="E")
     repo.commit()
 
     assert objects(store, equipment.uri, RDF_TYPE) == {URIRef(f"{CIM}Equipment")}
-    assert "cu:Equipment" in str(caught[0].message)
-    assert reported_outside_lazycim(caught[0])
 
 
 def test_a_default_namespace_that_sorts_last_is_still_the_pick():
     # The pick is the default, not whichever candidate sorts first.
     repo, store = make(default_namespace=CU)
 
-    with pytest.warns(AmbiguousNameWarning):
-        equipment = repo.L.Equipment(name="E")
+    equipment = repo.L.Equipment(name="E")
     repo.commit()
 
     assert objects(store, equipment.uri, RDF_TYPE) == {URIRef(f"{CU}Equipment")}
-
-
-def test_the_warning_is_given_once_for_a_name():
-    repo, _ = make()
-
-    with pytest.warns(AmbiguousNameWarning):
-        repo.L.Equipment(name="E")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        repo.L.Equipment(name="F")
 
 
 def test_a_search_order_settles_the_name():
-    repo, store = make(search_order=["cu"], ambiguity="order")
+    repo, store = make(search_order=["cu"])
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -121,28 +108,20 @@ def test_a_search_order_settles_the_name():
     assert objects(store, equipment.uri, RDF_TYPE) == {URIRef(f"{CU}Equipment")}
 
 
-def test_a_search_order_settles_the_name_with_a_warning_by_default():
-    repo, _ = make(search_order=["cu"])
-
-    with pytest.warns(AmbiguousNameWarning):
-        equipment = repo.L.Equipment(name="E")
-
-    assert type(equipment)._class_iri == f"{CU}Equipment"
-
-
-def test_strict_mode_refuses_to_guess():
-    repo, _ = make(ambiguity="strict")
+def test_with_neither_an_order_nor_a_default_the_name_is_refused():
+    repo, _ = make(default_namespace=None)
 
     with pytest.raises(AmbiguousNameError) as error:
         repo.L.Equipment(name="E")
 
     assert set(error.value.candidates) == {f"{CIM}Equipment", f"{CU}Equipment"}
+    assert "'cu:Equipment'" in str(error.value)
     assert repo._created == {}
 
 
 @pytest.mark.parametrize("namespace", [CU, "cu", CU.rstrip("#")])
-def test_naming_the_namespace_settles_the_name_whatever_the_policy(namespace):
-    repo, store = make(ambiguity="strict")
+def test_naming_the_namespace_settles_the_name_whatever_the_rule(namespace):
+    repo, store = make(default_namespace=None)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -452,30 +431,20 @@ def test_a_query_over_the_default_namespace_is_unchanged():
     assert plan.patterns.strip() == f"?root <{RDF_TYPE}> <{CIM}ACLineSegment> ."
 
 
-def test_a_name_two_namespaces_declare_queries_the_default_one_with_a_warning():
+def test_a_name_two_namespaces_declare_queries_the_default_one():
     repo, _ = make()
 
-    with pytest.warns(AmbiguousNameWarning):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         equipment = repo.query(L.Equipments).all()
 
     assert [e.uri for e in equipment] == [EQUIPMENT]
 
 
 def test_a_search_order_settles_the_class_of_a_query():
-    repo, _ = make(search_order=["cu"], ambiguity="order")
+    repo, _ = make(search_order=["cu"])
 
     assert [e.uri for e in repo.query(L.Equipments).all()] == [CU_EQUIPMENT]
-
-
-def test_strict_mode_refuses_to_query_a_name_it_cannot_settle():
-    repo, _ = make(ambiguity="strict")
-    query = repo.query(L.Equipments)
-
-    with pytest.raises(AmbiguousNameError):
-        query.count()
-    assert [e.uri for e in repo.query(L.Equipments, namespace=CU).all()] == [
-        CU_EQUIPMENT
-    ]
 
 
 def test_a_query_without_a_default_matches_the_class_in_any_namespace():

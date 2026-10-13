@@ -74,7 +74,15 @@ class ExtensionRegistry:
             if not callable(fn):
                 raise TypeError(f"Extension {name!r} must be callable, got {fn!r}.")
 
-        registered = self._by_class.setdefault((None, cim_class.class_name), {})
+        # ``L.eu.X`` applies to the ``eu:`` class only; ``L.X`` to any of that name.
+        registry = self._repo._registry
+        namespace = (
+            registry.namespace_for(cim_class.namespace)
+            or registry.prefix_namespace(cim_class.namespace)
+            if cim_class.namespace
+            else None
+        )
+        registered = self._by_class.setdefault((namespace, cim_class.class_name), {})
         for name, fn in methods.items():
             registered[name] = _Extension(
                 name, fn, cim_class.class_name, accepts_filters

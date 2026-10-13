@@ -44,6 +44,7 @@ class Ontology:
         #: rdf:type -> field types, including fields discovered on instances.
         self.schemas: dict[str, dict[str, type]] = {}
         self._ontology_schemas: dict[str, dict[str, tuple[type, str]]] = {}
+        self._field_predicates: dict[str, dict[str, tuple[str, ...]]] = {}
         self._chains: dict[str, tuple[str, ...]] = {}
         self._ranges: dict[str, str | None] = {}
         self._domains: dict[str, list[tuple[str, str | None]]] = {}
@@ -56,6 +57,7 @@ class Ontology:
         """Forget everything, so the next lookup re-reads the ontology."""
         self.schemas.clear()
         self._ontology_schemas.clear()
+        self._field_predicates.clear()
         self._chains.clear()
         self._ranges.clear()
         self._domains.clear()
@@ -286,6 +288,30 @@ class Ontology:
 
         self._ontology_schemas[class_iri] = schema
         return schema
+
+    def field_predicates_for(self, class_iri: str) -> dict[str, tuple[str, ...]]:
+        """Field -> every predicate that name can mean on one class.
+
+        A short name can be declared more than once on a class's chain: in two
+        namespaces (``cim:`` and ``eu:`` both declare ``shortName``), or by two
+        classes of one namespace (``IdentifiedObject.name``, ``Terminal.name``).
+        They are listed leaf first, ancestors after, so the last is the one
+        :meth:`ontology_schema_for` keeps: what the name meant before
+        namespaces were told apart. ``mRID`` is always there.
+        """
+        if class_iri in self._field_predicates:
+            return self._field_predicates[class_iri]
+
+        found: dict[str, list[str]] = {}
+        for property_uri, _range in self._chain_properties(class_iri):
+            predicates = found.setdefault(property_name(property_uri), [])
+            if property_uri not in predicates:
+                predicates.append(property_uri)
+        found.setdefault("mRID", [self._mrid_predicate(class_iri)])
+
+        resolved = {name: tuple(predicates) for name, predicates in found.items()}
+        self._field_predicates[class_iri] = resolved
+        return resolved
 
     def _mrid_predicate(self, class_iri: str) -> str:
         """The ``mRID`` predicate of a class whose ontology does not declare one.

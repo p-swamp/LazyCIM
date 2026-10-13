@@ -25,6 +25,8 @@ from __future__ import annotations
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import XSD
 
+from lazycim.constants import CIMS_STEREOTYPE, UML_ENUMERATION
+
 from .graphs import (
     RDF_TYPE,
     XSD_BOOLEAN,
@@ -155,13 +157,28 @@ def add_multi_namespace_schema(graph: Graph) -> None:
     add_property(
         graph, f"{EU}BoundaryPoint.fromEndName", f"{EU}BoundaryPoint", XSD_STRING
     )
-    # An enumeration in the European namespace.
+    # An enumeration in the European namespace, with one of its values.
+    graph.add(
+        (
+            URIRef(f"{EU}LimitKind"),
+            URIRef(CIMS_STEREOTYPE),
+            URIRef(UML_ENUMERATION),
+        )
+    )
+    _is_a(graph, f"{EU}LimitKind.highVoltage", f"{EU}LimitKind")
     add_property(
         graph,
         f"{EU}OperationalLimitType.kind",
         f"{EU}OperationalLimitType",
         f"{EU}LimitKind",
     )
+    for attribute in ("acceptableDuration", "direction"):
+        add_property(
+            graph,
+            f"{EU}OperationalLimitType.{attribute}",
+            f"{EU}OperationalLimitType",
+            XSD_STRING,
+        )
     add_property(
         graph,
         f"{CU}ContingencyElement.Contingency",
@@ -235,6 +252,13 @@ def add_multi_namespace_instances(graph: Graph) -> None:
         f"{EU_DATA}OperationalLimitType.kind",
         URIRef(f"{EU_DATA}LimitKind.highVoltage"),
     )
+    _add(graph, LIMIT_TYPE, f"{EU_DATA}OperationalLimitType.direction", Literal("high"))
+    _add(
+        graph,
+        LIMIT_TYPE,
+        f"{EU_DATA}OperationalLimitType.acceptableDuration",
+        Literal("5"),
+    )
 
     # Network Code: a contingency in nc:, its element and equipment in cu:.
     _is_a(graph, CONTINGENCY, f"{NC}Contingency")
@@ -276,6 +300,25 @@ def multi_namespace_graph() -> Graph:
 def bound_multi_namespace_graph() -> Graph:
     """The same graph with the prefixes a CIM/XML file would have bound."""
     graph = multi_namespace_graph()
-    for prefix, uri in (("cim", CIM), ("eu", EU), ("nc", NC), ("cu", CU)):
+    # The data's file declares eu too, for its own IRI; a graph cannot bind one
+    # prefix twice, so it gets eu1.
+    for prefix, uri in (
+        ("cim", CIM),
+        ("eu", EU),
+        ("eu1", EU_DATA),
+        ("nc", NC),
+        ("cu", CU),
+    ):
         graph.bind(prefix, uri)
+    return graph
+
+
+def eu_only_short_name_graph() -> Graph:
+    """The bound graph where only ``eu:`` declares ``shortName``, as CGMES 3.0 does.
+
+    Nothing conflicts: on a ``cim:`` object the field of another namespace is
+    just a field, to be read, written and filtered by its short name.
+    """
+    graph = bound_multi_namespace_graph()
+    graph.remove((URIRef(f"{CIM}IdentifiedObject.shortName"), None, None))
     return graph

@@ -50,17 +50,19 @@ FILTERS = {
     "count": F.Terminals.count >= 2,
 }
 
-# With a namespace, known predicates are bound directly and unknown ones
-# (length, open) fall back to matching the predicate's local name.
+# With a namespace, the predicates the data states are bound directly, and a
+# property it never states (length, open) is bound to an IRI nothing is stated
+# with, so it matches nothing: it used to match any predicate ending in its name.
+# Without one, names are matched by suffix, anchored at a separator.
 NAMESPACED_ROOT = "?root <rdf:type> <cim:ConnectivityNode> ."
 NAMESPACED = {
     "scalar": '?root <cim:IdentifiedObject.name> ?value_2 . FILTER(?value_2 = "A")',
     "string": '?root <cim:IdentifiedObject.name> ?value_2 . FILTER(STRSTARTS(STR(?value_2), "A"))',
-    "number": '?root ?property_1 ?value_2 . FILTER(STRENDS(STR(?property_1), ".length")) FILTER(<xsd:double>(?value_2) > 1)',
-    "boolean": '?root ?property_1 ?value_2 . FILTER(STRENDS(STR(?property_1), ".open")) FILTER(LCASE(STR(?value_2)) IN ("true", "1"))',
-    "deep": '?node_1 a <cim:Terminal> . ?node_1 <cim:Terminal.ConnectivityNode> ?root . ?node_1 <cim:Terminal.ConductingEquipment> ?node_4 . ?node_4 <cim:IdentifiedObject.name> ?value_7 . FILTER(?value_7 = "A")',
+    "number": "?root <urn:lazycim:no-match> ?value_2 . FILTER(<xsd:double>(?value_2) > 1)",
+    "boolean": '?root <urn:lazycim:no-match> ?value_2 . FILTER(LCASE(STR(?value_2)) IN ("true", "1"))',
+    "deep": '?node_1 a <cim:Terminal> . ?node_1 <cim:Terminal.ConnectivityNode> ?root . ?node_1 <cim:Terminal.ConductingEquipment> ?node_3 . ?node_3 <cim:IdentifiedObject.name> ?value_6 . FILTER(?value_6 = "A")',
     "exists": "FILTER EXISTS { ?node_1 a <cim:Terminal> . ?node_1 <cim:Terminal.ConnectivityNode> ?root . }",
-    "any": 'FILTER EXISTS { ?node_1 a <cim:Terminal> . ?node_1 <cim:Terminal.ConnectivityNode> ?root . ?node_1 <cim:IdentifiedObject.name> ?value_5 . FILTER(?value_5 = "T") }',
+    "any": 'FILTER EXISTS { ?node_1 a <cim:Terminal> . ?node_1 <cim:Terminal.ConnectivityNode> ?root . ?node_1 <cim:IdentifiedObject.name> ?value_4 . FILTER(?value_4 = "T") }',
     "not": 'FILTER NOT EXISTS { ?root <cim:IdentifiedObject.name> ?value_2 . FILTER(?value_2 = "A") }',
     "and": '{ ?root <cim:IdentifiedObject.name> ?value_2 . FILTER(?value_2 = "A") ?root <cim:IdentifiedObject.name> ?value_4 . FILTER(?value_4 = "B") }',
     "or": '{ { ?root <cim:IdentifiedObject.name> ?value_2 . FILTER(?value_2 = "A") } UNION { ?root <cim:IdentifiedObject.name> ?value_4 . FILTER(?value_4 = "B") } }',
@@ -72,13 +74,13 @@ UNNAMESPACED = {
     "string": '?root ?property_2 ?value_3 . FILTER(STRENDS(STR(?property_2), ".name")) FILTER(STRSTARTS(STR(?value_3), "A"))',
     "number": '?root ?property_2 ?value_3 . FILTER(STRENDS(STR(?property_2), ".length")) FILTER(<xsd:double>(?value_3) > 1)',
     "boolean": '?root ?property_2 ?value_3 . FILTER(STRENDS(STR(?property_2), ".open")) FILTER(LCASE(STR(?value_3)) IN ("true", "1"))',
-    "deep": '?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "Terminal")) FILTER(CONTAINS(STR(?predicate_3), "Terminal.")) ?node_2 ?predicate_6 ?node_5 . FILTER(STRENDS(STR(?predicate_6), ".ConductingEquipment")) ?node_5 ?property_7 ?value_8 . FILTER(STRENDS(STR(?property_7), ".name")) FILTER(?value_8 = "A")',
-    "exists": 'FILTER EXISTS { ?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "Terminal")) FILTER(CONTAINS(STR(?predicate_3), "Terminal.")) }',
-    "any": 'FILTER EXISTS { ?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "Terminal")) FILTER(CONTAINS(STR(?predicate_3), "Terminal.")) ?node_2 ?property_5 ?value_6 . FILTER(STRENDS(STR(?property_5), ".name")) FILTER(?value_6 = "T") }',
+    "deep": '?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "#Terminal") || STRENDS(STR(?type_4), "/Terminal")) FILTER(CONTAINS(STR(?predicate_3), "#Terminal.") || CONTAINS(STR(?predicate_3), "/Terminal.")) ?node_2 ?predicate_6 ?node_5 . FILTER(STRENDS(STR(?predicate_6), ".ConductingEquipment")) ?node_5 ?property_7 ?value_8 . FILTER(STRENDS(STR(?property_7), ".name")) FILTER(?value_8 = "A")',
+    "exists": 'FILTER EXISTS { ?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "#Terminal") || STRENDS(STR(?type_4), "/Terminal")) FILTER(CONTAINS(STR(?predicate_3), "#Terminal.") || CONTAINS(STR(?predicate_3), "/Terminal.")) }',
+    "any": 'FILTER EXISTS { ?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "#Terminal") || STRENDS(STR(?type_4), "/Terminal")) FILTER(CONTAINS(STR(?predicate_3), "#Terminal.") || CONTAINS(STR(?predicate_3), "/Terminal.")) ?node_2 ?property_5 ?value_6 . FILTER(STRENDS(STR(?property_5), ".name")) FILTER(?value_6 = "T") }',
     "not": 'FILTER NOT EXISTS { ?root ?property_2 ?value_3 . FILTER(STRENDS(STR(?property_2), ".name")) FILTER(?value_3 = "A") }',
     "and": '{ ?root ?property_2 ?value_3 . FILTER(STRENDS(STR(?property_2), ".name")) FILTER(?value_3 = "A") ?root ?property_4 ?value_5 . FILTER(STRENDS(STR(?property_4), ".name")) FILTER(?value_5 = "B") }',
     "or": '{ { ?root ?property_2 ?value_3 . FILTER(STRENDS(STR(?property_2), ".name")) FILTER(?value_3 = "A") } UNION { ?root ?property_4 ?value_5 . FILTER(STRENDS(STR(?property_4), ".name")) FILTER(?value_5 = "B") } }',
-    "count": '{ SELECT ?root WHERE { ?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "Terminal")) FILTER(CONTAINS(STR(?predicate_3), "Terminal.")) } GROUP BY ?root HAVING(COUNT(DISTINCT ?node_2) >= 2) }',
+    "count": '{ SELECT ?root WHERE { ?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . FILTER(STRENDS(STR(?type_4), "#Terminal") || STRENDS(STR(?type_4), "/Terminal")) FILTER(CONTAINS(STR(?predicate_3), "#Terminal.") || CONTAINS(STR(?predicate_3), "/Terminal.")) } GROUP BY ?root HAVING(COUNT(DISTINCT ?node_2) >= 2) }',
 }
 
 
@@ -112,8 +114,10 @@ def test_a_filter_without_a_namespace_matches_local_names(case):
             None,
             (
                 f"{UNNAMESPACED_ROOT} ?node_2 a ?type_4 . ?node_2 ?predicate_3 ?root . "
-                'FILTER(STRENDS(STR(?type_4), "Terminal")) '
-                'FILTER(CONTAINS(STR(?predicate_3), "Terminal."))'
+                'FILTER(STRENDS(STR(?type_4), "#Terminal") || '
+                'STRENDS(STR(?type_4), "/Terminal")) '
+                'FILTER(CONTAINS(STR(?predicate_3), "#Terminal.") || '
+                'CONTAINS(STR(?predicate_3), "/Terminal."))'
             ),
             "?node_2",
             ("?root", "?node_2"),
@@ -148,6 +152,9 @@ def two_names() -> CIMRepository:
     """A namespaced repository where `name` is carried by two predicates."""
     graph = topology_graph()
     graph.add((URIRef(TERMINAL_A1_URI), URIRef(f"{CIM}Terminal.name"), Literal("T")))
+    graph.add(
+        (URIRef(TERMINAL_A1_URI), URIRef(f"{CIM}IdentifiedObject.name"), Literal("T0"))
+    )
     return CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
 
 
@@ -166,21 +173,20 @@ NAMES = "VALUES ?property_1 { <cim:IdentifiedObject.name> <cim:Terminal.name> }"
             L.ConnectivityNodes,
             F.name.contains("A"),
             (
-                f"{NAMES} ?root ?property_1 ?value_2 . "
+                "?root <cim:IdentifiedObject.name> ?value_2 . "
                 'FILTER(CONTAINS(STR(?value_2), "A"))'
             ),
         ),
         (
             L.ConnectivityNodes,
             F.name.endswith("A"),
-            f'{NAMES} ?root ?property_1 ?value_2 . FILTER(STRENDS(STR(?value_2), "A"))',
+            '?root <cim:IdentifiedObject.name> ?value_2 . FILTER(STRENDS(STR(?value_2), "A"))',
         ),
         (
             L.ConnectivityNodes,
             F.Unknown.name == "A",
             (
-                "?root ?predicate_2 ?node_1 . "
-                'FILTER(STRENDS(STR(?predicate_2), ".Unknown")) '
+                "?root <urn:lazycim:no-match> ?node_1 . "
                 "VALUES ?property_3 { <cim:IdentifiedObject.name> <cim:Terminal.name> } "
                 '?node_1 ?property_3 ?value_4 . FILTER(?value_4 = "A")'
             ),

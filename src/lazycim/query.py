@@ -22,11 +22,16 @@ from lazycim.expressions import (
 )
 from lazycim.lazy import LazyList, LazyObject
 from lazycim.models import DynamicCIMObject
+from lazycim.namespaces import NamespaceWarning
 from lazycim.sparql import literal as sparql_literal
 
 #: Cast used to force a numeric comparison over CIM/XML's untyped literals.
 #: A full IRI, because SPARQL 1.1 predefines no prefixes.
 XSD_DOUBLE = "<http://www.w3.org/2001/XMLSchema#double>"
+
+#: An IRI nothing is stated with: bound where a name matches no predicate or
+#: class, so that the pattern matches nothing.
+NO_MATCH = "urn:lazycim:no-match"
 
 if TYPE_CHECKING:
     from pandas import DataFrame
@@ -703,9 +708,29 @@ class _SparqlCompiler:
         root_class: str | None = None,
     ) -> None:
         self._repository = repository
+        self._registry = repository._registry
+        self._catalog = repository._predicates
         self._namespace = namespace
         self._root_class = root_class
         self._index = 0
+        self._legacy_mode: bool | None = None
+        #: Variable -> the classes (IRIs) its resources are known to have.
+        self._classes: dict[str, tuple[str, ...]] = {}
+        if namespace is not None and root_class is not None:
+            self._classes["?root"] = (f"{namespace}{root_class}",)
+
+    @property
+    def _legacy(self) -> bool:
+        """Whether no namespace is known, so names are matched by their suffix.
+
+        Neither the query nor the repository names one, and the store declares
+        none. Decided once per compilation: it may cost the one query that
+        discovers the store's namespaces, and only for a repository that names
+        none.
+        """
+        if self._legacy_mode is None:
+            self._legacy_mode = self._namespace is None and self._registry.is_legacy()
+        return self._legacy_mode
 
     def expression(self, expression: Expression, base_variable: str) -> str:
         if isinstance(expression, ComparisonExpression):
@@ -756,10 +781,10 @@ class _SparqlCompiler:
         """Walk `segments` from `base_variable`; return the patterns and the end."""
         patterns: list[str] = []
         current_variable = base_variable
-        for segment in segments:
+        for segment in self._merge_prefixes(segments):
             next_variable = self._variable("node")
             predicate_variable = self._variable("predicate")
-            if self._is_collection(segment):
+            if self._is_collection_segment(segment):
                 pattern = self._collection_hop(
                     current_variable, predicate_variable, next_variable, segment
                 )
@@ -771,46 +796,184 @@ class _SparqlCompiler:
             current_variable = next_variable
         return "\n".join(patterns), current_variable
 
+    def _merge_prefixes(self, segments: tuple[str, ...]) -> tuple[str, ...]:
+        """Read ``F.eu.shortName`` as the qualified ``eu:shortName``.
+
+        Only a lowercase segment that is a registered prefix, followed by
+        another segment. A field that has the prefix's name wins, since it
+        was there first, and a warning says the prefix was not used.
+        """
+        if self._legacy or not any(
+            segment[:1].islower() and ":" not in segment for segment in segments[:-1]
+        ):
+            return segments
+        merged: list[str] = []
+        position = 0
+        while position < len(segments):
+            segment = segments[position]
+            if (
+                position + 1 < len(segments)
+                and segment[:1].islower()
+                and ":" not in segment
+                and self._registry.namespace_for(segment) is not None
+            ):
+                if self._catalog.named_any(segment):
+                    self._registry.warn_once(
+                        ("prefix-or-field", (segment,)),
+                        f"{segment!r} is both a namespace prefix and a field here; "
+                        f"reading it as the field. To use the namespace, write "
+                        f"{segment}:{segments[position + 1]!r} instead.",
+                        NamespaceWarning,
+                    )
+                else:
+                    merged.append(f"{segment}:{segments[position + 1]}")
+                    position += 2
+                    continue
+            merged.append(segment)
+            position += 1
+        return tuple(merged)
+
     def _collection_hop(
         self, owner: str, predicate_variable: str, member: str, segment: str
     ) -> str:
         """Bind `member` to each resource of the collection `segment` on `owner`.
 
         A collection is the reverse of a link: its members point at the owner.
+        The link is the predicate of the member class whose range is the owner's
+        class, and the members are typed by the class the data states.
         """
-        source_class = self._singular(segment)
+        qualified = self._qualified_class(segment)
+        source_class = (
+            self._registry.split(qualified)[1] if qualified else self._singular(segment)
+        )
+        if self._legacy:
+            return self._suffix_hop(owner, predicate_variable, member, source_class)
+        predicates = self._widen(self._link_predicates(source_class, owner, qualified))
+        types = self._widen(self._member_types(source_class, predicates, qualified))
+        self._classes[member] = types
+        type_pattern = self._type_pattern(member, types)
+        predicate_pattern = self._predicate_pattern(
+            member, predicate_variable, owner, predicates
+        )
+        return f"{type_pattern}\n{predicate_pattern}"
+
+    def _suffix_hop(
+        self, owner: str, predicate_variable: str, member: str, source_class: str
+    ) -> str:
+        """A collection hop in a store that names no namespace: match by suffix."""
         type_variable = self._variable("type")
-        predicates = self._collection_predicates_for(source_class, self._root_class)
-        if predicates:
-            # Asked for the links of one class to one other, the catalog has at
-            # most `Owner.Target`: a single predicate, bound directly.
-            (predicate,) = predicates
-            return (
-                f"{member} a <{self._namespace}{source_class}> .\n"
-                f"{member} <{predicate}> {owner} ."
-            )
+        ends = " || ".join(
+            f"STRENDS(STR({type_variable}), {self._literal(mark + source_class)})"
+            for mark in "#/"
+        )
+        contains = " || ".join(
+            f"CONTAINS(STR({predicate_variable}), "
+            f"{self._literal(mark + source_class + '.')})"
+            for mark in "#/"
+        )
         return f"""
             {member} a {type_variable} .
             {member} {predicate_variable} {owner} .
-            FILTER(STRENDS(STR({type_variable}), {self._literal(source_class)}))
-            FILTER(CONTAINS(STR({predicate_variable}), {self._literal(f"{source_class}.")}))
+            FILTER({ends})
+            FILTER({contains})
         """
+
+    def _link_predicates(
+        self, source_class: str, owner: str, qualified: str | None
+    ) -> tuple[str, ...]:
+        """The predicates of `source_class` that can point at the owner variable.
+
+        Those named for the owner's class (``Terminal.ConnectivityNode``), else
+        those whose range is the owner's class or one of its ancestors (the
+        ontology's ``Terminal.ConductingEquipment`` for a line), else every
+        predicate of the class: it is the class's own, whatever it points at.
+        """
+        candidates = self._catalog.owned_by_any(source_class)
+        if qualified:
+            namespaces = {
+                self._registry.split(iri)[0]
+                for iri in self._registry.equivalents(qualified)
+            }
+            candidates = tuple(
+                p for p in candidates if self._registry.split(p)[0] in namespaces
+            )
+        owners = self._classes.get(owner, ())
+        if len(candidates) < 2 or not owners:
+            return candidates
+        by_name = tuple(
+            p
+            for p in candidates
+            if any(p.endswith(f".{self._registry.split(c)[1]}") for c in owners)
+        )
+        if by_name:
+            return by_name
+        if not self._registry.has_ontology():
+            return candidates
+        ontology = self._repository._ontology
+        by_range = tuple(
+            p
+            for p in candidates
+            if any(ontology.range_matches(ontology.range_of(p), c) for c in owners)
+        )
+        return by_range or candidates
+
+    def _member_types(
+        self, source_class: str, predicates: tuple[str, ...], qualified: str | None
+    ) -> tuple[str, ...]:
+        """The class IRIs the members of a collection are typed with.
+
+        What the data states for that class name, else the namespaces of the
+        predicates that link it.
+        """
+        if qualified:
+            return tuple(sorted(self._registry.equivalents(qualified)))
+        observed = self._catalog.types_named(source_class)
+        if observed:
+            return observed
+        return tuple(
+            sorted({f"{self._registry.split(p)[0]}{source_class}" for p in predicates})
+        )
+
+    def _type_pattern(self, variable: str, types: tuple[str, ...]) -> str:
+        """Bind `variable` to resources typed with one of `types`."""
+        types = types or (NO_MATCH,)
+        if len(types) == 1:
+            return f"{variable} a <{types[0]}> ."
+        type_variable = self._variable("type")
+        values = " ".join(f"<{iri}>" for iri in types)
+        return f"VALUES {type_variable} {{ {values} }}\n{variable} a {type_variable} ."
 
     def _property_pattern(
         self, owner: str, predicate_variable: str, value: str, name: str
     ) -> str:
         """Bind `value` to the property `name` of `owner`.
 
-        Through the predicates the namespace catalog knows for it, or else any
-        predicate whose local name ends in it.
+        Through the predicates the data states for it, in any namespace; none,
+        in a store that names namespaces, matches nothing. Only a store that
+        names none falls back to any predicate whose local name ends in it.
         """
-        predicates = self._predicates_for(name)
-        if predicates:
-            return self._predicate_pattern(owner, predicate_variable, value, predicates)
-        return f"""
+        if self._legacy and not self._is_qualified(name):
+            return f"""
             {owner} {predicate_variable} {value} .
             FILTER(STRENDS(STR({predicate_variable}), {self._literal(f".{name}")}))
         """
+        predicates = self._widen(
+            self._predicates_for(name, self._classes.get(owner, ()))
+        )
+        return self._predicate_pattern(owner, predicate_variable, value, predicates)
+
+    def _widen(self, iris: tuple[str, ...]) -> tuple[str, ...]:
+        """`iris` and every IRI an alias makes them equal to, sorted.
+
+        The vocabulary declares one spelling; data stated under an alias
+        namespace (Nordic44's ``CIM100-EuropeanExtension/1/0#`` for the
+        ontology's ``CIM100-European#``) uses the other, and must match too.
+        """
+        if not iris:
+            return iris
+        return tuple(
+            sorted({same for iri in iris for same in self._registry.equivalents(iri)})
+        )
 
     def _scalar(
         self, path: Path, operator: str, value: object, base_variable: str
@@ -829,13 +992,12 @@ class _SparqlCompiler:
     def _property(self, path: Path, base_variable: str) -> tuple[str, str]:
         if not path.segments:
             raise ValueError("A CIM property path cannot be empty.")
-        traversal_patterns, owner_variable = self.traverse(
-            base_variable, path.segments[:-1]
-        )
+        segments = self._merge_prefixes(path.segments)
+        traversal_patterns, owner_variable = self.traverse(base_variable, segments[:-1])
         predicate_variable = self._variable("property")
         value_variable = self._variable("value")
         pattern = self._property_pattern(
-            owner_variable, predicate_variable, value_variable, path.segments[-1]
+            owner_variable, predicate_variable, value_variable, segments[-1]
         )
         return f"{traversal_patterns}\n{pattern}", value_variable
 
@@ -859,19 +1021,58 @@ class _SparqlCompiler:
         self._index += 1
         return f"?{prefix}_{self._index}"
 
-    def _predicates_for(self, property_name: str) -> tuple[str, ...]:
-        if self._namespace is None:
-            return ()
-        return self._repository._predicates.named(self._namespace, property_name)
-
-    def _collection_predicates_for(
-        self, source_class: str, target_class: str | None
+    def _predicates_for(
+        self, name: str, classes: tuple[str, ...] = ()
     ) -> tuple[str, ...]:
-        if self._namespace is None:
+        """The predicates a property name can mean, in any namespace.
+
+        A qualified name is exactly its predicate (and its aliases); with no
+        owner (``eu:shortName``, which is ``F.eu.shortName``) it is every
+        predicate of that short name in that namespace. A short name is every
+        predicate of that name the data states, narrowed to those the data
+        states for the owner's class when that is known: ``name`` on a line is
+        not ``Terminal.name``.
+        """
+        if self._is_qualified(name):
+            equivalents = self._registry.equivalents(self._registry.expand(name))
+            local = self._registry.split(equivalents[0])[1]
+            if "." in local:
+                return tuple(sorted(equivalents))
+            namespaces = {self._registry.split(e)[0] for e in equivalents}
+            return tuple(
+                p
+                for p in self._catalog.named_any(local)
+                if self._registry.split(p)[0] in namespaces
+            )
+        if self._legacy:
             return ()
-        return self._repository._predicates.owned_by(
-            self._namespace, source_class, target_class
-        )
+        candidates = self._catalog.named_any(name)
+        if not classes or len(candidates) < 2:
+            return candidates
+        observed: set[str] = set()
+        for iri in classes:
+            for equivalent in self._registry.equivalents(iri):
+                observed |= self._catalog.used_on(equivalent)
+        return tuple(p for p in candidates if p in observed) or candidates
+
+    @staticmethod
+    def _is_qualified(name: str) -> bool:
+        """Whether a path segment names its namespace (``eu:X.y`` or a full IRI)."""
+        return ":" in name
+
+    def _qualified_class(self, segment: str) -> str | None:
+        """The class IRI a qualified collection segment names, else None."""
+        if not self._is_qualified(segment):
+            return None
+        namespace, local = self._registry.split(self._registry.expand(segment))
+        return f"{namespace}{self._singular(local)}"
+
+    def _is_collection_segment(self, segment: str) -> bool:
+        """Whether a path segment, qualified or not, names a collection."""
+        if self._is_qualified(segment):
+            local = self._registry.split(self._registry.expand(segment))[1]
+            return "." not in local and self._is_collection(local)
+        return self._is_collection(segment)
 
     @staticmethod
     def _predicate_pattern(
@@ -880,6 +1081,13 @@ class _SparqlCompiler:
         obj: str,
         predicates: tuple[str, ...],
     ) -> str:
+        """Bind `predicate_variable` to `predicates`, or write the one directly.
+
+        No predicate binds the one IRI that nothing is stated with, so the
+        pattern matches nothing: an empty VALUES block would say the same, but
+        rdflib cannot evaluate one that stands alone.
+        """
+        predicates = predicates or (NO_MATCH,)
         if len(predicates) == 1:
             return f"{subject} <{predicates[0]}> {obj} ."
         values = " ".join(f"<{predicate}>" for predicate in predicates)

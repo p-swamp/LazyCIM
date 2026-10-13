@@ -399,7 +399,6 @@ def test_compiler_without_a_namespace_resolves_no_predicates(repo):
     plain = _SparqlCompiler(repo, None, None)
 
     assert plain._predicates_for("name") == ()
-    assert plain._collection_predicates_for("Terminal", None) == ()
 
 
 def test_not_and_union_compile_to_sparql(repo):

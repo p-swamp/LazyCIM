@@ -20,7 +20,6 @@ from lazycim.lazy import CIMClass, CIMField, LazyGraphClasses, LazyList, LazyObj
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
 from lazycim.namespaces import (
     AmbiguousNameError,
-    AmbiguousNameWarning,
     NamespaceAlias,
     NamespaceAliasWarning,
     NamespaceInfo,
@@ -105,7 +104,6 @@ __all__ = [
     "RDF_TYPE",
     "XSD_TYPE_MAP",
     "AmbiguousNameError",
-    "AmbiguousNameWarning",
     "CIMClass",
     "CIMField",
     "CIMQuery",

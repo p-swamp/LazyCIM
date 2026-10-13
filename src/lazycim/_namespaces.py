@@ -20,10 +20,11 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from lazycim.constants import CIMS_STEREOTYPE, UML_ENUMERATION
 from lazycim.namespaces import (
     AmbiguousNameError,
-    AmbiguousNameWarning,
     NamespaceAlias,
+    NamespaceAliasWarning,
     NamespaceInfo,
     NamespaceView,
     NamespaceWarning,
@@ -33,10 +34,13 @@ from lazycim.namespaces import (
 _PACKAGE_DIR = os.path.dirname(__file__)
 
 NAMESPACE_MODES = ("auto", "explicit")
-AMBIGUITY_POLICIES = ("warn", "order", "strict")
-ALIAS_POLICIES = ("apply", "suggest", "off")
+ALIAS_POLICIES = ("apply", "off")
 
 _PREFIX = re.compile(r"^[A-Za-z_][\w.-]*$")
+
+#: A namespace is taken for another's alias only on evidence: at least this
+#: many of the names only that other namespace declares are stated under it.
+ALIAS_MIN_NAMES = 3
 
 _RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 _RDFS = "http://www.w3.org/2000/01/rdf-schema#"
@@ -44,7 +48,9 @@ _OWL = "http://www.w3.org/2002/07/owl#"
 
 #: Every class and property IRI the ontology mentions, with what it is. The
 #: classes are found as declared, as either end of a subclass link, and as a
-#: property's domain, because an RDFS file rarely declares all of them.
+#: property's domain, because an RDFS file rarely declares all of them. The
+#: values of an enumeration (``LimitKind.highVoltage``) are individuals of a
+#: class stereotyped so; they are names the ontology declares, not classes.
 _DISCOVERY_QUERY = f"""
 SELECT DISTINCT ?iri ?kind
 WHERE {{
@@ -57,6 +63,8 @@ WHERE {{
     UNION {{ VALUES ?type {{ <{_RDF}Property> <{_OWL}ObjectProperty>
                             <{_OWL}DatatypeProperty> }}
             ?iri a ?type . BIND("property" AS ?kind) }}
+    UNION {{ ?enumeration <{CIMS_STEREOTYPE}> <{UML_ENUMERATION}> .
+            ?iri a ?enumeration . BIND("value" AS ?kind) }}
     FILTER(isIRI(?iri))
 }}
 """
@@ -121,11 +129,11 @@ class NamespaceRegistry:
     mode : {"auto", "explicit"}
         ``explicit`` knows only `namespaces` and `default_namespace`; ``auto``
         also what the store declares, an explicit prefix winning a clash.
-    ambiguity : {"warn", "order", "strict"}
-        What :meth:`choose` does when a name matches several namespaces.
-    aliases : {"apply", "suggest", "off"}
-        Whether namespaces found to be equivalent are merged. Held for the
-        alias detection that builds on this class.
+    aliases : {"apply", "off"} | Mapping[str, str]
+        ``apply`` looks for namespaces the data states under another IRI than
+        the ontology's and treats each pair as one; ``off`` does not look. A
+        mapping ``{data IRI: ontology IRI}`` names the pairs outright, for a
+        store that binds no prefixes to find them by; nothing is looked for.
 
     Raises
     ------
@@ -144,12 +152,13 @@ class NamespaceRegistry:
         default_namespace: str | None = None,
         search_order: Sequence[str] | None = None,
         mode: str = "auto",
-        ambiguity: str = "warn",
-        aliases: str = "apply",
+        aliases: str | Mapping[str, str] = "apply",
     ) -> None:
+        self._named_aliases = self._validate_aliases(aliases)
+        if self._named_aliases is not None:
+            aliases = "apply"
         for label, value, choices in (
             ("namespace_mode", mode, NAMESPACE_MODES),
-            ("ambiguity", ambiguity, AMBIGUITY_POLICIES),
             ("namespace_aliases", aliases, ALIAS_POLICIES),
         ):
             if value not in choices:
@@ -160,7 +169,6 @@ class NamespaceRegistry:
         self._query = query
         self._backend = backend
         self._mode = mode
-        self._ambiguity = ambiguity
         self._alias_policy = aliases
         self.default_namespace = default_namespace
         self._explicit = self._validate_namespaces(namespaces)
@@ -170,6 +178,16 @@ class NamespaceRegistry:
         self._discovered = False
         self._infos: dict[str, NamespaceInfo] = {}
         self._classes: dict[str, tuple[str, ...]] = {}
+        #: Namespace -> the local names the ontology declares in it.
+        self._ontology_names: dict[str, frozenset[str]] = {}
+        #: Namespace -> the prefix the store binds for it, used or not.
+        self._bound_prefixes: dict[str, str] = {}
+        #: The bindings the namespaces were labelled from, prefix -> namespace.
+        self._bindings: dict[str, str] = {}
+        #: Prefix a data file uses for a namespace that is an alias -> its canonical one.
+        self._spellings: dict[str, str] = {}
+        self._alias_cache: tuple[NamespaceAlias, ...] | None = None
+        self._detecting = False
         self._order: tuple[str, ...] = ()
         self._rebuild({}, set(), {})
 
@@ -218,6 +236,30 @@ class NamespaceRegistry:
         return explicit
 
     @staticmethod
+    def _validate_aliases(aliases: object) -> dict[str, str] | None:
+        """The aliases a mapping names, normalized; None for a policy name."""
+        if isinstance(aliases, str) or not isinstance(aliases, Mapping):
+            return None
+        named: dict[str, str] = {}
+        for data_uri, canonical in aliases.items():
+            if not (
+                isinstance(data_uri, str)
+                and isinstance(canonical, str)
+                and data_uri.strip()
+                and canonical.strip()
+            ):
+                raise ValueError(
+                    f"namespace_aliases maps {data_uri!r} to {canonical!r}; "
+                    "both must be namespace IRIs"
+                )
+            data_uri = normalize_namespace(data_uri.strip())
+            canonical = normalize_namespace(canonical.strip())
+            if data_uri == canonical:
+                raise ValueError(f"namespace_aliases maps {data_uri} to itself")
+            named[data_uri] = canonical
+        return named
+
+    @staticmethod
     def _validate_order(search_order: Sequence[str] | None) -> tuple[str, ...]:
         if search_order is None:
             return ()
@@ -245,10 +287,6 @@ class NamespaceRegistry:
         return self._mode
 
     @property
-    def ambiguity(self) -> str:
-        return self._ambiguity
-
-    @property
     def alias_policy(self) -> str:
         return self._alias_policy
 
@@ -260,6 +298,11 @@ class NamespaceRegistry:
         """Forget what was discovered, so the next lookup reads the store again."""
         self._discovered = False
         self._classes = {}
+        self._ontology_names = {}
+        self._bound_prefixes = {}
+        self._bindings = {}
+        self._spellings = {}
+        self._alias_cache = None
         self._rebuild({}, set(), {})
 
     def _ensure(self) -> None:
@@ -271,19 +314,25 @@ class NamespaceRegistry:
             return
         # Only a completed read counts: a store that failed (a dropped
         # connection) is asked again, not taken to have no ontology.
-        classes, used = self._read_ontology()
+        classes, used, names = self._read_ontology()
         self._discovered = True
         self._classes = {local: tuple(sorted(iris)) for local, iris in classes.items()}
-        self._rebuild(self._read_bindings(used), used, self._classes)
+        self._ontology_names = {ns: frozenset(found) for ns, found in names.items()}
+        self._bindings = self._read_bindings(used)
+        self._rebuild(self._bindings, used, self._classes)
 
-    def _read_ontology(self) -> tuple[dict[str, set[str]], set[str]]:
-        """The ontology's class IRIs by local name, and every namespace it uses."""
+    def _read_ontology(
+        self,
+    ) -> tuple[dict[str, set[str]], set[str], dict[str, set[str]]]:
+        """What the ontology declares: class IRIs by local name, the namespaces
+        it uses, and the local names it declares in each."""
         classes: dict[str, set[str]] = {}
         used: set[str] = set()
+        names: dict[str, set[str]] = {}
         try:
             rows = self._query(_DISCOVERY_QUERY, kind="ontology")
         except (ValueError, KeyError):
-            return classes, used
+            return classes, used, names
         for row in rows:
             iri = row.get("iri")
             if not iri:
@@ -291,10 +340,13 @@ class NamespaceRegistry:
             namespace, local = namespace_and_local(iri)
             if not namespace or not local:
                 continue
+            names.setdefault(namespace, set()).add(local)
+            if row.get("kind") == "value":
+                continue
             used.add(namespace)
             if row.get("kind") == "class":
                 classes.setdefault(local, set()).add(iri)
-        return classes, used
+        return classes, used, names
 
     def _read_bindings(self, used: set[str]) -> dict[str, str]:
         """The backend's prefix bindings for namespaces that are actually used.
@@ -311,6 +363,7 @@ class NamespaceRegistry:
             bound = {str(prefix): str(uri) for prefix, uri in pairs}
         except (TypeError, ValueError, AttributeError):
             return {}
+        self._bound_prefixes = {uri: prefix for prefix, uri in sorted(bound.items())}
         wanted = set(used) | set(self._explicit.values())
         if self.default_namespace:
             wanted.add(self.default_namespace)
@@ -400,6 +453,29 @@ class NamespaceRegistry:
             return False
         return self._mode == "explicit" or self._discovered
 
+    def is_legacy(self) -> bool:
+        """Whether the repository runs as it did before namespaces were tracked.
+
+        True when no namespace is known: none named, and (once discovery has
+        run, which this triggers when it can still change the answer) none
+        declared by the store either. A repository with any namespace is not.
+        """
+        if self._infos:
+            return False
+        self._ensure()
+        return self.is_empty()
+
+    def has_ontology(self) -> bool:
+        """Whether the store's RDFS declares names in any namespace."""
+        self._ensure()
+        return any(info.is_ontology for info in self._infos.values())
+
+    def warn_once(
+        self, key: tuple[str, tuple[str, ...]], message: str, category: type[Warning]
+    ) -> None:
+        """Warn at the caller's code, once per `key`."""
+        self._warn_once(key, message, category)
+
     def split(self, iri: str) -> tuple[str, str]:
         """Split an IRI into ``(namespace, local name)``.
 
@@ -432,14 +508,36 @@ class NamespaceRegistry:
         prefix, colon, local = name.partition(":")
         if not colon:
             return None
+        return f"{self.prefix_namespace(prefix, name)}{local}"
+
+    def prefix_namespace(self, prefix: str, written: str | None = None) -> str:
+        """The namespace IRI a registered prefix stands for.
+
+        Raises
+        ------
+        KeyError
+            For a prefix no namespace has; the message lists the known ones.
+        """
         self._ensure()
         info = self._infos.get(prefix)
         if info is None:
+            # A prefix only the data uses, for a namespace that is an alias.
+            self.aliases()
+            if prefix in self._spellings:
+                return self._spellings[prefix]
+            info = self._infos.get(prefix)
+        if info is None:
+            where = f" in {written!r}" if written else ""
             raise KeyError(
-                f"Unknown namespace prefix {prefix!r} in {name!r}; known prefixes: "
+                f"Unknown namespace prefix {prefix!r}{where}; known prefixes: "
                 f"{', '.join(self._infos) or 'none'}"
             )
-        return f"{info.uri}{local}"
+        return info.uri
+
+    def prefix_of(self, namespace: str) -> str:
+        """The prefix a namespace is written with; one is derived when it has none."""
+        self._ensure()
+        return self._by_uri.get(namespace) or derive_prefix(namespace)
 
     def namespace_for(self, text: str) -> str | None:
         """The namespace IRI a user wrote as a prefix or an IRI, else ``None``."""
@@ -461,12 +559,43 @@ class NamespaceRegistry:
         return list(self._classes.get(local, ()))
 
     def equivalents(self, iri: str) -> tuple[str, ...]:
-        """The IRIs that mean the same as `iri`; only itself until aliases exist."""
+        """The IRIs that mean the same as `iri`, itself first.
+
+        Only itself unless `iri` is in a namespace that an applied alias merges
+        with another: then the same name in each of them. Finding that out reads
+        the data's names, once.
+        """
+        applied = [alias for alias in self.aliases() if alias.applied]
+        if not applied:
+            return (iri,)
+        namespace, local = self.split(iri)
+        for alias in applied:
+            if namespace in (alias.data_uri, alias.canonical_uri):
+                same = {
+                    f"{member}{local}"
+                    for member in self._members(alias.canonical_uri, applied)
+                }
+                return (iri, *sorted(same - {iri}))
         return (iri,)
 
     def canonical(self, iri: str) -> str:
-        """The IRI new data is written with for `iri`; itself until aliases exist."""
+        """The IRI new data is written with for `iri`; itself unless it is an alias."""
+        applied = [alias for alias in self.aliases() if alias.applied]
+        if not applied:
+            return iri
+        namespace, local = self.split(iri)
+        for alias in applied:
+            if namespace == alias.data_uri:
+                return f"{alias.canonical_uri}{local}"
         return iri
+
+    @staticmethod
+    def _members(canonical: str, applied: Sequence[NamespaceAlias]) -> list[str]:
+        """A namespace and every namespace aliased to it."""
+        return [
+            canonical,
+            *(a.data_uri for a in applied if a.canonical_uri == canonical),
+        ]
 
     # ======================================================
     # Ambiguity
@@ -483,10 +612,11 @@ class NamespaceRegistry:
 
         Only candidates from *different* namespaces are ambiguous; several in
         one namespace are not, and `legacy_pick` (what LazyCIM chose before
-        namespaces were tracked) settles them. Otherwise by ``ambiguity``:
-        ``warn`` uses the first candidate in the search order when there is
-        one, else `legacy_pick`, and warns; ``order`` does the same silently;
-        ``strict`` raises.
+        namespaces were tracked) settles them. Across namespaces, in order: the
+        first namespace of the search order that has one; else the default
+        namespace's (`legacy_pick` among them first); else it is an error. The
+        answer depends on the configuration and the candidates only, never on
+        their order or on what was read before.
 
         Returns
         -------
@@ -496,7 +626,8 @@ class NamespaceRegistry:
         Raises
         ------
         AmbiguousNameError
-            In ``strict`` mode, when the candidates span namespaces.
+            When the candidates span namespaces and neither the search order
+            nor the default namespace has one; it lists the qualified spellings.
         """
         unique = sorted(set(candidates))
         if not unique:
@@ -505,20 +636,15 @@ class NamespaceRegistry:
         if len({self.split(c)[0] for c in unique}) < 2:
             return legacy or unique[0]
 
-        if self._ambiguity == "strict":
-            raise AmbiguousNameError(name, unique)
         self._ensure()
         ordered = self._first_in_order(unique)
-        if self._ambiguity == "order":
-            return ordered or legacy or unique[0]
-        chosen = ordered or legacy or unique[0]
-        self._warn_once(
-            (name, tuple(unique)),
-            AmbiguousNameWarning(
-                name, unique, chosen, [self.qualify(c) for c in unique]
-            ),
-        )
-        return chosen
+        if ordered is not None:
+            return ordered
+        default = self.default_namespace
+        in_default = [c for c in unique if default and self.split(c)[0] == default]
+        if in_default:
+            return legacy if legacy in in_default else in_default[0]
+        raise AmbiguousNameError(name, unique, [self.qualify(c) for c in unique])
 
     def _first_in_order(self, candidates: Sequence[str]) -> str | None:
         """The candidate whose namespace comes first in the search order."""
@@ -548,14 +674,171 @@ class NamespaceRegistry:
     # ======================================================
 
     def aliases(self) -> tuple[NamespaceAlias, ...]:
-        """The namespaces detected to be the same; none until detection exists."""
-        return ()
+        """The namespaces the data states under another IRI than the ontology's.
+
+        Detected once, the first time anything asks, by at most one bounded
+        query (see :meth:`_detect`). Each is reported by one
+        ``NamespaceAliasWarning``.
+        """
+        if self._alias_cache is not None:
+            return self._alias_cache
+        if self._named_aliases is not None:
+            # Named by the user: used as given, with nothing looked for or said.
+            self._alias_cache = tuple(
+                NamespaceAlias(data_uri, canonical, 0, 0, False, True)
+                for data_uri, canonical in sorted(self._named_aliases.items())
+            )
+            return self._alias_cache
+        if self._alias_policy == "off" or self._mode == "explicit" or self._detecting:
+            return ()
+        self._ensure()
+        self._detecting = True
+        try:
+            try:
+                found = self._detect()
+            except (ValueError, KeyError):
+                return ()
+        finally:
+            self._detecting = False
+        self._alias_cache = found
+        self._adopt_prefixes(found)
+        for alias in found:
+            self._warn_once(
+                ("alias", (alias.data_uri, alias.canonical_uri)),
+                NamespaceAliasWarning(alias),
+            )
+        return found
+
+    def _adopt_prefixes(self, found: Sequence[NamespaceAlias]) -> None:
+        """Let the prefix the data's files use name the namespace it is an alias of.
+
+        The data's ``eu`` and the ontology's ``eu`` cannot both be bound by a
+        store, so the second was numbered (``eu1``). Once they are known to be
+        one namespace, it takes the plain label the data's files use, when that
+        is free; and the data's prefix is accepted for it either way.
+        """
+        relabel = dict(self._bindings)
+        changed = False
+        for alias in found:
+            if not alias.applied:
+                continue
+            prefix = self._bound_prefixes.get(alias.data_uri)
+            if not prefix:
+                continue
+            self._spellings[prefix] = alias.canonical_uri
+            taken = (
+                prefix in self._infos and self._infos[prefix].uri != alias.canonical_uri
+            )
+            # Only a plain label is taken over: when the data's is the
+            # numbered one (eu1), the ontology namespace already has eu.
+            plain = prefix == prefix.rstrip("0123456789")
+            if alias.same_prefix and plain and not taken and prefix not in relabel:
+                for label in [
+                    p for p, uri in relabel.items() if uri == alias.canonical_uri
+                ]:
+                    del relabel[label]
+                relabel[prefix] = alias.canonical_uri
+                changed = True
+        if changed:
+            self._rebuild(
+                relabel,
+                {i.uri for i in self._infos.values() if i.is_ontology},
+                self._classes,
+            )
+
+    def _same_prefix(self, first: str, second: str) -> bool:
+        """Whether the store binds both namespaces to the same prefix.
+
+        A graph cannot bind one prefix to two namespaces: the second file to
+        declare ``eu`` gets ``eu1``. So the prefixes agree when they agree
+        before a trailing number.
+        """
+        stems = {
+            self._bound_prefixes.get(uri, "").rstrip("0123456789")
+            for uri in (first, second)
+        }
+        return len(stems) == 1 and "" not in stems
+
+    def _detect(self) -> tuple[NamespaceAlias, ...]:
+        """The data namespaces that state another ontology namespace's names.
+
+        A candidate is a namespace the store binds a prefix for, beside the
+        ontology namespace of the same prefix (``eu`` and ``eu1``: a store
+        cannot bind one prefix to two IRIs). The evidence is the names only
+        that ontology namespace declares -- a name two of them declare says
+        nothing -- of which at least ``ALIAS_MIN_NAMES`` must be stated under
+        the candidate. All candidates are asked about in one query, whose
+        every lookup fixes a predicate, a type or an object: it costs what the
+        vocabulary is, never what the store is. A namespace the ontology
+        declares names in is never an alias, so two ontology namespaces (CIM100
+        and the CIM18 one) are never merged.
+        """
+        ontology = sorted(info.uri for info in self._infos.values() if info.is_ontology)
+        pairs = [
+            (data_uri, canonical, names)
+            for data_uri in sorted(self._bound_prefixes)
+            if data_uri not in ontology
+            for canonical in ontology
+            if self._same_prefix(data_uri, canonical)
+            and (names := self._own_names(canonical, ontology))
+        ]
+        if not pairs:
+            return ()
+        stated = self._stated(
+            {f"{data_uri}{name}" for data_uri, _c, names in pairs for name in names}
+        )
+        best: dict[str, NamespaceAlias] = {}
+        for data_uri, canonical, names in pairs:
+            matched = sum(f"{data_uri}{name}" in stated for name in names)
+            if matched < ALIAS_MIN_NAMES:
+                continue
+            if data_uri in best and best[data_uri].matched >= matched:
+                continue
+            best[data_uri] = NamespaceAlias(
+                data_uri,
+                canonical,
+                matched,
+                len(names),
+                True,
+                self._alias_policy == "apply",
+            )
+        return tuple(best[uri] for uri in sorted(best))
+
+    def _own_names(self, namespace: str, ontology: Sequence[str]) -> frozenset[str]:
+        """The names `namespace` declares and no other ontology namespace does."""
+        others: set[str] = set()
+        for uri in ontology:
+            if uri != namespace:
+                others |= self._ontology_names.get(uri, frozenset())
+        return self._ontology_names.get(namespace, frozenset()) - others
+
+    def _stated(self, iris: set[str]) -> set[str]:
+        """Which of `iris` the data states, as a predicate, a type or an object."""
+        values = " ".join(f"<{iri}>" for iri in sorted(iris))
+        rows = self._query(
+            f"""
+            SELECT ?iri WHERE {{
+                VALUES ?iri {{ {values} }}
+                FILTER EXISTS {{
+                    {{ ?s ?iri ?o }} UNION {{ ?s a ?iri }} UNION {{ ?s ?p ?iri }}
+                }}
+            }}
+            """,
+            kind="catalog",
+        )
+        return {row["iri"] for row in rows if "iri" in row}
 
     def view(self) -> NamespaceView:
         """A read-only description of the namespaces known now."""
         self._ensure()
-        order = tuple(self._by_uri[uri] for uri in self._order if uri in self._by_uri)
-        return NamespaceView(list(self._infos.values()), order, self.aliases())
+
+        def infos() -> list[NamespaceInfo]:
+            return list(self._infos.values())
+
+        def order() -> tuple[str, ...]:
+            return tuple(self._by_uri[u] for u in self._order if u in self._by_uri)
+
+        return NamespaceView(infos, order, self.aliases)
 
 
 #: The order sources are listed in.

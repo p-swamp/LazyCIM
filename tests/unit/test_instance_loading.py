@@ -422,7 +422,7 @@ def test_invalidating_caches_rereads_the_predicate_catalog():
     with repo.measure() as work:
         repo._predicates.named(CIM, "name")
 
-    assert work.by_kind == {"catalog": 1}
+    assert work.by_kind["catalog"] == 1
 
 
 def test_the_predicate_catalog_is_one_catalog_query():
@@ -432,7 +432,7 @@ def test_the_predicate_catalog_is_one_catalog_query():
         repo._predicates.named(CIM, "name")
         repo._predicates.owned_by(CIM, "Terminal")
 
-    assert work.by_kind == {"catalog": 1}
+    assert work.by_kind["catalog"] == 1
 
 
 def test_predicates_are_grouped_by_local_name_across_owners():

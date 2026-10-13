@@ -13,7 +13,7 @@ any of it.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -27,41 +27,6 @@ class NamespaceWarning(UserWarning):
     """
 
 
-class AmbiguousNameWarning(NamespaceWarning):
-    """A short name matched candidates in more than one namespace.
-
-    Parameters
-    ----------
-    name : str
-        The short name that was used, e.g. ``"Equipment"``.
-    candidates : Sequence[str]
-        The IRIs it could mean.
-    chosen : str
-        The IRI that was used.
-    qualified : Sequence[str]
-        The candidates spelled with their prefix, which settle the choice when
-        written instead of the short name. Defaults to the IRIs themselves.
-    """
-
-    def __init__(
-        self,
-        name: str,
-        candidates: Sequence[str],
-        chosen: str,
-        qualified: Sequence[str] = (),
-    ) -> None:
-        self.name = name
-        self.candidates = tuple(candidates)
-        self.chosen = chosen
-        self.qualified = tuple(qualified) or self.candidates
-        super().__init__(
-            f"{name!r} is ambiguous: it matches {', '.join(self.qualified)}. "
-            f"Using {chosen}. To choose explicitly, write the qualified name "
-            f"({' or '.join(repr(form) for form in self.qualified)}), or set "
-            "search_order= or ambiguity= on the CIMRepository."
-        )
-
-
 class NamespaceAliasWarning(NamespaceWarning):
     """Two namespace IRIs were found to name the same things.
 
@@ -73,16 +38,21 @@ class NamespaceAliasWarning(NamespaceWarning):
 
     def __init__(self, alias: NamespaceAlias) -> None:
         self.alias = alias
+        same_prefix = "yes" if alias.same_prefix else "no"
         super().__init__(
             f"{alias.data_uri} is used in the data and {alias.canonical_uri} in "
-            f"the ontology; {alias.matched} of {alias.total} names match, so "
-            f"they are treated as the same namespace "
-            f"({'applied' if alias.applied else 'suggested only'})."
+            f"the ontology; {alias.matched} of {alias.total} names match "
+            f"(same prefix: {same_prefix}), so they are treated as the same "
+            "namespace. To say so without looking, pass namespace_aliases="
+            f"{{{alias.data_uri!r}: {alias.canonical_uri!r}}}."
         )
 
 
 class AmbiguousNameError(LookupError):
-    """A short name matched candidates in more than one namespace, in strict mode.
+    """A short name matched candidates in several namespaces, none preferred.
+
+    Raised when neither the search order nor the default namespace has one of
+    them. Writing the qualified name settles it.
 
     Attributes
     ----------
@@ -90,15 +60,22 @@ class AmbiguousNameError(LookupError):
         The short name that was used.
     candidates : tuple[str, ...]
         The IRIs it could mean.
+    qualified : tuple[str, ...]
+        The candidates spelled with their prefix; the IRIs themselves when a
+        namespace has none.
     """
 
-    def __init__(self, name: str, candidates: Sequence[str]) -> None:
+    def __init__(
+        self, name: str, candidates: Sequence[str], qualified: Sequence[str] = ()
+    ) -> None:
         self.name = name
         self.candidates = tuple(candidates)
+        self.qualified = tuple(qualified) or self.candidates
         super().__init__(
-            f"{name!r} is ambiguous: it matches {', '.join(self.candidates)}. "
-            "Name the namespace, e.g. with its prefix, or set ambiguity='warn' "
-            "or 'order' on the CIMRepository."
+            f"{name!r} is ambiguous: it matches {', '.join(self.qualified)}. "
+            f"Write the qualified name "
+            f"({' or '.join(repr(form) for form in self.qualified)}), or set "
+            "search_order= on the CIMRepository to prefer a namespace."
         )
 
 
@@ -138,13 +115,15 @@ class NamespaceAlias:
     canonical_uri : str
         The IRI the ontology declares.
     matched, total : int
-        How many of the data's distinct names resolve in the canonical
-        namespace, out of how many were looked at.
+        How many of the names only the canonical namespace declares are
+        stated under the data's IRI, out of how many it declares.
     same_prefix : bool
-        Whether both are bound to the same prefix, which only adds confidence.
+        Whether both are bound to the same prefix (``eu`` and ``eu1``); always
+        true for a detected alias, as only such a pair is looked at.
     applied : bool
-        Whether reads and filters treat them as one namespace
-        (``namespace_aliases="apply"``) or the alias is only reported.
+        Whether reads and filters treat them as one namespace; true for every
+        alias a repository reports. A named alias has no evidence: its
+        `matched` and `total` are 0.
     """
 
     data_uri: str
@@ -173,13 +152,22 @@ class NamespaceView(Mapping):
 
     def __init__(
         self,
-        infos: Sequence[NamespaceInfo],
-        search_order: Sequence[str] = (),
-        aliases: Sequence[NamespaceAlias] = (),
+        infos: Sequence[NamespaceInfo] | Callable[[], Sequence[NamespaceInfo]],
+        search_order: Sequence[str] | Callable[[], Sequence[str]] = (),
+        aliases: Sequence[NamespaceAlias] | Callable[[], Sequence[NamespaceAlias]] = (),
     ) -> None:
-        self._infos = MappingProxyType({info.prefix: info for info in infos})
-        self._search_order = tuple(search_order)
-        self._aliases = tuple(aliases)
+        # Each may be given as a function: the view then reads it afresh, which
+        # is how it shows a prefix the repository relabelled once it knew two
+        # namespaces to be one.
+        self._source_infos = infos
+        self._source_order = search_order
+        self._source_aliases = aliases
+
+    @property
+    def _infos(self) -> Mapping[str, NamespaceInfo]:
+        source = self._source_infos
+        infos = source() if callable(source) else source
+        return MappingProxyType({info.prefix: info for info in infos})
 
     @property
     def prefixes(self) -> dict[str, str]:
@@ -189,12 +177,20 @@ class NamespaceView(Mapping):
     @property
     def search_order(self) -> tuple[str, ...]:
         """The prefixes tried first when a short name is ambiguous."""
-        return self._search_order
+        source = self._source_order
+        return tuple(source() if callable(source) else source)
 
     @property
     def aliases(self) -> tuple[NamespaceAlias, ...]:
-        """Namespaces detected to be the same, as ``NamespaceAlias`` objects."""
-        return self._aliases
+        """Namespaces detected to be the same, as ``NamespaceAlias`` objects.
+
+        Looking for them reads what the data states, which is done on the
+        first look at this, not when the view is made.
+        """
+        source = self._source_aliases
+        if callable(source):
+            self._source_aliases = source = tuple(source())
+        return tuple(source)
 
     def __getitem__(self, key: str) -> NamespaceInfo:
         if key in self._infos:
@@ -214,23 +210,25 @@ class NamespaceView(Mapping):
         return len(self._infos)
 
     def __repr__(self) -> str:
-        if not self._infos:
+        # Looked for first: finding an alias can relabel a prefix.
+        aliases = self.aliases
+        infos = self._infos
+        if not infos:
             return "<NamespaceView: no namespaces>"
-        width = max(len(prefix) for prefix in self._infos)
+        width = max(len(prefix) for prefix in infos)
         lines = [
             f"{prefix:<{width}}  {info.uri}  [{', '.join(info.sources)}]"
-            for prefix, info in self._infos.items()
+            for prefix, info in infos.items()
         ]
-        if self._search_order:
-            lines.append(f"search order: {', '.join(self._search_order)}")
-        for alias in self._aliases:
+        if self.search_order:
+            lines.append(f"search order: {', '.join(self.search_order)}")
+        for alias in aliases:
             lines.append(f"alias: {alias.data_uri} -> {alias.canonical_uri}")
         return "\n".join(lines)
 
 
 __all__ = [
     "AmbiguousNameError",
-    "AmbiguousNameWarning",
     "NamespaceAlias",
     "NamespaceAliasWarning",
     "NamespaceInfo",

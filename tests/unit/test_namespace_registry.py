@@ -1,4 +1,4 @@
-"""The namespace registry on its own: configuration, discovery and ambiguity."""
+"""The namespace registry on its own: configuration, discovery and name resolution."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import pytest
 
 from lazycim import (
     AmbiguousNameError,
-    AmbiguousNameWarning,
     NamespaceInfo,
     NamespaceView,
     NamespaceWarning,
@@ -20,7 +19,7 @@ from lazycim._namespaces import (
     normalize_namespace,
 )
 
-from ..conftest import RecordingRDFStore, reported_outside_lazycim
+from ..conftest import RecordingRDFStore
 from ..fixtures.namespaces import CIM, CU, EU, NC, multi_namespace_graph
 
 CIM16 = "http://iec.ch/TC57/2013/CIM-schema-cim16#"
@@ -72,7 +71,6 @@ def registry(store):
     ("keyword", "value"),
     [
         ("mode", "everything"),
-        ("ambiguity", "ignore"),
         ("aliases", "maybe"),
     ],
 )
@@ -132,14 +130,10 @@ def test_a_namespace_is_normalised_like_the_default_namespace():
 
 def test_the_options_are_readable():
     registry = NamespaceRegistry(
-        lambda *a, **k: [], None, mode="explicit", ambiguity="order", aliases="off"
+        lambda *a, **k: [], None, mode="explicit", aliases="off"
     )
 
-    assert (registry.mode, registry.ambiguity, registry.alias_policy) == (
-        "explicit",
-        "order",
-        "off",
-    )
+    assert (registry.mode, registry.alias_policy) == ("explicit", "off")
 
 
 # ======================================================
@@ -482,7 +476,7 @@ def test_a_namespace_is_ended_in_a_separator():
 
 
 # ======================================================
-# Ambiguity
+# Name resolution
 # ======================================================
 
 CANDIDATES = [f"{CIM}Equipment", f"{CU}Equipment"]
@@ -528,116 +522,65 @@ def test_candidates_in_one_namespace_without_a_legacy_pick_are_sorted():
     assert registry.choose("name", both) == f"{CIM}IdentifiedObject.name"
 
 
-def test_warn_without_an_order_keeps_the_legacy_pick_and_warns(store):
+def test_with_no_order_the_default_namespaces_candidate_is_chosen_silently(store):
     registry = registry_with(store)
 
-    with pytest.warns(AmbiguousNameWarning) as caught:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         chosen = registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
 
     assert chosen == LEGACY
-    warning = caught[0].message
-    assert warning.name == "Equipment"
-    assert warning.candidates == tuple(sorted(CANDIDATES))
-    assert warning.chosen == LEGACY
 
 
-def test_the_warning_suggests_the_qualified_form_to_use(store):
-    registry = registry_with(store)
-
-    with pytest.warns(AmbiguousNameWarning) as caught:
-        registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
-
-    message = str(caught[0].message)
-    assert "cim:Equipment" in message
-    assert "cu:Equipment" in message
-    assert "write the qualified name" in message
-    assert caught[0].message.qualified == ("cim:Equipment", "cu:Equipment")
-
-
-def test_warn_with_an_order_uses_the_first_in_it_and_warns(store):
+def test_the_first_in_the_search_order_is_chosen_before_the_default(store):
     registry = registry_with(store, search_order=["cu", "cim"])
 
-    with pytest.warns(AmbiguousNameWarning):
-        chosen = registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
+    assert registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY) == (
+        f"{CU}Equipment"
+    )
 
-    assert chosen == f"{CU}Equipment"
 
-
-def test_warn_falls_back_to_the_legacy_pick_when_the_order_names_none_of_them(store):
+def test_the_default_is_chosen_when_the_order_names_none_of_them(store):
     registry = registry_with(store, search_order=["eu"])
 
-    with pytest.warns(AmbiguousNameWarning):
-        chosen = registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
-
-    assert chosen == LEGACY
+    assert registry.choose("Equipment", CANDIDATES) == f"{CIM}Equipment"
 
 
-def test_warn_without_a_legacy_pick_takes_the_first_sorted(store):
+def test_what_was_chosen_before_namespaces_does_not_beat_the_default(store):
+    # The legacy pick only settles candidates within one namespace.
     registry = registry_with(store)
 
-    with pytest.warns(AmbiguousNameWarning):
-        chosen = registry.choose("Equipment", list(reversed(CANDIDATES)))
+    chosen = registry.choose("Equipment", CANDIDATES, legacy_pick=f"{CU}Equipment")
 
-    assert chosen == min(CANDIDATES)
-
-
-def test_order_resolves_by_the_search_order_silently(store):
-    registry = registry_with(store, ambiguity="order", search_order=["cu"])
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        chosen = registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
-
-    assert chosen == f"{CU}Equipment"
+    assert chosen == f"{CIM}Equipment"
 
 
-def test_order_without_an_order_keeps_the_legacy_pick_silently(store):
-    registry = registry_with(store, ambiguity="order")
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY) == LEGACY
-
-
-@pytest.mark.parametrize("ambiguity", ["warn", "order"])
-def test_the_legacy_pick_wins_over_sort_order_when_it_sorts_last(store, ambiguity):
-    registry = registry_with(store, ambiguity=ambiguity)
-    legacy = f"{CU}Equipment"
-    assert legacy != min(CANDIDATES)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        assert registry.choose("Equipment", CANDIDATES, legacy_pick=legacy) == legacy
-
-
-def test_order_without_a_legacy_pick_takes_the_first_sorted(store):
-    registry = registry_with(store, ambiguity="order")
-
-    assert registry.choose("Equipment", CANDIDATES) == min(CANDIDATES)
-
-
-@pytest.mark.parametrize("order", [None, ["cim"], ["cu", "cim"]])
-def test_strict_raises_whatever_the_order(store, order):
-    registry = registry_with(store, ambiguity="strict", search_order=order)
+@pytest.mark.parametrize("order", [None, ["eu"]])
+def test_with_no_default_and_no_order_that_has_one_it_is_an_error(store, order):
+    registry = NamespaceRegistry(
+        querying(store),
+        Bindings({"cim": CIM, "eu": EU, "nc": NC, "cu": CU}),
+        search_order=order,
+    )
 
     with pytest.raises(AmbiguousNameError) as error:
-        registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
+        registry.choose("Equipment", CANDIDATES)
 
     assert error.value.name == "Equipment"
     assert error.value.candidates == tuple(sorted(CANDIDATES))
+    assert error.value.qualified == ("cim:Equipment", "cu:Equipment")
+    assert "Write the qualified name" in str(error.value)
     assert isinstance(error.value, LookupError)
 
 
-def test_strict_does_not_raise_for_one_namespace():
-    registry = NamespaceRegistry(
-        lambda *a, **k: [], None, ambiguity="strict", mode="explicit"
-    )
+def test_one_namespace_is_never_an_error():
+    registry = NamespaceRegistry(lambda *a, **k: [], None, mode="explicit")
 
     assert registry.choose("name", [f"{CIM}A.name", f"{CIM}B.name"]) == f"{CIM}A.name"
 
 
 def test_an_order_may_name_a_namespace_by_iri(store):
-    registry = registry_with(store, ambiguity="order", search_order=[CU])
+    registry = registry_with(store, search_order=[CU])
 
     assert (
         registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY) == f"{CU}Equipment"
@@ -655,42 +598,14 @@ def test_an_order_entry_no_namespace_has_is_reported_once(store):
         registry.view()
 
 
-def test_an_ambiguity_is_reported_once_per_name_and_candidates(store):
+def test_choosing_never_warns(store):
     registry = registry_with(store)
 
-    with pytest.warns(AmbiguousNameWarning):
-        registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
-        registry.choose("Equipment", list(reversed(CANDIDATES)), legacy_pick=LEGACY)
-
-
-def test_another_name_or_other_candidates_warn_again(store):
-    registry = registry_with(store)
-
-    with pytest.warns(AmbiguousNameWarning):
-        registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
-    with pytest.warns(AmbiguousNameWarning):
         registry.choose("Thing", [f"{CIM}Thing", f"{EU}Thing"])
-    with pytest.warns(AmbiguousNameWarning):
-        registry.choose(
-            "Equipment", [*CANDIDATES, f"{EU}Equipment"], legacy_pick=LEGACY
-        )
-
-
-def test_a_warning_is_reported_in_the_code_that_asked_not_in_lazycim(store):
-    registry = registry_with(store)
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        registry.choose("Equipment", CANDIDATES, legacy_pick=LEGACY)
-
-    assert len(caught) == 1
-    assert issubclass(caught[0].category, NamespaceWarning)
-    assert issubclass(caught[0].category, UserWarning)
-    assert not issubclass(caught[0].category, DeprecationWarning)
-    assert reported_outside_lazycim(caught[0])
+        registry.choose("Equipment", [*CANDIDATES, f"{EU}Equipment"])
 
 
 # ======================================================
@@ -764,4 +679,3 @@ def test_the_warning_classes_are_importable_from_the_package():
     from lazycim import NamespaceAliasWarning
 
     assert issubclass(NamespaceAliasWarning, NamespaceWarning)
-    assert issubclass(AmbiguousNameWarning, NamespaceWarning)

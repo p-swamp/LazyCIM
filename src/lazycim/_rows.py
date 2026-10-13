@@ -41,6 +41,10 @@ class ForwardFields:
     predicates: dict[str, set[str]] = field(default_factory=dict)
     #: Predicate IRI -> the terms the store holds for it, as they were stated.
     terms: dict[str, tuple[Term, ...]] = field(default_factory=dict)
+    #: Predicate IRI -> its literal value, the last one stated.
+    literals_by_predicate: dict[str, Any] = field(default_factory=dict)
+    #: Predicate IRI -> the URIs it points at, in row order.
+    references_by_predicate: dict[str, list[str]] = field(default_factory=dict)
 
 
 def forward_fields(rows: list[dict[str, Any]]) -> ForwardFields:
@@ -56,6 +60,8 @@ def forward_fields(rows: list[dict[str, Any]]) -> ForwardFields:
     rdf_types: list[str] = []
     predicates: dict[str, set[str]] = {}
     terms: dict[str, list[Term]] = {}
+    literals_by_predicate: dict[str, Any] = {}
+    references_by_predicate: dict[str, list[str]] = {}
 
     for row in rows:
         predicate, obj = row["p"], row["o"]
@@ -72,8 +78,10 @@ def forward_fields(rows: list[dict[str, Any]]) -> ForwardFields:
         )
         if reference:
             references.setdefault(name, []).append(term.value)
+            references_by_predicate.setdefault(predicate, []).append(term.value)
         else:
             literals[name] = decode(term)
+            literals_by_predicate[predicate] = literals[name]
 
     return ForwardFields(
         literals,
@@ -81,6 +89,8 @@ def forward_fields(rows: list[dict[str, Any]]) -> ForwardFields:
         rdf_types,
         predicates=predicates,
         terms={predicate: tuple(found) for predicate, found in terms.items()},
+        literals_by_predicate=literals_by_predicate,
+        references_by_predicate=references_by_predicate,
     )
 
 

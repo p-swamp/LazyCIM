@@ -16,16 +16,28 @@ class CIMClass:
 
     Reading an attribute off it names one of the class's fields, e.g.
     ``L.ACLineSegment.r``, which is how a cache rule targets a single field.
+
+    `namespace` names the namespace the class lives in, as a registered prefix
+    or an IRI; None leaves it to the repository. ``L.eu.BoundaryPoints`` is the
+    token of ``BoundaryPoints`` in ``eu:``: a lowercase name followed by another
+    is read as a prefix, and the repository says whether it is a registered one.
     """
 
     requested_name: str
     class_name: str
+    namespace: str | None = None
 
-    def __getattr__(self, name: str) -> CIMField:
+    def __getattr__(self, name: str) -> CIMClass | CIMField:
         # Only called for names the dataclass does not define. Private and
         # dunder names still raise, or copy/pickle probes would get fields.
         if name.startswith("_"):
             raise AttributeError(name)
+        if self.namespace is None and self.requested_name[:1].islower():
+            return CIMClass(
+                requested_name=name,
+                class_name=LazyGraphClasses._singular(name),
+                namespace=self.requested_name,
+            )
         return CIMField(class_name=self.class_name, field_name=name)
 
 
@@ -107,6 +119,12 @@ class LazyObject:
             super().__setattr__(key, value)
         else:
             setattr(self.load(), key, value)
+
+    def __getitem__(self, key: str) -> Any:
+        return self.load()[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.load()[key] = value
 
     def __call__(self) -> DynamicCIMObject:
         return self.load()
@@ -290,17 +308,40 @@ class LazyList:
 
 
 class _BoundCIMClass:
-    """A repository-bound CIM class factory, e.g. ``repo.L.Analog(name=...)``."""
+    """A repository-bound CIM class factory, e.g. ``repo.L.Analog(name=...)``.
 
-    def __init__(self, repo: CIMRepository, class_name: str) -> None:
+    ``repo.L.eu.BoundaryPoint(...)`` makes one in the namespace ``eu``: a
+    lowercase name followed by another is read as a prefix.
+    """
+
+    def __init__(
+        self, repo: CIMRepository, class_name: str, namespace: str | None = None
+    ) -> None:
         self._repo = repo
         self.class_name = class_name
+        self._prefix = namespace
+
+    def __getattr__(self, name: str) -> _BoundCIMClass:
+        if name.startswith("_") or self._prefix is not None:
+            raise AttributeError(name)
+        if not self.class_name[:1].islower():
+            raise AttributeError(
+                f"{self.class_name!r} is a class, not a namespace prefix"
+            )
+        return _BoundCIMClass(
+            self._repo, LazyGraphClasses._singular(name), self.class_name
+        )
 
     def __call__(self, namespace: str | None = None, **fields: Any) -> DynamicCIMObject:
-        return self._repo._create_object(self.class_name, namespace, fields)
+        return self._repo._create_object(
+            self.class_name,
+            self._repo._chained_namespace(self._prefix, namespace),
+            fields,
+        )
 
     def __repr__(self) -> str:
-        return f"<BoundCIMClass {self.class_name}>"
+        qualified = f"{self._prefix}." if self._prefix else ""
+        return f"<BoundCIMClass {qualified}{self.class_name}>"
 
 
 class _RepoBoundClasses:

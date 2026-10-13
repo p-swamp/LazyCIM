@@ -221,11 +221,11 @@ def test_an_mrid_containing_a_backslash_can_be_looked_up():
     assert repo._uri_from_mrid(awkward) == "http://grid/a"
 
 
-def test_mrid_lookup_binds_the_predicate_when_the_namespace_is_known():
+def test_mrid_lookup_fixes_the_value_so_an_index_serves_it():
     """An unbounded `?s ?p ?val` scan is the slowest possible way to find an mRID.
 
-    With a namespace configured the lookup is restricted to the known mRID
-    predicates instead.
+    The lookup states the mRID itself, which an index serves whatever the
+    predicate, and keeps the predicates whose local name is ``mRID``.
     """
     graph = graph_from_triples(
         [
@@ -240,9 +240,9 @@ def test_mrid_lookup_binds_the_predicate_when_the_namespace_is_known():
 
     assert repo._uri_from_mrid("LINE-1") == "http://grid/a"
 
-    lookups = [q for q in store.queries if "SELECT ?s" in q]
-    assert lookups
-    assert any(MRID in q for q in lookups), lookups
+    [lookup] = [q for q in store.queries if "SELECT ?s" in q]
+    assert '?s ?p "LINE-1" .' in lookup
+    assert 'STRENDS(STR(?p), ".mRID")' in lookup
 
 
 def test_a_filter_value_containing_a_quote_still_matches():
