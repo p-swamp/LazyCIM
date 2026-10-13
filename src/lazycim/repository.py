@@ -13,10 +13,12 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from loguru import logger
+from rdflib import URIRef
 
 from lazycim._catalog import PredicateCatalog
 from lazycim._names import local_name
 from lazycim._ontology import Ontology
+from lazycim._rdf import Term, decode, encode, lexical_form, to_term
 from lazycim._rows import (
     forward_fields,
     looks_like_uri,
@@ -469,7 +471,7 @@ class CIMRepository:
                     continue
                 field_predicates: dict[str, set[str]] = {}
                 reverse_fields: set[str] = set()
-                values, rdf_types = self._group_instance_rows(
+                values, rdf_types, terms = self._group_instance_rows(
                     uri,
                     forward.get(uri, []),
                     reverse.get(uri, []),
@@ -480,6 +482,7 @@ class CIMRepository:
                     uri,
                     values,
                     rdf_types,
+                    terms=terms,
                     field_predicates=field_predicates,
                     reverse_fields=reverse_fields,
                     group=group,
@@ -511,14 +514,14 @@ class CIMRepository:
 
         field_predicates: dict[str, set[str]] = {}
         reverse_fields: set[str] = set()
-        values, rdf_types = self._group_instance_rows(
+        values, rdf_types, terms = self._group_instance_rows(
             uri,
             forward_rows,
             reverse_rows,
             field_predicates=field_predicates,
             reverse_fields=reverse_fields,
         )
-        fresh = self._build_instance(uri, values, rdf_types)
+        fresh = self._build_instance(uri, values, rdf_types, terms)
         self._transplant(obj, fresh)
         self._expiry.stamp(
             obj,
@@ -553,6 +556,8 @@ class CIMRepository:
                 )
             object.__setattr__(obj, "__class__", type(fresh))
         obj._rdf_type = fresh._rdf_type
+        # What the store holds now, so an edit removes the term it really holds.
+        obj._terms = fresh._terms
 
         fresh_fields = dict(fresh.__dict__)
         fresh_extra = dict(fresh.__pydantic_extra__ or {})
@@ -638,12 +643,13 @@ class CIMRepository:
         values: dict[str, Any],
         rdf_types: list[str],
         *,
+        terms: dict[str, tuple[Term, ...]] | None = None,
         field_predicates: dict[str, set[str]] | None = None,
         reverse_fields: set[str] | None = None,
         group: tuple[str, ...] | None = None,
     ) -> None:
         """Build, validate and cache the object for one resource's field values."""
-        obj = self._build_instance(uri, values, rdf_types)
+        obj = self._build_instance(uri, values, rdf_types, terms)
         self._cache(obj)
         self._expiry.stamp(
             obj,
@@ -653,9 +659,17 @@ class CIMRepository:
         )
 
     def _build_instance(
-        self, uri: str, values: dict[str, Any], rdf_types: list[str]
+        self,
+        uri: str,
+        values: dict[str, Any],
+        rdf_types: list[str],
+        terms: dict[str, tuple[Term, ...]] | None = None,
     ) -> DynamicCIMObject:
-        """Build and validate the object for one resource's field values, uncached."""
+        """Build and validate the object for one resource's field values, uncached.
+
+        ``terms`` are the RDF terms the store holds for it, by predicate: what
+        an edit has to remove, which the coerced field values cannot say.
+        """
         rdf_type = self._ontology.resolve_rdf_type(rdf_types)
         class_name = local_name(rdf_type) if rdf_type else "DynamicCIMObject"
 
@@ -688,6 +702,7 @@ class CIMRepository:
         obj._repo = self
         obj._uri = uri
         obj._rdf_type = rdf_type
+        obj._terms = dict(terms or {})
         logger.trace("Materialized {} as {}", uri, class_name)
         return obj
 
@@ -964,6 +979,8 @@ class CIMRepository:
                 self._write_triples(triples)
             else:
                 self._remove_triples(triples)
+
+        self._refresh_terms(operations)
 
         # Created objects are in the store now, so from here on they age like
         # anything loaded from it.
@@ -1250,18 +1267,64 @@ class CIMRepository:
             return value.uri
         return value
 
-    @staticmethod
-    def _untyped_form(value: Any) -> str | None:
-        """Return the plain-literal spelling of a coerced value, if it has one.
+    def _term_for(
+        self, value: Any, predicate: str, existing: Term | None = None
+    ) -> Any:
+        """The RDF term that stores `value` under `predicate`.
 
-        Strings and references already are their own plain form, so they have
-        no distinct spelling to remove.
+        A reference is written as an IRI. Anything else is spelled by
+        :func:`lazycim._rdf.encode` from what the store held, the ontology's
+        range for the field, and whether the ontology calls it an attribute.
         """
-        if isinstance(value, (str, DynamicCIMObject, LazyObject)):
-            return None
-        if isinstance(value, bool):
-            return "true" if value else "false"
-        return str(value)
+        if isinstance(value, (DynamicCIMObject, LazyObject)):
+            return URIRef(value.uri)
+        return encode(
+            value,
+            existing,
+            self._ontology.declared_range(predicate),
+            self._ontology.is_attribute(predicate),
+        )
+
+    @staticmethod
+    def _stored_terms_of(stored: Sequence[Term], value: Any) -> list[Term]:
+        """The stored terms that read as `value`."""
+        if isinstance(value, (DynamicCIMObject, LazyObject)):
+            return [t for t in stored if t.is_reference and t.value == value.uri]
+
+        def reads_as(term: Term) -> bool:
+            if term.is_reference:
+                return term.value == value
+            decoded = decode(term)
+            # True == 1 in Python, but they are different stored values.
+            return decoded == value and isinstance(decoded, bool) == isinstance(
+                value, bool
+            )
+
+        return [t for t in stored if reads_as(t)]
+
+    def _refresh_terms(self, operations: list[tuple[str, tuple]]) -> None:
+        """Bring each object's `_terms` in line with what a commit just wrote.
+
+        Removals that name no subject, predicate or object (deleting a whole
+        resource) are skipped: the object they concern is gone.
+        """
+        for kind, (subject, predicate, value) in operations:
+            obj = self.object_cache.get(subject) if subject else None
+            if obj is None or predicate is None or predicate == RDF_TYPE:
+                continue
+            if value is None:
+                continue
+            term = Term.from_rdflib(to_term(value))
+            current = obj._terms.get(predicate, ())
+            if kind == "add":
+                if term not in current:
+                    obj._terms[predicate] = (*current, term)
+                continue
+            remaining = tuple(t for t in current if t != term)
+            if remaining:
+                obj._terms[predicate] = remaining
+            else:
+                obj._terms.pop(predicate, None)
 
     def _created_operations(
         self, uri: str, obj: DynamicCIMObject
@@ -1295,7 +1358,9 @@ class CIMRepository:
                 # guard every unset collection would be written to the graph as
                 # the literal "<LazyList count=0>".
                 continue
-            operations.append(("add", (uri, predicate, self._triple_value(value))))
+            operations.append(
+                ("add", (uri, predicate, self._term_for(value, predicate)))
+            )
 
         self._cache(obj)
         return operations
@@ -1314,20 +1379,33 @@ class CIMRepository:
             return []
         _field_type, predicate = ontology[field_name]
 
+        # What the object holds is the coerced Python value, while the store
+        # holds a term -- "0.050"^^xsd:double, or a plain "true" -- that never
+        # matches it. Remove the terms that were read, exactly; only when the
+        # object was not read from the store is there nothing to go by.
+        stored = obj._terms.get(predicate, ())
+        removed = (
+            self._stored_terms_of(stored, old_value) if old_value is not None else []
+        )
+
         operations: list[tuple[str, tuple]] = []
-        if old_value is not None:
+        for term in removed:
+            operations.append(("remove", (uri, predicate, term.to_rdflib())))
+        if old_value is not None and not removed:
             operations.append(
                 ("remove", (uri, predicate, self._triple_value(old_value)))
             )
-            # What the object holds is the coerced Python value, while the store
-            # may hold the untyped literal CIM/XML was parsed into ("true", not
-            # True), and the two never match as terms. Remove that form too, but
-            # still only this value: another value of the predicate is not ours.
-            untyped = self._untyped_form(old_value)
-            if untyped is not None:
-                operations.append(("remove", (uri, predicate, untyped)))
+            # Still only this value: another value of the predicate is not ours.
+            if not isinstance(old_value, (str, DynamicCIMObject, LazyObject)):
+                operations.append(("remove", (uri, predicate, lexical_form(old_value))))
         if new_value is not None:
-            operations.append(("add", (uri, predicate, self._triple_value(new_value))))
+            existing = removed[0] if removed else (stored[0] if stored else None)
+            operations.append(
+                (
+                    "add",
+                    (uri, predicate, self._term_for(new_value, predicate, existing)),
+                )
+            )
         return operations
 
     def _deletion_operations(self, obj: DynamicCIMObject) -> list[tuple[str, tuple]]:
@@ -1339,7 +1417,9 @@ class CIMRepository:
     # Query wrapper
     # ======================================================
 
-    def _query(self, sparql: str, *, kind: str = "other") -> list[dict[str, str]]:
+    def _query(
+        self, sparql: str, *, kind: str = "other", terms: bool = False
+    ) -> list[dict[str, Any]]:
         """Execute a SPARQL query and normalize result bindings into a list of string dicts.
 
         Parameters
@@ -1357,14 +1437,21 @@ class CIMRepository:
 
         if isinstance(result, list):
             rows = result
+            if terms:
+                rows = [
+                    {key: Term.from_binding(value) for key, value in row.items()}
+                    for row in result
+                ]
         else:
             bindings = result.get("results", {}).get("bindings", [])
             rows = []
 
             for row in bindings:
-                normalized: dict[str, str] = {}
+                normalized: dict[str, Any] = {}
                 for key, value in row.items():
-                    if isinstance(value, dict) and "value" in value:
+                    if terms:
+                        normalized[key] = Term.from_binding(value)
+                    elif isinstance(value, dict) and "value" in value:
                         normalized[key] = value["value"]
                     else:
                         normalized[key] = str(value)
@@ -1449,7 +1536,7 @@ class CIMRepository:
 
     def _fetch_instance_rows(
         self, uris: Sequence[str], *, kind: str = "instance"
-    ) -> tuple[dict[str, list[dict[str, str]]], dict[str, list[dict[str, str]]]]:
+    ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, str]]]]:
         """Fetch the forward and reverse triples of every URI, in chunks.
 
         Two queries per chunk regardless of how many resources it holds, which
@@ -1457,7 +1544,7 @@ class CIMRepository:
         instead of 3N. `kind` is ``"refresh"`` when every URI is already
         cached and only being reloaded.
         """
-        forward: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
+        forward: dict[str, list[dict[str, Any]]] = {uri: [] for uri in uris}
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
 
         for start in range(0, len(uris), self.batch_size):
@@ -1474,10 +1561,15 @@ class CIMRepository:
                 }}
                 """,
                 kind=kind,
+                terms=True,
             ):
-                subject = row.get("s")
+                subject = row["s"].value if "s" in row else None
                 if subject in forward:
-                    forward[subject].append(row)
+                    # The subject and predicate are always IRIs; only the
+                    # object keeps the term it was stored as.
+                    forward[subject].append(
+                        {"s": subject, "p": row["p"].value, "o": row["o"]}
+                    )
 
             try:
                 reverse_rows = self._query(
@@ -1506,13 +1598,13 @@ class CIMRepository:
     def _group_instance_rows(
         self,
         uri: str,
-        forward_rows: list[dict[str, str]],
+        forward_rows: list[dict[str, Any]],
         reverse_rows: list[dict[str, str]],
         *,
         field_predicates: dict[str, set[str]] | None = None,
         reverse_fields: set[str] | None = None,
-    ) -> tuple[dict[str, Any], list[str]]:
-        """Turn one resource's rows into field values plus its rdf:type candidates.
+    ) -> tuple[dict[str, Any], list[str], dict[str, tuple[Term, ...]]]:
+        """Turn one resource's rows into field values, rdf:type candidates and terms.
 
         The decisions are made by the pure functions in `lazycim._rows`; this
         only wraps the references they find in lazy proxies.
@@ -1541,4 +1633,4 @@ class CIMRepository:
                     field_predicates[name] = reverse_predicates[name]
                 if reverse_fields is not None:
                     reverse_fields.add(name)
-        return values, forward.rdf_types
+        return values, forward.rdf_types, forward.terms

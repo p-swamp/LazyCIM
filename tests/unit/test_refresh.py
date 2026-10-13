@@ -7,7 +7,7 @@ tested in ``test_cache_expiry.py``.
 """
 
 import pytest
-from rdflib import URIRef
+from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository, L, ObjectDeletedError
 from lazycim.lazy import LazyList, LazyObject
@@ -265,6 +265,35 @@ def test_a_rebased_edit_commits_against_the_value_the_store_now_holds(repo, stor
         store.graph.objects(URIRef(LINE_URI), URIRef(f"{CIM}IdentifiedObject.name"))
     )
     assert {str(name) for name in names} == {"EDITED"}
+
+
+def respell(store: RecordingRDFStore, uri: str, predicate: str, lexical: str) -> None:
+    """Store a value as a plain literal another writer spelled its own way."""
+    store.graph.set((URIRef(uri), URIRef(predicate), Literal(lexical)))
+
+
+def test_an_edit_after_a_refresh_removes_the_term_the_refresh_read(repo, store):
+    line = repo.from_uri(LINE_URI)
+    respell(store, LINE_URI, f"{CIM}Conductor.r", "0.070")
+
+    repo.refresh(line)
+    line.r = 0.09
+    repo.commit()
+
+    values = store.graph.objects(URIRef(LINE_URI), URIRef(f"{CIM}Conductor.r"))
+    assert [str(value) for value in values] == ["0.09"]
+
+
+def test_a_rebased_edit_removes_the_term_the_refresh_read(repo, store):
+    line = repo.from_uri(LINE_URI)
+    line.r = 0.09
+    respell(store, LINE_URI, f"{CIM}Conductor.r", "0.070")
+
+    repo.refresh(line)
+    repo.commit()
+
+    values = store.graph.objects(URIRef(LINE_URI), URIRef(f"{CIM}Conductor.r"))
+    assert [str(value) for value in values] == ["0.09"]
 
 
 def test_an_edit_the_store_already_holds_is_no_longer_pending(repo, store):

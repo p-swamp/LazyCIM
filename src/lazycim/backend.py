@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, ClassVar, Literal, Protocol, TypedDict
+from typing import TYPE_CHECKING, ClassVar, Literal, NotRequired, Protocol, TypedDict
 
 from lazycim.config import (
     EnvSetting,
@@ -14,9 +14,18 @@ if TYPE_CHECKING:
     from cimgraph.databases import SPARQLEndpointConnection
 
 
-class SparqlValue(TypedDict):
-    type: Literal["uri", "literal", "bnode"]
-    value: str
+#: One bound term in a SPARQL-JSON result. A literal may carry its ``datatype``
+#: and, when language-tagged, ``xml:lang``; neither is present on a plain one.
+#: Functional syntax, because ``xml:lang`` is not an identifier.
+SparqlValue = TypedDict(
+    "SparqlValue",
+    {
+        "type": Literal["uri", "literal", "bnode"],
+        "value": str,
+        "datatype": NotRequired[str],
+        "xml:lang": NotRequired[str],
+    },
+)
 
 
 Binding = dict[str, SparqlValue]
