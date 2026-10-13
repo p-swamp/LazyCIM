@@ -55,7 +55,7 @@ from lazycim.namespaces import NamespaceView
 from lazycim.probe import ChangeToken, probe_query
 from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
-from lazycim.sparql import values_block
+from lazycim.sparql import values_block, with_dataset
 from lazycim.stats import QueryStats
 
 if TYPE_CHECKING:
@@ -1602,6 +1602,15 @@ class CIMRepository:
     # Query wrapper
     # ======================================================
 
+    def _dataset_clause(self, kind: str) -> str:
+        """The dataset clause (``FROM <g>``…) for a query of `kind`, or ``""``.
+
+        Every query passes through here, so this is the one place that decides
+        which graphs a query reads. With nothing configured the store's default
+        graph is read, as it always was.
+        """
+        return ""
+
     def _query(
         self, sparql: str, *, kind: str = "other", terms: bool = False
     ) -> list[dict[str, Any]]:
@@ -1616,6 +1625,7 @@ class CIMRepository:
             with a default so existing call sites keep working; see
             :data:`lazycim.stats.QUERY_KINDS`.
         """
+        sparql = with_dataset(sparql, self._dataset_clause(kind))
         logger.trace("Executing {} query:\n{}", kind, sparql)
         started = perf_counter()
         result = self.db.execute(sparql)
