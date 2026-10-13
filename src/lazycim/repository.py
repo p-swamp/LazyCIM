@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import groupby
 from operator import itemgetter
@@ -16,7 +16,8 @@ from loguru import logger
 from rdflib import URIRef
 
 from lazycim._catalog import PredicateCatalog
-from lazycim._names import local_name
+from lazycim._names import local_name, property_name
+from lazycim._namespaces import NamespaceRegistry
 from lazycim._ontology import Ontology
 from lazycim._rdf import Term, decode, encode, lexical_form, to_term
 from lazycim._rows import (
@@ -30,6 +31,7 @@ from lazycim.changes import ChangeStatus
 from lazycim.constants import (
     DEFAULT_BATCH_SIZE,
     RDF_TYPE,
+    XSD_TYPE_MAP,
 )
 from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
 from lazycim.export import (
@@ -49,10 +51,11 @@ from lazycim.lazy import (
     _RepoBoundClasses,
 )
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
+from lazycim.namespaces import NamespaceView
 from lazycim.probe import ChangeToken, probe_query
 from lazycim.query import CIMQuery
 from lazycim.sparql import literal as sparql_literal
-from lazycim.sparql import values_block
+from lazycim.sparql import values_block, with_dataset
 from lazycim.stats import QueryStats
 
 if TYPE_CHECKING:
@@ -88,6 +91,33 @@ class CIMRepository:
     clock : Callable[[], float]
         Where expiry reads the time, in seconds; :func:`time.monotonic` unless
         a test drives time by hand.
+    namespaces : Mapping[str, str] | None
+        ``{prefix: namespace IRI}`` for namespaces to know by name, such as
+        ``{"cim": CIM, "eu": EU}``. Prefixes are labels: prefer naming them
+        here on a store that holds several CIM versions, where the labels a
+        store binds depend on load order.
+    search_order : Sequence[str] | None
+        Prefixes (or namespace IRIs), most preferred first. Used to settle a
+        short name that more than one namespace declares.
+    namespace_mode : {"auto", "explicit"}
+        Where namespaces come from. ``"auto"`` (the default) combines
+        `namespaces` with those the store's RDFS declares and its backend
+        binds, an explicit prefix winning a clash. ``"explicit"`` uses only
+        `namespaces` and `default_namespace`, and reads nothing from the store.
+    ambiguity : {"warn", "order", "strict"}
+        What a short name declared in several namespaces does. ``"warn"`` (the
+        default) uses the first in `search_order`, else the `default_namespace`
+        one, and warns with :class:`~lazycim.namespaces.AmbiguousNameWarning`.
+        ``"order"`` does the same silently. ``"strict"`` raises
+        :class:`~lazycim.namespaces.AmbiguousNameError`. A qualified name such
+        as ``eu:BoundaryPoint`` is never ambiguous.
+    namespace_aliases : {"apply", "suggest", "off"}
+        What to do with two namespace IRIs found to name the same things.
+
+    Raises
+    ------
+    ValueError
+        For `batch_size` below 1, or a namespace option outside its choices.
     """
 
     def __init__(
@@ -98,6 +128,11 @@ class CIMRepository:
         *,
         cache_policy: CachePolicy | None = None,
         clock: Clock = monotonic,
+        namespaces: Mapping[str, str] | None = None,
+        search_order: Sequence[str] | None = None,
+        namespace_mode: str = "auto",
+        ambiguity: str = "warn",
+        namespace_aliases: str = "apply",
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
@@ -114,6 +149,16 @@ class CIMRepository:
         self.object_cache: dict[str, DynamicCIMObject] = {}
         self._predicates = PredicateCatalog(self._query)
         self.default_namespace = self._normalize_namespace(default_namespace)
+        self._registry = NamespaceRegistry(
+            self._query,
+            cim_db,
+            namespaces=namespaces,
+            default_namespace=self.default_namespace,
+            search_order=search_order,
+            mode=namespace_mode,
+            ambiguity=ambiguity,
+            aliases=namespace_aliases,
+        )
         # Only ever read for its truth, so False and None are the same here.
         self._namespace_warning_emitted = False  # pragma: no mutate
         self._empty_collection_cache: dict[tuple[str, str], str | None] = {}
@@ -141,6 +186,21 @@ class CIMRepository:
                 f"cache_policy must be a CachePolicy, got {type(policy).__name__}"
             )
         self._expiry.policy = policy
+
+    @property
+    def namespaces(self) -> NamespaceView:
+        """The namespaces this repository knows, as a read-only mapping.
+
+        Reading it runs namespace discovery if nothing has yet: one query on a
+        store that declares an ontology.
+
+        Examples
+        --------
+        >>> from lazycim.demo import load_toy
+        >>> "cim" in load_toy().namespaces
+        True
+        """
+        return self._registry.view()
 
     @property
     def schema_cache(self) -> dict[str, dict[str, type]]:
@@ -179,6 +239,7 @@ class CIMRepository:
         """
         if ontology:
             self._ontology.clear()
+            self._registry.invalidate()
             self._empty_collection_cache.clear()
             self._predicates.clear()
             self._extensions.clear_cache()
@@ -681,21 +742,28 @@ class CIMRepository:
         ontology_field_names = frozenset(schema)
         if ontology_field_names - {"mRID"}:
             self._warn_if_no_namespace(class_name)
+        self._keep_strings(values, terms or {})
         for field_name, value in values.items():
             if field_name not in schema:
                 schema[field_name] = self._infer_python_type(value)
 
         model_cls = self.models.get_or_create(
-            class_name, schema, ontology_field_names=ontology_field_names
+            class_name,
+            schema,
+            ontology_field_names=ontology_field_names,
+            class_iri=rdf_type,
         )
         # The fields are the class's own, in its own namespace: a Network Code
         # object is not described by the default one.
-        if self.default_namespace and rdf_type:
+        # Without a default namespace an ontology that says nothing leaves the
+        # model unrestricted: a store without RDFS is still editable.
+        if (
+            rdf_type
+            and self._can_stamp()
+            and (self.default_namespace or ontology_field_names - {"mRID"})
+        ):
             self.models.stamp_ontology_fields(
-                class_name,
-                self._ontology.ontology_schema(
-                    class_name, self._namespace_of(rdf_type, class_name)
-                ),
+                class_name, ontology_field_names, class_iri=rdf_type
             )
 
         obj = model_cls.model_validate(values)
@@ -706,11 +774,71 @@ class CIMRepository:
         logger.trace("Materialized {} as {}", uri, class_name)
         return obj
 
-    def _namespace_of(self, rdf_type: str | None, class_name: str) -> str | None:
-        """The namespace ``rdf_type`` names ``class_name`` in; else the default."""
-        if rdf_type and rdf_type.endswith(class_name):
-            return rdf_type[: -len(class_name)]
-        return self.default_namespace
+    def _keep_strings(
+        self, values: dict[str, Any], terms: dict[str, tuple[Term, ...]]
+    ) -> None:
+        """Undo, in `values`, the reading of a string as a number.
+
+        A plain literal carries no datatype, so reading it takes a guess from
+        its look: ``"007"`` is a number. Where the ontology says the field's
+        range is ``xsd:string`` the guess is wrong, and the stored text is the
+        value. The range is the one read with the class's own ontology, so this
+        costs no query.
+        """
+        for predicate, stored in terms.items():
+            if XSD_TYPE_MAP.get(self._ontology.declared_range(predicate)) is not str:
+                continue
+            name = property_name(predicate)
+            guessed = values.get(name)
+            if not isinstance(guessed, (bool, int, float)):
+                continue
+            for term in stored:
+                if (
+                    not term.is_reference
+                    and term.datatype is None
+                    and not term.lang
+                    and type(guessed) is type(decode(term))
+                    and decode(term) == guessed
+                ):
+                    values[name] = term.value
+                    break
+
+    def _class_iri_for(self, reference: str | None) -> str | None:
+        """The IRI of the class a reference names, or None when there is none.
+
+        A full IRI and a qualified ``eu:BoundaryPoint`` name their class. A
+        local name is settled by the namespace registry among the namespaces
+        that declare a class of that name, with the default namespace as the
+        pick when it is one of them (and, as before namespaces were tracked,
+        when none of them is).
+
+        Raises
+        ------
+        KeyError
+            For a qualified name with a prefix no namespace has.
+        AmbiguousNameError
+            When several namespaces declare it and ``ambiguity="strict"``.
+        """
+        if not reference:
+            return None
+        qualified = self._registry.expand(reference)
+        if qualified is not None:
+            return qualified
+        legacy = (
+            f"{self.default_namespace}{reference}" if self.default_namespace else None
+        )
+        candidates = self._registry.classes_named(reference)
+        if not candidates:
+            return legacy
+        return self._registry.choose(reference, candidates, legacy_pick=legacy)
+
+    def _can_stamp(self) -> bool:
+        """Whether an object of a known type is stamped with its ontology fields.
+
+        Always, unless the repository knows no namespace at all: no default and
+        none named, in a mode that will not discover any.
+        """
+        return bool(self.default_namespace) or not self._registry.is_empty()
 
     def _warn_if_no_namespace(self, class_name: str) -> None:
         """Warn, once, that the ontology was found but cannot be stamped.
@@ -718,7 +846,7 @@ class CIMRepository:
         Without a namespace there is nothing to stamp `_ontology_fields` with,
         and debug_object()'s UNKNOWN provenance would be a silent surprise.
         """
-        if self.default_namespace or self._namespace_warning_emitted:
+        if self._can_stamp() or self._namespace_warning_emitted:
             return
         self._namespace_warning_emitted = True
         warnings.warn(
@@ -796,11 +924,14 @@ class CIMRepository:
         """Create a lazy query rooted in all instances of a CIM class."""
         if not isinstance(cim_class, CIMClass):
             raise TypeError("query() expects a CIM class token from L.")
+        explicit = self._normalize_namespace(namespace)
         return CIMQuery(
             self,
             root_class=cim_class.class_name,
-            root_namespace=self._normalize_namespace(namespace)
-            or self.default_namespace,
+            root_namespace=explicit or self.default_namespace,
+            # Only with a default namespace to start from: without one the
+            # class is matched in any namespace, as before.
+            _root_inferred=not explicit and self.default_namespace is not None,
         )
 
     # ======================================================
@@ -973,12 +1104,11 @@ class CIMRepository:
         for obj in list(self._deleted.values()):
             operations.extend(self._deletion_operations(obj))
 
-        for kind, run in groupby(operations, key=itemgetter(0)):
-            triples = [operation for _kind, operation in run]
-            if kind == "add":
-                self._write_triples(triples)
-            else:
-                self._remove_triples(triples)
+        runs = [
+            (kind, [operation for _kind, operation in run])
+            for kind, run in groupby(operations, key=itemgetter(0))
+        ]
+        self._apply_runs(runs)
 
         self._refresh_terms(operations)
 
@@ -990,6 +1120,28 @@ class CIMRepository:
         self._created.clear()
         self._modified.clear()
         self._deleted.clear()
+
+    def _apply_runs(self, runs: list[tuple[str, list[tuple]]]) -> None:
+        """Send a commit's runs of additions and removals, in order.
+
+        A backend with ``apply`` takes them all at once, as one request;
+        any other gets one call per run.
+        """
+        apply = getattr(self.db, "apply", None)
+        if apply is None:
+            for kind, triples in runs:
+                if kind == "add":
+                    self._write_triples(triples)
+                else:
+                    self._remove_triples(triples)
+            return
+        if not any(triples for _kind, triples in runs):
+            return
+        apply(runs)
+        self.stats.record_write(
+            written=sum(len(t) for kind, t in runs if kind == "add"),
+            removed=sum(len(t) for kind, t in runs if kind != "add"),
+        )
 
     def _write_triples(self, triples: list[tuple]) -> None:
         """Send additions to the backend, in one call when it supports it."""
@@ -1114,25 +1266,25 @@ class CIMRepository:
         self, class_name: str, namespace: str | None, fields: dict[str, Any]
     ) -> DynamicCIMObject:
         """Build, validate, and track a new ontology-driven object (used by `repo.L`)."""
-        resolved_namespace = (
-            self._normalize_namespace(namespace) or self.default_namespace
-        )
-        if resolved_namespace is None:
+        class_iri = self._creation_class(class_name, namespace)
+        if class_iri is None:
             raise ValueError(
                 "No namespace provided and repository has no default_namespace."
             )
 
-        ontology = self._ontology.ontology_schema(class_name, resolved_namespace)
+        ontology = self._ontology.ontology_schema_for(class_iri)
         # The ontology schema always declares mRID, so it is never unknown.
         unknown_fields = set(fields) - set(ontology)
         if unknown_fields:
             raise TypeError(
-                f"{class_name} has no ontology field(s): {', '.join(sorted(unknown_fields))}"
+                f"{local_name(class_iri)} has no ontology field(s): "
+                f"{', '.join(sorted(unknown_fields))}"
             )
 
         model_cls = self.models.get_or_create_ontology_only(
-            class_name,
+            local_name(class_iri),
             {name: field_type for name, (field_type, _predicate) in ontology.items()},
+            class_iri=class_iri,
         )
 
         mrid = fields.pop("mRID", None) or str(uuid4())
@@ -1143,11 +1295,24 @@ class CIMRepository:
         obj._uri = uri
         # Remembered so commit types it in the namespace it was created in --
         # a Network Code class need not live in the default one.
-        obj._rdf_type = f"{resolved_namespace}{class_name}"
+        obj._rdf_type = class_iri
 
         self._created[uri] = obj
         self._cache(obj)
         return obj
+
+    def _creation_class(self, class_name: str, namespace: str | None) -> str | None:
+        """The class a new object is made of: an explicit namespace wins.
+
+        A namespace given as an IRI or as a registered prefix is used as it is.
+        Without one the name is settled like any other, among the namespaces
+        that declare a class of that name, the default namespace being the
+        pick when it is one of them.
+        """
+        if namespace:
+            resolved = self._registry.namespace_for(namespace)
+            return f"{resolved or self._normalize_namespace(namespace)}{class_name}"
+        return self._class_iri_for(class_name)
 
     def _resolve_child_predicate(
         self,
@@ -1156,28 +1321,44 @@ class CIMRepository:
         owner: DynamicCIMObject,
         owner_class: str | None = None,
     ) -> str:
-        """Resolve which ontology field on `child_class` points back to `owner`."""
-        namespace = self.default_namespace
-        if namespace is None:
-            raise ValueError(
-                "Repository has no default_namespace to resolve relationships."
-            )
+        """Resolve which ontology field on `child_class` points back to `owner`.
 
-        ontology = self._ontology.ontology_schema(child_class, namespace)
-        owner_type = f"{namespace}{owner_class or type(owner).__name__}"
+        Classes are named by local name or by IRI; the owner's own type is used
+        when `owner_class` is not given.
+        """
+        unresolvable = ValueError(
+            "Repository has no default_namespace to resolve relationships."
+        )
+        if self._namespaces_unknown():
+            raise unresolvable
+        child_iri = self._class_iri_for(child_class)
+        owner_iri = (
+            self._class_iri_for(owner_class)
+            if owner_class
+            else owner._type_iri() or self._class_iri_for(type(owner).__name__)
+        )
+        if child_iri is None or owner_iri is None:
+            raise unresolvable
+
+        ontology = self._ontology.ontology_schema_for(child_iri)
         candidates = [
             name
             for name, (_field_type, predicate) in ontology.items()
             if self._ontology.range_matches(
-                self._ontology.range_of(predicate), owner_type
+                self._ontology.range_of(predicate), owner_iri
             )
         ]
         if len(candidates) != 1:
             raise ValueError(
-                f"Cannot resolve a unique relationship field on {child_class} for "
+                "Cannot resolve a unique relationship field on "
+                f"{local_name(child_iri)} for "
                 f"'{field_name}' (found {len(candidates)} candidate(s))."
             )
         return candidates[0]
+
+    def _namespaces_unknown(self) -> bool:
+        """Whether the repository has no namespace to resolve a relationship in."""
+        return self.default_namespace is None and self._registry.is_empty()
 
     def _resolve_empty_collection(
         self,
@@ -1191,45 +1372,64 @@ class CIMRepository:
         attribute that reads as None, so it runs constantly. Only the
         *resolution* is cached, never the returned list: each caller gets its
         own, bound to its own owner.
+
+        `class_name` is the object's class: its IRI where known (which tells
+        two classes of one local name apart), else a local name.
         """
-        namespace = self.default_namespace
-        if namespace is None:
+        if self._namespaces_unknown():
+            return None
+        class_iri = self._class_iri_for(class_name)
+        if class_iri is None:
             return None
 
         capitalized = field_name[:1].upper() + field_name[1:]
-        cache_key = (class_name, capitalized)
+        cache_key = (class_iri, capitalized)
 
         if cache_key in self._empty_collection_cache:
             resolved = self._empty_collection_cache[cache_key]
         else:
-            resolved = self._resolve_collection_predicate(
-                class_name, capitalized, namespace
-            )
+            resolved = self._resolve_collection_predicate(class_iri, capitalized)
             self._empty_collection_cache[cache_key] = resolved
 
         if resolved is None:
             return None
 
         return LazyList(
-            self, [], owner_uri=uri, field_name=capitalized, owner_class=class_name
+            self, [], owner_uri=uri, field_name=capitalized, owner_class=class_iri
         )
 
     def _resolve_collection_predicate(
-        self, class_name: str, capitalized: str, namespace: str
+        self, class_iri: str, capitalized: str
     ) -> str | None:
-        """Find the predicate on the owning class that ranges over `class_name`."""
-        owner_class_name = LazyGraphClasses._singular(capitalized)
-        owner_schema = self._ontology.ontology_schema(owner_class_name, namespace)
-        target_rdf_type = f"{namespace}{class_name}"
+        """Find the predicate on the owning class that ranges over `class_iri`.
 
-        for _field_type, predicate in owner_schema.values():
-            if predicate == f"{namespace}IdentifiedObject.mRID":
-                continue
-            if self._ontology.range_matches(
-                self._ontology.range_of(predicate), target_rdf_type
-            ):
-                return predicate
-        return None
+        The class owning the predicate is named by the collection
+        (``BoundaryPoints`` is held by a ``BoundaryPoint``). Several namespaces
+        may declare a class of that name; of those that really have a predicate
+        ranging over `class_iri`, the registry picks one.
+        """
+        owner_name = LazyGraphClasses._singular(capitalized)
+        legacy = (
+            f"{self.default_namespace}{owner_name}" if self.default_namespace else None
+        )
+        owners = self._registry.classes_named(owner_name) or (
+            [legacy] if legacy else []
+        )
+
+        predicates: dict[str, str] = {}
+        for owner_iri in owners:
+            for _field_type, predicate in self._ontology.ontology_schema_for(
+                owner_iri
+            ).values():
+                if property_name(predicate) == "mRID":
+                    continue
+                if self._ontology.range_matches(
+                    self._ontology.range_of(predicate), class_iri
+                ):
+                    predicates[owner_iri] = predicate
+                    break
+        chosen = self._registry.choose(owner_name, list(predicates), legacy_pick=legacy)
+        return predicates.get(chosen) if chosen else None
 
     def _record_modification(
         self, obj: DynamicCIMObject, name: str, old_value: Any, new_value: Any
@@ -1286,15 +1486,17 @@ class CIMRepository:
         )
 
     @staticmethod
-    def _stored_terms_of(stored: Sequence[Term], value: Any) -> list[Term]:
-        """The stored terms that read as `value`."""
+    def _stored_terms_of(
+        stored: Sequence[Term], value: Any, range_uri: str | None = None
+    ) -> list[Term]:
+        """The stored terms that read as `value`, given the range of their predicate."""
         if isinstance(value, (DynamicCIMObject, LazyObject)):
             return [t for t in stored if t.is_reference and t.value == value.uri]
 
         def reads_as(term: Term) -> bool:
             if term.is_reference:
                 return term.value == value
-            decoded = decode(term)
+            decoded = decode(term, range_uri)
             # True == 1 in Python, but they are different stored values.
             return decoded == value and isinstance(decoded, bool) == isinstance(
                 value, bool
@@ -1330,10 +1532,8 @@ class CIMRepository:
         self, uri: str, obj: DynamicCIMObject
     ) -> list[tuple[str, tuple]]:
         """Return the additions that persist a newly created object."""
-        class_name = type(obj).__name__
-        rdf_type = obj._rdf_type or f"{self.default_namespace}{class_name}"
-        namespace = rdf_type[: -len(class_name)]
-        ontology = self._ontology.ontology_schema(class_name, namespace)
+        rdf_type = obj._type_iri() or f"{self.default_namespace}{type(obj).__name__}"
+        ontology = self._ontology.ontology_schema_for(rdf_type)
 
         operations: list[tuple[str, tuple]] = [("add", (uri, RDF_TYPE, rdf_type))]
         obj._rdf_type = rdf_type
@@ -1341,9 +1541,9 @@ class CIMRepository:
         # but only an IdentifiedObject has one to state. A PositionPoint or a
         # CurveData stating one would carry an attribute its profile lacks.
         # Matched by local name: a Network Code class in nc: inherits the
-        # IdentifiedObject of the cim namespace.
+        # IdentifiedObject of the cim namespace, whatever its namespace ends in.
         identified = any(
-            ancestor.rsplit("#", 1)[-1] == "IdentifiedObject"
+            local_name(ancestor) == "IdentifiedObject"
             for ancestor in self._ontology.chain(rdf_type)
         )
         for field_name, (_field_type, predicate) in ontology.items():
@@ -1370,11 +1570,12 @@ class CIMRepository:
     ) -> list[tuple[str, tuple]]:
         """Return the removal and addition that replace one field value."""
         obj = self.object_cache.get(uri)
-        if obj is None or self.default_namespace is None:
+        if obj is None or self._namespaces_unknown():
             return []
-        class_name = type(obj).__name__
-        namespace = self._namespace_of(obj._rdf_type, class_name)
-        ontology = self._ontology.ontology_schema(class_name, namespace)
+        rdf_type = obj._type_iri() or self._class_iri_for(type(obj).__name__)
+        if rdf_type is None:
+            return []
+        ontology = self._ontology.ontology_schema_for(rdf_type)
         if field_name not in ontology:
             return []
         _field_type, predicate = ontology[field_name]
@@ -1385,7 +1586,11 @@ class CIMRepository:
         # object was not read from the store is there nothing to go by.
         stored = obj._terms.get(predicate, ())
         removed = (
-            self._stored_terms_of(stored, old_value) if old_value is not None else []
+            self._stored_terms_of(
+                stored, old_value, self._ontology.declared_range(predicate)
+            )
+            if old_value is not None
+            else []
         )
 
         operations: list[tuple[str, tuple]] = []
@@ -1417,6 +1622,15 @@ class CIMRepository:
     # Query wrapper
     # ======================================================
 
+    def _dataset_clause(self, kind: str) -> str:
+        """The dataset clause (``FROM <g>``…) for a query of `kind`, or ``""``.
+
+        Every query passes through here, so this is the one place that decides
+        which graphs a query reads. With nothing configured the store's default
+        graph is read, as it always was.
+        """
+        return ""
+
     def _query(
         self, sparql: str, *, kind: str = "other", terms: bool = False
     ) -> list[dict[str, Any]]:
@@ -1431,6 +1645,7 @@ class CIMRepository:
             with a default so existing call sites keep working; see
             :data:`lazycim.stats.QUERY_KINDS`.
         """
+        sparql = with_dataset(sparql, self._dataset_clause(kind))
         logger.trace("Executing {} query:\n{}", kind, sparql)
         started = perf_counter()
         result = self.db.execute(sparql)

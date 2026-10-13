@@ -501,3 +501,64 @@ def test_remove_triples_sends_nothing_when_there_is_nothing_to_remove(
 )
 def test_to_sparql_term_is_the_shared_rendering(value):
     assert GraphDBBackend._to_sparql_term(value) == to_sparql(value)
+
+
+# ======================================================
+# One request per change set
+# ======================================================
+
+
+def test_apply_sends_every_run_in_one_request_in_order(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.apply(
+        [
+            ("remove", [("http://grid/a", "http://grid/p", "old")]),
+            ("add", [("http://grid/a", "http://grid/p", "new")]),
+        ]
+    )
+
+    assert sent_updates(matcher) == [
+        (
+            'DELETE DATA { <http://grid/a> <http://grid/p> "old" . } ; '
+            'INSERT DATA { <http://grid/a> <http://grid/p> "new" . }'
+        )
+    ]
+
+
+def test_apply_keeps_wildcard_removals_in_the_same_request(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.apply(
+        [
+            ("add", [("http://grid/b", "http://grid/p", "kept")]),
+            ("remove", [("http://grid/a", None, None), (None, None, "http://grid/a")]),
+        ]
+    )
+
+    assert sent_updates(matcher) == [
+        (
+            'INSERT DATA { <http://grid/b> <http://grid/p> "kept" . } ; '
+            "DELETE { ?s ?p ?o } WHERE { VALUES ?s { <http://grid/a> } ?s ?p ?o . } ; "
+            "DELETE { ?s ?p ?o } WHERE { VALUES ?o { <http://grid/a> } ?s ?p ?o . }"
+        )
+    ]
+
+
+def test_apply_is_one_request_however_large(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.apply(
+        [("add", [(f"http://grid/{i}", "http://grid/p", i) for i in range(2500)])]
+    )
+
+    assert matcher.call_count == 1
+    assert sent_updates(matcher)[0].count(" . ") == 2500
+
+
+def test_apply_sends_nothing_when_there_is_nothing_to_change(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.apply([("add", []), ("remove", [])])
+
+    assert matcher.call_count == 0

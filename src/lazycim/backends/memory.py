@@ -157,6 +157,15 @@ class InMemoryGraphBackend(GraphBackendModel):
     # Writes
     # ------------------------------------------------------------------
 
+    def namespaces(self) -> dict[str, str]:
+        """The prefixes bound in the graph, as ``{prefix: namespace IRI}``.
+
+        Includes rdflib's own defaults (``xsd``, ``owl``, ...); the repository
+        keeps only the ones the model uses.
+        """
+        manager = self._graph.namespace_manager
+        return {prefix: str(uri) for prefix, uri in manager.namespaces()}
+
     def add_triple(self, subject: str, predicate: str, obj: object) -> None:
         """Add a single triple to the graph."""
         self._graph.add((URIRef(subject), URIRef(predicate), to_term(obj)))

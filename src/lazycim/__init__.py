@@ -18,6 +18,15 @@ from lazycim.expressions import F
 from lazycim.extensions import CollectionContext
 from lazycim.lazy import CIMClass, CIMField, LazyGraphClasses, LazyList, LazyObject
 from lazycim.models import DynamicCIMObject, DynamicModelFactory
+from lazycim.namespaces import (
+    AmbiguousNameError,
+    AmbiguousNameWarning,
+    NamespaceAlias,
+    NamespaceAliasWarning,
+    NamespaceInfo,
+    NamespaceView,
+    NamespaceWarning,
+)
 from lazycim.probe import ChangeToken
 from lazycim.query import CIMQuery
 from lazycim.repository import CIMRepository
@@ -95,6 +104,8 @@ __all__ = [
     "RDFS_SUBCLASS_OF",
     "RDF_TYPE",
     "XSD_TYPE_MAP",
+    "AmbiguousNameError",
+    "AmbiguousNameWarning",
     "CIMClass",
     "CIMField",
     "CIMQuery",
@@ -114,6 +125,11 @@ __all__ = [
     "LazyGraphClasses",
     "LazyList",
     "LazyObject",
+    "NamespaceAlias",
+    "NamespaceAliasWarning",
+    "NamespaceInfo",
+    "NamespaceView",
+    "NamespaceWarning",
     "ObjectDeletedError",
     "ProfileIndex",
     "SparqlJsonResult",

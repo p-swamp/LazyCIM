@@ -20,6 +20,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import XSD
 
 from lazycim import CIMRepository, F, L
+from lazycim._names import local_name
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import RDF_TYPE
@@ -339,28 +340,54 @@ def test_editing_an_nc_namespace_object_keeps_its_type(mixed):
 
 
 # ------------------------------------------------------
-# `_namespace_of`: the namespace an object's rdf:type names it in
+# The namespace an object's rdf:type names it in
 # ------------------------------------------------------
+#
+# Once `repo._namespace_of(rdf_type, class_name)`, which stripped the class name
+# off the type and fell back to the default namespace. The type itself is now
+# kept on the object and cut by the namespace registry.
 
 
 @pytest.mark.parametrize(
-    ("rdf_type", "class_name", "expected"),
+    ("rdf_type", "expected"),
     [
-        (f"{NC}Contingency", "Contingency", NC),
-        (f"{EU}BoundaryPoint", "BoundaryPoint", EU),
-        (f"{CU}Equipment", "Equipment", CU),
-        # No type known: the default namespace is the only thing left to say.
-        (None, "ACLineSegment", CIM),
-        # A type that does not end in the class name is not read as a namespace.
-        (f"{NC}Contingency", "Other", CIM),
+        (f"{NC}Contingency", NC),
+        (f"{EU}BoundaryPoint", EU),
+        (f"{CU}Equipment", CU),
     ],
 )
-def test_namespace_of_strips_the_class_name_from_the_type(
-    mixed, rdf_type, class_name, expected
+def test_the_namespace_of_a_type_is_what_precedes_its_class_name(
+    mixed, rdf_type, expected
 ):
     repo, _ = mixed
 
-    assert repo._namespace_of(rdf_type, class_name) == expected
+    assert repo._registry.split(rdf_type) == (expected, local_name(rdf_type))
+
+
+def test_the_split_of_a_type_does_not_change_once_the_namespaces_are_known(mixed):
+    repo, _ = mixed
+    before = repo._registry.split(f"{EU}BoundaryPoint")
+
+    repo.namespaces
+
+    assert repo._registry.split(f"{EU}BoundaryPoint") == before
+
+
+def test_a_class_named_without_a_type_is_in_the_default_namespace(mixed):
+    repo, _ = mixed
+
+    assert repo._class_iri_for("ACLineSegment") == f"{CIM}ACLineSegment"
+
+
+def test_an_object_with_no_type_of_its_own_is_typed_in_the_default_namespace(mixed):
+    repo, store = mixed
+    repo.L.ACLineSegment(name="N")
+    new = next(iter(repo._created.values()))
+    new._rdf_type = None
+
+    repo.commit()
+
+    assert values(store, new.uri, RDF_TYPE) == {URIRef(f"{CIM}ACLineSegment")}
 
 
 # ------------------------------------------------------
@@ -484,22 +511,12 @@ def test_a_url_written_to_an_association_becomes_an_iri(mixed):
 # ======================================================
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: a class not in the default namespace is not found "
-    "without naming the namespace",
-)
 def test_an_eu_class_is_queried_without_naming_its_namespace(mixed):
     repo, _ = mixed
 
     assert repo.query(L.BoundaryPoints).count() == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: an object is created in the default namespace "
-    "unless one is named, so an eu: class has no ontology fields there",
-)
 def test_an_eu_object_is_created_without_naming_its_namespace(mixed):
     repo, store = mixed
 
@@ -509,11 +526,6 @@ def test_an_eu_object_is_created_without_naming_its_namespace(mixed):
     assert values(store, point.uri, RDF_TYPE) == {URIRef(f"{EU}BoundaryPoint")}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: the reverse collection of a new object is resolved "
-    "in the default namespace, where eu:BoundaryPoint is unknown",
-)
 def test_a_new_object_has_the_reverse_collection_of_an_eu_class(mixed):
     repo, _ = mixed
 
@@ -522,11 +534,6 @@ def test_a_new_object_has_the_reverse_collection_of_an_eu_class(mixed):
     assert node.BoundaryPoints is not None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: the link back to the owner is resolved in the "
-    "default namespace, where eu:BoundaryPoint has no ontology",
-)
 def test_an_eu_object_is_added_to_a_reverse_collection(mixed):
     repo, store = mixed
     node = repo.from_uri(NODE)
@@ -539,11 +546,6 @@ def test_an_eu_object_is_added_to_a_reverse_collection(mixed):
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: model caches are keyed by local name, so cim:Equipment "
-    "and cu:Equipment share one model and one set of fields",
-)
 def test_equipment_of_two_namespaces_has_two_models(mixed):
     repo, _ = mixed
     cu_equipment = repo.from_uri(CU_EQUIPMENT)
@@ -553,11 +555,6 @@ def test_equipment_of_two_namespaces_has_two_models(mixed):
     assert "ContingencyEquipments" not in type(cim_equipment).model_fields
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: the extension lookup walks the inheritance chain "
-    "of the default namespace's class, which an eu: class has none of",
-)
 def test_an_extension_on_a_cim_class_reaches_an_eu_subclass(mixed):
     repo, _ = mixed
     repo.extend(L.PowerSystemResources, name_of=lambda ctx: ctx.target_class)
@@ -565,11 +562,6 @@ def test_an_extension_on_a_cim_class_reaches_an_eu_subclass(mixed):
     assert repo.from_uri(NODE).BoundaryPoints.name_of() == "BoundaryPoint"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="fixed in PR C: ctx.new builds the object from the default "
-    "namespace's ontology, where an eu: class has no fields",
-)
 def test_an_extension_builds_an_object_of_an_eu_class(mixed):
     repo, _ = mixed
     repo.extend(L.BoundaryPoints, make=lambda ctx: ctx.new(name="B"))

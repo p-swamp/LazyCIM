@@ -13,7 +13,7 @@ from typing import Any
 
 from loguru import logger
 
-from lazycim._names import property_name
+from lazycim._names import local_name, property_name
 from lazycim._rdf import is_xsd
 from lazycim.constants import (
     CIMS_DATATYPE,
@@ -262,19 +262,43 @@ class Ontology:
     def ontology_schema(
         self, class_name: str, namespace: str
     ) -> dict[str, tuple[type, str]]:
-        """Discover field -> (type, predicate) strictly from the ontology (no discovered fields)."""
-        rdf_type = f"{namespace}{class_name}"
-        if rdf_type in self._ontology_schemas:
-            return self._ontology_schemas[rdf_type]
+        """Discover field -> (type, predicate) strictly from the ontology (no discovered fields).
+
+        `class_name` in `namespace`; see :meth:`ontology_schema_for`.
+        """
+        return self.ontology_schema_for(f"{namespace}{class_name}")
+
+    def ontology_schema_for(self, class_iri: str) -> dict[str, tuple[type, str]]:
+        """Discover field -> (type, predicate) for one class, strictly from the ontology.
+
+        Fields discovered on instances are never included. Every class has an
+        ``mRID`` field, so it is always present, even when the ontology does not
+        declare it.
+        """
+        if class_iri in self._ontology_schemas:
+            return self._ontology_schemas[class_iri]
 
         schema: dict[str, tuple[type, str]] = {
-            "mRID": (str, f"{namespace}IdentifiedObject.mRID"),
+            "mRID": (str, self._mrid_predicate(class_iri)),
         }
-        for property_uri, range_uri in self._chain_properties(rdf_type):
+        for property_uri, range_uri in self._chain_properties(class_iri):
             schema[property_name(property_uri)] = (python_type(range_uri), property_uri)
 
-        self._ontology_schemas[rdf_type] = schema
+        self._ontology_schemas[class_iri] = schema
         return schema
+
+    def _mrid_predicate(self, class_iri: str) -> str:
+        """The ``mRID`` predicate of a class whose ontology does not declare one.
+
+        The one of its ``IdentifiedObject`` ancestor, which is where CIM
+        declares it: a Network Code class in ``nc:`` takes ``cu:``'s, not its
+        own. A class with no such ancestor takes its own namespace's.
+        """
+        for ancestor in self.chain(class_iri):
+            if local_name(ancestor) == "IdentifiedObject":
+                return f"{ancestor}.mRID"
+        namespace = class_iri[: len(class_iri) - len(local_name(class_iri))]
+        return f"{namespace}IdentifiedObject.mRID"
 
     def _chain_properties(self, rdf_type: str) -> list[tuple[str, str | None]]:
         """Every `(property, range)` declared on the class and its ancestors.

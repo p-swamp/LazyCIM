@@ -109,4 +109,80 @@ def values_block(variable: str, terms: Iterable[str]) -> str:
     return f"VALUES {variable} {{ {rendered} }}"
 
 
-__all__ = ["iri", "literal", "values_block"]
+def with_dataset(query: str, dataset: str) -> str:
+    """Put a dataset clause (``FROM <g>``, ``FROM NAMED <g>``) into `query`.
+
+    It goes in front of the query's ``WHERE`` -- the keyword, or the opening
+    brace when the keyword is left out -- which is where SPARQL wants it. IRIs,
+    strings, comments and variables before that point are skipped, so a prefix
+    or variable spelled ``where`` is not taken for the clause. An empty
+    `dataset` returns `query` unchanged.
+
+    Raises
+    ------
+    ValueError
+        When `query` has no ``WHERE`` clause to put the dataset before.
+    """
+    if not dataset:
+        return query
+    at = _where_clause_start(query)
+    if at is None:
+        raise ValueError(f"no WHERE clause to scope by dataset in:\n{query}")
+    head = query[:at]
+    space = "" if head[-1:].isspace() else " "
+    return f"{head}{space}{dataset}{query[at:]}"
+
+
+def _where_clause_start(query: str) -> int | None:
+    """Where the outer ``WHERE`` clause of `query` starts, or None."""
+    i, end = 0, len(query)
+    while i < end:
+        char = query[i]
+        if char == "<":  # An IRI; only IRIs use < before the WHERE clause.
+            close = query.find(">", i + 1)
+            i = end if close < 0 else close + 1
+        elif char == "#":  # A comment, to the end of the line.
+            newline = query.find("\n", i)
+            i = end if newline < 0 else newline + 1
+        elif char in "\"'":
+            i = _string_end(query, i)
+        elif char == "{":
+            return i
+        elif char in "?$":  # A variable, whatever its name.
+            i = _name_end(query, i + 1)
+        elif char.isalpha() or char == "_":
+            word_end = _name_end(query, i)
+            if query[word_end : word_end + 1] == ":":  # A prefixed name.
+                i = _name_end(query, word_end + 1)
+            elif query[i:word_end].upper() == "WHERE":
+                return i
+            else:
+                i = word_end
+        else:
+            i += 1
+    return None
+
+
+def _name_end(text: str, start: int) -> int:
+    """The index just past the name (letters, digits, ``_``) at `start`."""
+    i = start
+    while i < len(text) and (text[i].isalnum() or text[i] == "_"):
+        i += 1
+    return i
+
+
+def _string_end(text: str, start: int) -> int:
+    """The index just past the string literal that opens at `start`."""
+    quote = text[start]
+    i = start + 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == quote:
+            return i + 1
+        else:
+            i += 1
+    return len(text)
+
+
+__all__ = ["iri", "literal", "values_block", "with_dataset"]

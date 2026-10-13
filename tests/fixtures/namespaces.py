@@ -271,3 +271,11 @@ def multi_namespace_graph() -> Graph:
     add_multi_namespace_schema(graph)
     add_multi_namespace_instances(graph)
     return graph
+
+
+def bound_multi_namespace_graph() -> Graph:
+    """The same graph with the prefixes a CIM/XML file would have bound."""
+    graph = multi_namespace_graph()
+    for prefix, uri in (("cim", CIM), ("eu", EU), ("nc", NC), ("cu", CU)):
+        graph.bind(prefix, uri)
+    return graph

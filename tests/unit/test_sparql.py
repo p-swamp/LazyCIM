@@ -5,7 +5,7 @@ from rdflib import Graph, Literal, URIRef
 
 from lazycim import CIMRepository, F, L
 from lazycim.constants import RDF_TYPE
-from lazycim.sparql import iri, literal, values_block
+from lazycim.sparql import iri, literal, values_block, with_dataset
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import CIM, graph_from_triples
@@ -280,3 +280,73 @@ def test_the_compiler_uses_the_shared_literal_helper():
     from lazycim.query import _SparqlCompiler
 
     assert _SparqlCompiler._literal('a"b') == literal('a"b')
+
+
+# ======================================================
+# Dataset clauses
+# ======================================================
+
+DATASET = "FROM <cgmes:model:EQ>\n"
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        (
+            "SELECT ?s WHERE { ?s ?p ?o }",
+            "SELECT ?s FROM <cgmes:model:EQ>\nWHERE { ?s ?p ?o }",
+        ),
+        (
+            "SELECT ?s { ?s ?p ?o }",
+            "SELECT ?s FROM <cgmes:model:EQ>\n{ ?s ?p ?o }",
+        ),
+        (
+            "ASK { ?s ?p ?o }",
+            "ASK FROM <cgmes:model:EQ>\n{ ?s ?p ?o }",
+        ),
+        (
+            "SELECT (COUNT(*) AS ?n) where { ?s ?p ?o }",
+            "SELECT (COUNT(*) AS ?n) FROM <cgmes:model:EQ>\nwhere { ?s ?p ?o }",
+        ),
+    ],
+)
+def test_a_dataset_clause_goes_before_the_where_clause(query, expected):
+    assert with_dataset(query, DATASET) == expected
+
+
+def test_a_dataset_clause_goes_before_the_outer_where_not_a_subquery():
+    query = "SELECT ?n WHERE { { SELECT ?n WHERE { ?n ?p ?o } } }"
+
+    assert with_dataset(query, DATASET).startswith(
+        "SELECT ?n FROM <cgmes:model:EQ>\nWHERE { {"
+    )
+
+
+@pytest.mark.parametrize(
+    "prologue",
+    [
+        "PREFIX where: <http://example.org/where#>\n",
+        "PREFIX ex: <http://example.org/{where}#>\n",
+        "# a comment that says where and {\n",
+    ],
+)
+def test_words_and_braces_in_a_prologue_are_not_the_where_clause(prologue):
+    query = f"{prologue}SELECT ?s WHERE {{ ?s ?p ?o }}"
+
+    assert with_dataset(query, DATASET) == (
+        f"{prologue}SELECT ?s FROM <cgmes:model:EQ>\nWHERE {{ ?s ?p ?o }}"
+    )
+
+
+def test_a_variable_named_like_the_keyword_is_not_the_where_clause():
+    query = "SELECT ?where WHERE { ?where ?p ?o }"
+
+    assert with_dataset(query, DATASET) == (
+        "SELECT ?where FROM <cgmes:model:EQ>\nWHERE { ?where ?p ?o }"
+    )
+
+
+def test_no_dataset_leaves_the_query_as_it_is():
+    query = "SELECT ?s WHERE { ?s ?p ?o }"
+
+    assert with_dataset(query, "") is query

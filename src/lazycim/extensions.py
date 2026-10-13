@@ -43,12 +43,16 @@ class ExtensionRegistry:
 
     def __init__(self, repo: CIMRepository) -> None:
         self._repo = repo
-        self._by_class: dict[str, dict[str, _Extension]] = {}
+        #: `(namespace | None, local name) -> {method name -> extension}`. A
+        #: class named by a token from ``L`` has no namespace (None) and applies
+        #: to a class of that name in any of them.
+        self._by_class: dict[tuple[str | None, str], dict[str, _Extension]] = {}
         #: Every registered name, whatever the class: the cheap first check that
         #: keeps attribute lookup free when nothing is registered.
         self.names: set[str] = set()
-        #: `(target_class, name) -> extension`, misses included, since every
-        #: call walks the inheritance chain otherwise.
+        #: `(target class, name) -> extension`, misses included, since every
+        #: call walks the inheritance chain otherwise. The target is a class
+        #: IRI where one is known, else a local name.
         self._resolved: dict[tuple[str, str], _Extension | None] = {}
 
     def register(
@@ -70,7 +74,7 @@ class ExtensionRegistry:
             if not callable(fn):
                 raise TypeError(f"Extension {name!r} must be callable, got {fn!r}.")
 
-        registered = self._by_class.setdefault(cim_class.class_name, {})
+        registered = self._by_class.setdefault((None, cim_class.class_name), {})
         for name, fn in methods.items():
             registered[name] = _Extension(
                 name, fn, cim_class.class_name, accepts_filters
@@ -82,30 +86,46 @@ class ExtensionRegistry:
         """Forget resolved lookups, e.g. after the ontology was re-read."""
         self._resolved.clear()
 
-    def lookup(self, target_class: str, name: str) -> _Extension | None:
-        """The method `name` for `target_class`, or its nearest ancestor that has one."""
-        key = (target_class, name)
+    def lookup(
+        self, target_class: str, name: str, class_iri: str | None = None
+    ) -> _Extension | None:
+        """The method `name` for `target_class`, or its nearest ancestor that has one.
+
+        `class_iri` names the class exactly; without it the local name
+        `target_class` is settled by the repository's namespaces.
+        """
+        key = (class_iri or target_class, name)
         if key not in self._resolved:
-            self._resolved[key] = self._find(target_class, name)
+            self._resolved[key] = self._find(target_class, name, class_iri)
         return self._resolved[key]
 
-    def _find(self, target_class: str, name: str) -> _Extension | None:
-        found = self._by_class.get(target_class, {}).get(name)
-        namespace = self._repo.default_namespace
-        if found is not None or namespace is None:
+    def _find(
+        self, target_class: str, name: str, class_iri: str | None = None
+    ) -> _Extension | None:
+        found = self._by_class.get((None, target_class), {}).get(name)
+        if found is not None:
             return found
+        class_iri = class_iri or self._repo._class_iri_for(target_class)
+        if class_iri is None:
+            return None
 
         # Leaf first, so the most specific registration wins.
-        for ancestor in self._repo._ontology.chain(f"{namespace}{target_class}"):
-            found = self._by_class.get(local_name(ancestor), {}).get(name)
-            if found is not None:
-                return found
+        for ancestor in self._repo._ontology.chain(class_iri):
+            namespace, local = self._repo._registry.split(ancestor)
+            for key in ((namespace, local), (None, local)):
+                found = self._by_class.get(key, {}).get(name)
+                if found is not None:
+                    return found
         return None
 
     def missing(self, name: str, target_class: str) -> AttributeError:
         """The error for a registered name used on a collection it does not apply to."""
         owners = sorted(
-            cls for cls, methods in self._by_class.items() if name in methods
+            {
+                local
+                for (_namespace, local), methods in self._by_class.items()
+                if name in methods
+            }
         )
         return AttributeError(
             f"{name!r} is registered for {', '.join(owners)} collections, "
@@ -122,6 +142,9 @@ class CollectionContext:
         The repository the collection belongs to.
     target_class : str
         The class of the collection's elements, e.g. ``"AnalogValue"``.
+    target_class_iri : str | None
+        Its IRI when the repository knows it. Two classes in different
+        namespaces can share `target_class`; this tells them apart.
     association : str | None
         The association the collection was reached through, e.g.
         ``"AnalogValues"``, or None for a query rooted in `target_class`.
@@ -138,9 +161,11 @@ class CollectionContext:
         association: str | None,
         owners: Callable[[], list[DynamicCIMObject]] | None,
         filters: tuple[Expression, ...] = (),
+        target_class_iri: str | None = None,
     ) -> None:
         self.repo = repo
         self.target_class = target_class
+        self.target_class_iri = target_class_iri
         self.association = association
         self.filters = filters
         self._load_owners = owners
@@ -190,11 +215,11 @@ class CollectionContext:
             If a field is not declared on `target_class` by the ontology.
         """
         repo = self.repo
-        namespace = repo.default_namespace
-        if namespace is None:
+        class_iri = self.target_class_iri or repo._class_iri_for(self.target_class)
+        if class_iri is None:
             raise ValueError("Repository has no default_namespace to build objects.")
 
-        ontology = repo._ontology.ontology_schema(self.target_class, namespace)
+        ontology = repo._ontology.ontology_schema_for(class_iri)
         unknown = set(fields) - set(ontology)
         if unknown:
             raise TypeError(
@@ -209,8 +234,9 @@ class CollectionContext:
             fields[link] = owner
 
         model = repo.models.get_or_create_ontology_only(
-            self.target_class,
+            local_name(class_iri),
             {name: field_type for name, (field_type, _predicate) in ontology.items()},
+            class_iri=class_iri,
         )
         return model.model_validate(fields)
 
@@ -222,9 +248,10 @@ def _bind(
     association: str | None,
     owners: Callable[[], list[DynamicCIMObject]] | None,
     filters: tuple[Expression, ...] = (),
+    target_class_iri: str | None = None,
 ) -> Callable[..., Any]:
     """Resolve `name` on a collection of `target_class` into a callable."""
-    extension = repo._extensions.lookup(target_class, name)
+    extension = repo._extensions.lookup(target_class, name, target_class_iri)
     if extension is None:
         raise repo._extensions.missing(name, target_class)
     if filters and not extension.accepts_filters:
@@ -235,7 +262,9 @@ def _bind(
             "itself. Register it with accepts_filters=True to receive them in "
             "ctx.filters, or pass them as arguments."
         )
-    ctx = CollectionContext(repo, target_class, association, owners, filters)
+    ctx = CollectionContext(
+        repo, target_class, association, owners, filters, target_class_iri
+    )
     return partial(extension.fn, ctx)
 
 
@@ -253,7 +282,10 @@ def bind_lazy_list(collection: LazyList, name: str) -> Callable[..., Any]:
             f"Cannot resolve {name!r}: the collection is empty and has no owner, "
             "so the class of its elements is unknown."
         )
-    return _bind(repo, name, type(collection[0]).__name__, None, None)
+    element = collection[0]
+    return _bind(
+        repo, name, type(element).__name__, None, None, (), element._type_iri()
+    )
 
 
 def _bind_owned(
@@ -268,9 +300,11 @@ def _bind_owned(
     owner = repo.object_cache.get(owner_uri) or repo.from_uri(owner_uri)
     # Reverse collections read from the graph do not record their owner's
     # class, only its URI.
-    owner_class = owner_class or type(owner).__name__
-    target_class = _traversal_class(repo, owner_class, (field_name,))
-    return _bind(repo, name, target_class, field_name, lambda: [owner], filters)
+    owner_class = owner_class or owner._type_iri() or type(owner).__name__
+    target_class, target_iri = _traversal_target(repo, owner_class, (field_name,))
+    return _bind(
+        repo, name, target_class, field_name, lambda: [owner], filters, target_iri
+    )
 
 
 def bind_query(query: CIMQuery, name: str) -> Callable[..., Any]:
@@ -305,16 +339,21 @@ def bind_query(query: CIMQuery, name: str) -> Callable[..., Any]:
             filters,
         )
 
+    root_iri = query._root_class_iri()
     if not traversal:
-        return _bind(repo, name, query.root_class, None, None, filters)
+        return _bind(repo, name, query.root_class, None, None, filters, root_iri)
 
-    target_class = _traversal_class(repo, query.root_class, traversal)
+    target_class, target_iri = _traversal_target(
+        repo, root_iri or query.root_class, traversal
+    )
     parent = replace(
         query,
         traversal=traversal[:-1],
         expressions=tuple(s for s in query.expressions if s.traversal != traversal),
     )
-    return _bind(repo, name, target_class, traversal[-1], parent.all, filters)
+    return _bind(
+        repo, name, target_class, traversal[-1], parent.all, filters, target_iri
+    )
 
 
 def _traversal_class(
@@ -326,31 +365,50 @@ def _traversal_class(
     association's singular name is taken as the class, which is how reverse
     collections are named (``AnalogValues`` holds ``AnalogValue``).
     """
+    return _traversal_target(repo, root_class, segments)[0]
+
+
+def _traversal_target(
+    repo: CIMRepository, root_class: str | None, segments: tuple[str, ...]
+) -> tuple[str, str | None]:
+    """The class reached by `segments` from `root_class`, as local name and IRI.
+
+    `root_class` is a local name or an IRI. The IRI is None where the ontology
+    does not say which class an association leads to and no class of the
+    singular name is known either.
+    """
     from lazycim.lazy import LazyGraphClasses
 
     current = root_class
+    current_iri = repo._class_iri_for(root_class)
     for segment in segments:
-        current = _range_class(repo, current, segment) or LazyGraphClasses._singular(
-            segment
-        )
-    return current or ""
+        range_iri = _range_iri(repo, current_iri, segment)
+        if range_iri is not None:
+            current, current_iri = range_iri, range_iri
+        else:
+            current = LazyGraphClasses._singular(segment)
+            current_iri = repo._class_iri_for(current)
+    return (local_name(current) if current else ""), current_iri
 
 
-def _range_class(repo: CIMRepository, class_name: str | None, field: str) -> str | None:
-    """The local name of the class `class_name.field` ranges over, if declared."""
-    namespace = repo.default_namespace
-    if namespace is None or not class_name:
+def _range_iri(repo: CIMRepository, class_iri: str | None, field: str) -> str | None:
+    """The IRI of the class `class_iri.field` ranges over, if the ontology declares it."""
+    if class_iri is None:
         return None
-
-    schema = repo._ontology.ontology_schema(class_name, namespace)
-    entry = schema.get(field)
+    entry = repo._ontology.ontology_schema_for(class_iri).get(field)
     if entry is None:
         return None
 
     range_uri = repo._ontology.range_of(entry[1])
     if range_uri is None or range_uri in XSD_TYPE_MAP:
         return None
-    return local_name(range_uri)
+    return range_uri
+
+
+def _range_class(repo: CIMRepository, class_name: str | None, field: str) -> str | None:
+    """The local name of the class `class_name.field` ranges over, if declared."""
+    range_iri = _range_iri(repo, repo._class_iri_for(class_name), field)
+    return local_name(range_iri) if range_iri else None
 
 
 def _reserved_names() -> frozenset[str]:

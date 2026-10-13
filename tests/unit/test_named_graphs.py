@@ -115,10 +115,6 @@ def test_every_update_names_its_graph_and_none_uses_with(repo, backend):
         assert "WITH" not in update.upper().split()
 
 
-@pytest.mark.xfail(
-    reason="a single-value commit sends a delete and an insert separately",
-    strict=True,
-)
 def test_a_single_value_commit_is_one_update_request(repo, backend):
     flip_the_breaker(repo)
 

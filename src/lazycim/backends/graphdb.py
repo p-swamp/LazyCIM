@@ -71,6 +71,29 @@ class GraphDBBackend(GraphBackendModel):
 
         return response.json()
 
+    def namespaces(self) -> dict[str, str]:
+        """The prefixes the repository binds, as ``{prefix: namespace IRI}``.
+
+        Read from ``GET <repository>/namespaces``. A repository that cannot
+        answer -- an error status, no connection, an unexpected body -- has no
+        prefixes as far as LazyCIM is concerned: they only label namespaces
+        that the ontology already names.
+        """
+        try:
+            response = self.session.get(
+                f"{self.repository_url}/namespaces",
+                headers=_ACCEPT_SPARQL_JSON,
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            bindings = response.json()["results"]["bindings"]
+            return {
+                binding["prefix"]["value"]: binding["namespace"]["value"]
+                for binding in bindings
+            }
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return {}
+
     # ------------------------------------------------------------------
     # Triple operations
     # ------------------------------------------------------------------
@@ -95,12 +118,7 @@ class GraphDBBackend(GraphBackendModel):
         None acts as wildcard.
         """
 
-        pattern = (
-            f"{self._term_or_variable(subject, '?s')} "
-            f"{self._term_or_variable(predicate, '?p')} "
-            f"{self._term_or_variable(obj, '?o')} ."
-        )
-        self._update(f"DELETE {{ {pattern} }} WHERE {{ {pattern} }}")
+        self._update(self._pattern_delete(subject, predicate, obj))
 
     def add_triples(self, triples: Iterable[Triple]) -> None:
         """
@@ -109,7 +127,8 @@ class GraphDBBackend(GraphBackendModel):
         A commit that inserts one triple per request spends all its time in
         HTTP; this is the whole reason the batch API exists.
         """
-        self._send_data("INSERT DATA", list(triples))
+        for operation in self._data_operations("INSERT DATA", list(triples)):
+            self._update(operation)
 
     def remove_triples(self, patterns: Iterable[TriplePattern]) -> None:
         """
@@ -119,6 +138,29 @@ class GraphDBBackend(GraphBackendModel):
         than concatenated: folding them into one basic graph pattern would make
         them conjunctive and delete nothing.
         """
+        for operation in self._removal_operations(patterns):
+            self._update(operation)
+
+    def apply(self, runs: Iterable[tuple[str, list[TriplePattern]]]) -> None:
+        """
+        Make a whole change set in one request: runs of additions and removals.
+
+        Each run is ``("add", triples)`` or ``("remove", patterns)``, applied in
+        order. The operations go in one SPARQL update, joined by ``;``, which a
+        store applies as one transaction: a reader never sees half a commit,
+        and a commit costs one round trip.
+        """
+        operations: list[str] = []
+        for kind, items in runs:
+            if kind == "add":
+                operations += self._data_operations("INSERT DATA", list(items))
+            else:
+                operations += self._removal_operations(items)
+        if operations:
+            self._update(" ;\n".join(operations))
+
+    def _removal_operations(self, patterns: Iterable[TriplePattern]) -> list[str]:
+        """The update operations that remove every triple matching `patterns`."""
         concrete: list[TriplePattern] = []
         by_subject: list[str] = []
         by_object: list[object] = []
@@ -134,33 +176,47 @@ class GraphDBBackend(GraphBackendModel):
             else:
                 other.append((subject, predicate, obj))
 
-        self._send_data("DELETE DATA", concrete)
-        self._delete_by_position("?s", by_subject)
-        self._delete_by_position("?o", by_object)
+        return [
+            *self._data_operations("DELETE DATA", concrete),
+            *self._position_deletes("?s", by_subject),
+            *self._position_deletes("?o", by_object),
+            *(self._pattern_delete(*pattern) for pattern in other),
+        ]
 
-        for subject, predicate, obj in other:
-            self.remove_triple(subject, predicate, obj)
-
-    def _send_data(self, operation: str, triples: list[Triple]) -> None:
-        """Send `INSERT DATA` or `DELETE DATA` for `triples`, a chunk per request."""
+    def _data_operations(self, operation: str, triples: list[Triple]) -> list[str]:
+        """`INSERT DATA` or `DELETE DATA` for `triples`, one operation per chunk."""
+        operations = []
         for start in range(0, len(triples), _UPDATE_CHUNK):
             statements = "\n".join(
                 " ".join(self._to_sparql_term(term) for term in triple) + " ."
                 for triple in triples[start : start + _UPDATE_CHUNK]
             )
-            self._update(f"{operation} {{\n{statements}\n}}")
+            operations.append(f"{operation} {{\n{statements}\n}}")
+        return operations
 
-    def _delete_by_position(self, variable: str, terms: list) -> None:
-        """Delete every triple whose `variable` is bound to one of `terms`."""
+    def _position_deletes(self, variable: str, terms: list) -> list[str]:
+        """Operations deleting every triple whose `variable` is one of `terms`."""
+        operations = []
         for start in range(0, len(terms), _UPDATE_CHUNK):
             values = " ".join(
                 self._to_sparql_term(term)
                 for term in terms[start : start + _UPDATE_CHUNK]
             )
-            self._update(
+            operations.append(
                 f"DELETE {{ ?s ?p ?o }} "
                 f"WHERE {{ VALUES {variable} {{ {values} }} ?s ?p ?o . }}"
             )
+        return operations
+
+    @classmethod
+    def _pattern_delete(cls, subject: object, predicate: object, obj: object) -> str:
+        """The operation deleting every triple matching one pattern."""
+        pattern = (
+            f"{cls._term_or_variable(subject, '?s')} "
+            f"{cls._term_or_variable(predicate, '?p')} "
+            f"{cls._term_or_variable(obj, '?o')} ."
+        )
+        return f"DELETE {{ {pattern} }} WHERE {{ {pattern} }}"
 
     # ------------------------------------------------------------------
     # Bulk updates

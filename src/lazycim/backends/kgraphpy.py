@@ -290,6 +290,14 @@ class KGraphPyBackend(GraphBackendModel):
         """
         return result_to_sparql_json(self.graph.query(query))
 
+    def namespaces(self) -> dict[str, str]:
+        """The prefixes bound in the graph, as ``{prefix: namespace IRI}``.
+
+        Collected from the ontology and instance files as they were loaded.
+        """
+        manager = self.graph.namespace_manager
+        return {prefix: str(uri) for prefix, uri in manager.namespaces()}
+
     def to_CIMGraph_backend(self):
         """
         Create a CIMGraph-compatible RDFLib connection.
