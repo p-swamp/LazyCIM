@@ -105,18 +105,20 @@ class DynamicCIMObject(BaseModel):
     _class_iri: ClassVar[str | None] = None
 
     # Which resource this object is, and the repository tracking its changes.
-    # Private attributes are set up by both __init__ and model_validate.
+    # Private attributes are set up by both __init__ and model_validate. A
+    # mutable default is given as a value, which pydantic copies per object:
+    # a default_factory would have its signature inspected for every object.
     _repo: CIMRepository | None = PrivateAttr(default=None)
     _uri: str | None = PrivateAttr(default=None)
     _rdf_type: str | None = PrivateAttr(default=None)
     # The RDF terms the store holds for this object, by predicate IRI, as they
     # were read or last written. A field value is the coerced Python one; an edit
     # has to remove the term that was actually stored.
-    _terms: dict[str, tuple[Term, ...]] = PrivateAttr(default_factory=dict)
+    _terms: dict[str, tuple[Term, ...]] = PrivateAttr(default={})
     # What each predicate holds, by predicate IRI, as the field value would
     # read: the one place a value can be reached when two namespaces share a
     # short name and the field shows only one of them.
-    _values_by_predicate: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _values_by_predicate: dict[str, Any] = PrivateAttr(default={})
 
     # Cache expiry state, stamped by the repository when the object is fetched
     # (see lazycim.cache). An unstamped object has nothing that expires.

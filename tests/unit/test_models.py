@@ -283,3 +283,14 @@ def test_delete_marks_the_object_on_its_repository(repo):
 def test_delete_requires_a_repository():
     with pytest.raises(ValueError, match=r"^Object is not attached to a repository\.$"):
         DynamicCIMObject(mRID="M1").delete()
+
+
+def test_each_object_has_its_own_terms_and_values_by_predicate():
+    first = DynamicCIMObject()
+    second = DynamicCIMObject()
+
+    first._terms["p"] = ()
+    first._values_by_predicate["p"] = 1
+
+    assert second._terms == {}
+    assert second._values_by_predicate == {}
