@@ -150,19 +150,46 @@ where a removal targets `(uri, predicate, old value)` and each `(uri,
 predicate)` is modified at most once — so it cannot match another field's
 addition.
 
-Contiguous runs of the same kind are then coalesced into one backend call.
+Contiguous runs of the same kind are then coalesced. A backend with `apply`
+takes every run at once and sends them as one SPARQL update, the operations
+joined by `;`: one round trip per commit, which the store applies as one
+transaction. Any other backend gets one call per run.
 
 ### Capability probing
 
 Backends are duck-typed, so the repository asks rather than assumes:
 
 ```py
+whole = getattr(backend, "apply", None)
 batch = getattr(backend, "add_triples", None)
 ```
 
-Present, and it gets one call. Absent, and the single-triple method is looped.
+`apply` present, and the commit is one call. Else `add_triples` present, and
+each run is one call. Neither, and the single-triple method is looped.
 Third-party backends do not inherit the Protocol, so `isinstance` would be
 wrong here.
+
+### Named graphs
+
+With a [graph layout](../guide/named-graphs.md), each operation becomes a quad
+before it is sent: `_placed` gives it the graph it applies to.
+
+- A removal goes to the graph(s) its old term was read from. Every loaded
+  value's `Term` records its graph, from the `GRAPH ?g` of the value fetch.
+- An addition goes where the field's current value is held, else to the graph
+  of the profile that owns the predicate (`ProfileIndex`, then CGMES order),
+  else to the layout's `unowned` graph, else `UnownedPredicateError`, raised
+  before anything is sent.
+- A new object's `rdf:type` is added in every graph that receives one of its
+  values.
+- A deletion's wildcard patterns carry the tuple of model graphs and become
+  `DELETE { GRAPH ?g { … } } WHERE { VALUES ?g { … } GRAPH ?g { … } }`.
+
+Only `apply` takes quads; a layout on a backend without it raises `TypeError`.
+The update names each graph with `GRAPH <g>`, never `WITH`, so the same text
+works whether or not the store unions its graphs into the default one. Schema
+graphs are never a target: `GraphLayout` refuses one that is also a write
+target.
 
 ### Deletion cascades
 
@@ -208,9 +235,9 @@ created objects are evicted from the cache.
 
 | Operation | Backend calls |
 | --- | --- |
-| 100 created objects | ~2 |
-| a mixed commit | ~4 |
-| 500 deletes (GraphDB) | 2 requests |
+| any commit, backend with `apply` (GraphDB, Oxigraph) | 1 request |
+| 100 created objects, without `apply` | ~2 |
+| a mixed commit, without `apply` | ~4 |
 
 Accumulate and commit once; committing in a loop is the write-side N+1.
 

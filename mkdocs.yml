@@ -122,6 +122,7 @@ nav:
       - Backends: guide/backends.md
       - Querying: guide/querying.md
       - Namespaces: guide/namespaces.md
+      - Named graphs: guide/named-graphs.md
       - Filtering with F: guide/filtering.md
       - Lazy navigation: guide/navigation.md
       - DataFrames: guide/dataframes.md

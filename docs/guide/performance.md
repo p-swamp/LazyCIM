@@ -164,8 +164,11 @@ assert work.queries < 40
 
 ## Writes
 
-`commit()` sends batched calls rather than one per triple — roughly four for a
-mixed commit. Against GraphDB, triples are chunked 1000 per HTTP request.
+`commit()` sends batched calls rather than one per triple. Against GraphDB (or
+Oxigraph through the same backend) a whole commit is one HTTP request, one
+SPARQL update the store applies as a transaction, also when it writes to
+[named graphs](named-graphs.md). A backend without that ability gets roughly four
+calls for a mixed commit.
 
 Accumulate your changes and commit once. Committing in a loop is the write-side
 N+1.
