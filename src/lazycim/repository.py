@@ -2223,9 +2223,10 @@ class CIMRepository:
         which graphs a query reads. With no graph layout the store's default
         graph is read, as it always was. With one, a query reads the model
         graphs, or the schema graphs when it reads the vocabulary: `scope`
-        says which, else an ``ontology`` query is the vocabulary's.
+        says which, else an ``ontology`` query is the vocabulary's. A query
+        that matches ``GRAPH ?g`` itself has scope ``"named"`` and no clause.
         """
-        if self._reading_graphs:
+        if self._reading_graphs or scope == "named":
             return ""
         layout = self.graphs
         if layout is None:
@@ -2257,8 +2258,9 @@ class CIMRepository:
             every column, or their names. Only what a caller needs, since a
             value fetch has tens of thousands of rows.
         scope : str | None
-            ``"data"`` or ``"schema"``: which graphs of a layout it reads.
-            None leaves it to `kind`.
+            ``"data"`` or ``"schema"``: which graphs of a layout it reads;
+            ``"named"`` for one that picks its graphs with ``GRAPH ?g``. None
+            leaves it to `kind`.
         """
         sparql = with_dataset(sparql, self._dataset_clause(kind, scope))
         logger.trace("Executing {} query:\n{}", kind, sparql)
@@ -2387,8 +2389,12 @@ class CIMRepository:
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
 
         # With named graphs, each value says which graph holds it: that is the
-        # graph an edit replaces it in.
-        in_graphs = self.graphs is not None
+        # graph an edit replaces it in. The query reads every named graph and
+        # the values of other graphs are dropped here: a dataset clause would
+        # do the same, but makes Oxigraph two to three times slower.
+        layout = self.graphs
+        in_graphs = layout is not None
+        data_graphs = frozenset(layout.data_graphs) if layout else frozenset()
         triple = "GRAPH ?g { ?s ?p ?o . }" if in_graphs else "?s ?p ?o ."
 
         for start in range(0, len(uris), self.batch_size):
@@ -2408,11 +2414,14 @@ class CIMRepository:
                 # The subject and predicate are always IRIs; only the object
                 # keeps the term it was stored as.
                 terms=("o",),
+                scope="named" if in_graphs else None,
             ):
                 subject = row.get("s")
                 if subject in forward:
                     term = row["o"]
                     if in_graphs:
+                        if row.get("g") not in data_graphs:
+                            continue
                         term = replace(term, graph=row.get("g"))
                     forward[subject].append({"s": subject, "p": row["p"], "o": term})
 

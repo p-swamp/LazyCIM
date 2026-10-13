@@ -7,6 +7,7 @@ is where an edit later replaces it.
 """
 
 import pytest
+from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository, GraphLayout, L
 
@@ -48,13 +49,51 @@ def test_a_type_stated_in_two_graphs_is_one_object(repo):
     assert len(repo.query(L.Breakers).all()) == 1
 
 
+def is_value_fetch(query: str) -> bool:
+    return "GRAPH ?g { ?s ?p ?o" in query
+
+
 def test_every_data_query_reads_the_model_graphs(repo, backend):
     repo.query(L.Breakers).first().open
 
-    data = [q for q in backend.queries if "rdf-schema#domain" not in q]
+    data = [
+        q
+        for q in backend.queries
+        if "rdf-schema#domain" not in q and not is_value_fetch(q)
+    ]
     assert data
     for query in data:
         assert f"FROM <{model_graph('SSH')}>" in query
+
+
+def test_the_value_fetch_names_no_dataset(repo, backend):
+    # A dataset clause makes Oxigraph several times slower on this query; the
+    # graphs are told apart by ?g instead.
+    repo.query(L.Breakers).first().open
+
+    fetches = [q for q in backend.queries if is_value_fetch(q)]
+    assert fetches
+    for query in fetches:
+        assert "FROM" not in query
+
+
+def test_a_value_in_a_graph_outside_the_layout_is_not_loaded(backend):
+    # Say an older revision of the breaker's state, kept beside the layout.
+    subject = (
+        CIMRepository(backend, default_namespace=CIM, graphs=LAYOUT)
+        .query(L.Breakers)
+        .first()
+    )
+    backend.dataset.graph(URIRef("urn:revision:old")).add(
+        (URIRef(subject.uri), URIRef(f"{CIM}Switch.open"), Literal(True))
+    )
+    repo = CIMRepository(backend, default_namespace=CIM, graphs=LAYOUT)
+
+    breaker = repo.query(L.Breakers).first()
+
+    assert breaker.open is False
+    [term] = breaker._terms[f"{CIM}Switch.open"]
+    assert term.graph == model_graph("SSH")
 
 
 def test_the_vocabulary_is_read_from_the_schema_graphs(repo, backend):
