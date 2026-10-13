@@ -204,9 +204,7 @@ class PredicateCatalog:
                     if "predicate" in row:
                         self._pairs.add((row["predicate"], row.get("type")))
                     if "class" in row and "parent" in row:
-                        self._parents.setdefault(row["class"], set()).add(
-                            row["parent"]
-                        )
+                        self._parents.setdefault(row["class"], set()).add(row["parent"])
             if not self._pairs:
                 for row in self._query(_DATA_QUERY, kind="catalog"):
                     if "predicate" in row:
