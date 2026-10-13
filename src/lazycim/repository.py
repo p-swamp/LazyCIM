@@ -51,7 +51,7 @@ from lazycim.export import (
     export_files,
 )
 from lazycim.extensions import ExtensionRegistry
-from lazycim.graphs import GraphLayout
+from lazycim.graphs import GraphLayout, NamedGraphWarning
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -160,6 +160,7 @@ class CIMRepository:
         self._layout = None if self._discover_graphs else self._graph_layout(graphs)
         self._reading_graphs = False
         self._profiles: ProfileIndex | None = None
+        self._named_graphs_checked = False
         if cache_policy is None:
             cache_policy = CachePolicy.from_env()
         elif not isinstance(cache_policy, CachePolicy):
@@ -1379,6 +1380,8 @@ class CIMRepository:
             operations.extend(self._deletion_operations(obj))
 
         layout = self.graphs
+        if layout is None and operations:
+            self._warn_if_named_graphs()
         placed = operations if layout is None else self._placed(operations, layout)
         runs = [
             (kind, [operation for _kind, operation in run])
@@ -1398,6 +1401,26 @@ class CIMRepository:
         self._modified.clear()
         self._edited_at.clear()
         self._deleted.clear()
+
+    def _warn_if_named_graphs(self) -> None:
+        """Warn, once, that a store with named graphs is written without a layout.
+
+        Asked on the first commit only: one row of the store's graph names.
+        """
+        if self._named_graphs_checked:
+            return
+        self._named_graphs_checked = True
+        try:
+            rows = self._query("SELECT ?g WHERE { GRAPH ?g { } } LIMIT 1", kind="other")
+        except Exception:  # noqa: BLE001
+            # A store that cannot even be asked (rdflib raises a bare Exception
+            # for GRAPH on a plain graph) has no named graphs to warn about, and
+            # a warning must never stop a commit.
+            return
+        if rows and rows[0].get("g"):
+            warnings.warn(
+                NamedGraphWarning(rows[0]["g"]), skip_file_prefixes=(_PACKAGE_DIR,)
+            )
 
     def _placed(
         self, operations: list[tuple[str, tuple]], layout: GraphLayout

@@ -19,6 +19,23 @@ SCHEMA_PREFIX = "cgmes:schema:"
 Role = Literal["data", "schema"]
 
 
+class NamedGraphWarning(UserWarning):
+    """A repository with no graph layout writes to a store that has named graphs.
+
+    Its changes go to the default graph, so an edited value stays in the named
+    graph that held it, beside the new one.
+    """
+
+    def __init__(self, graph: str) -> None:
+        self.graph = graph
+        super().__init__(
+            f"This store keeps data in named graphs (such as {graph}), but this "
+            "repository has no graph layout, so its changes go to the default "
+            "graph and an edited value stays where it was. Pass graphs='discover' "
+            "or a layout to CIMRepository to read and write the named graphs."
+        )
+
+
 class UnownedPredicateError(LookupError):
     """A new value whose predicate no profile's graph owns, with nowhere set for it.
 
@@ -171,4 +188,4 @@ class GraphLayout:
         )
 
 
-__all__ = ["GraphLayout", "UnownedPredicateError"]
+__all__ = ["GraphLayout", "NamedGraphWarning", "UnownedPredicateError"]
