@@ -27,7 +27,6 @@ from ..fixtures.namespaces import (
 )
 
 pytestmark = pytest.mark.filterwarnings(
-    "ignore::lazycim.namespaces.AmbiguousNameWarning",
     "ignore::lazycim.namespaces.NamespaceAliasWarning",
 )
 

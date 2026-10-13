@@ -17,6 +17,7 @@ from lazycim import (
     AmbiguousNameError,
     CIMRepository,
     L,
+    NamespaceAliasWarning,
     NamespaceWarning,
 )
 from lazycim.lazy import LazyList
@@ -439,6 +440,9 @@ def test_a_name_two_namespaces_declare_queries_the_default_one():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        # The store states eu: under a second IRI; that is reported, once,
+        # by its own warning. The name itself is settled without one.
+        warnings.simplefilter("ignore", NamespaceAliasWarning)
         equipment = repo.query(L.Equipments).all()
 
     # cim:Equipment, and the lines that are cim:Equipment too; not cu:Equipment.

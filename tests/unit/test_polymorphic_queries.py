@@ -25,17 +25,18 @@ from ..fixtures.namespaces import (
     LIMIT_TYPE,
     LINE,
     LINE_2,
-    multi_namespace_graph,
+    bound_multi_namespace_graph,
 )
 
 pytestmark = pytest.mark.filterwarnings(
-    "ignore::lazycim.namespaces.AmbiguousNameWarning",
     "ignore::lazycim.namespaces.NamespaceAliasWarning",
 )
 
 
 def make(graph=None, **options):
-    store = RecordingRDFStore(graph if graph is not None else multi_namespace_graph())
+    store = RecordingRDFStore(
+        graph if graph is not None else bound_multi_namespace_graph()
+    )
     options.setdefault("default_namespace", CIM)
     return CIMRepository(store, **options), store
 
@@ -223,7 +224,7 @@ def test_polymorphic_false_never_reads_the_hierarchy():
 @pytest.fixture
 def materialised():
     """Every line also typed with each of its ancestors, as GraphDB does."""
-    graph = multi_namespace_graph()
+    graph = bound_multi_namespace_graph()
     ancestors = [
         f"{CIM}Conductor",
         f"{CIM}ConductingEquipment",
@@ -263,7 +264,7 @@ def test_ancestor_types_do_not_repeat_a_traversal(materialised):
 
 
 def test_a_cyclic_hierarchy_in_the_store_still_answers():
-    graph = multi_namespace_graph()
+    graph = bound_multi_namespace_graph()
     graph.add(
         (
             URIRef(f"{CIM}Equipment"),
@@ -314,7 +315,7 @@ def test_the_exact_type_is_found_under_the_data_namespace_too():
 
 
 def test_a_subclass_typed_in_the_data_namespace_is_counted():
-    graph = multi_namespace_graph()
+    graph = bound_multi_namespace_graph()
     type_as(graph, BOUNDARY_POINT, f"{EU_DATA}BoundaryPoint")
     graph.remove(
         (URIRef(BOUNDARY_POINT), URIRef(RDF_TYPE), URIRef(f"{EU}BoundaryPoint"))
@@ -327,7 +328,7 @@ def test_a_subclass_typed_in_the_data_namespace_is_counted():
 
 
 def test_a_class_named_in_the_data_namespace_finds_the_subclasses_of_the_ontologys():
-    graph = multi_namespace_graph()
+    graph = bound_multi_namespace_graph()
     special = "http://grid/Special_1"
     graph.add(
         (

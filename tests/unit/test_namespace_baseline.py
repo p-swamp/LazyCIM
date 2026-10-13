@@ -152,13 +152,16 @@ def test_a_filter_after_a_collection_hop_binds_every_name_predicate(mixed):
     )
 
 
-def test_two_collection_hops_in_a_row_each_bind_their_own_namespace(mixed):
+def test_two_collection_hops_in_a_row_each_bind_their_own_namespace():
     """The first hop is in ``eu:``, the second in ``cim:``; neither is the root's.
 
-    The members of the first hop are typed in ``eu:`` or in the namespace the
-    data states it under (the alias), which is what makes it a VALUES.
+    The members of the first hop, and the link to them, are in ``eu:`` or in
+    the namespace the data states it under (the alias, known once the data's
+    prefix is bound), which is what makes them VALUES.
     """
-    repo, _ = mixed
+    repo = CIMRepository(
+        RecordingRDFStore(bound_multi_namespace_graph()), default_namespace=CIM
+    )
 
     query = repo.query(L.ConnectivityNodes).BoundaryPoints.Terminals
 
@@ -166,7 +169,9 @@ def test_two_collection_hops_in_a_row_each_bind_their_own_namespace(mixed):
         "?root <rdf:type> <cim:ConnectivityNode> . "
         f"VALUES ?type_3 {{ <{EU}BoundaryPoint> <{EU_DATA}BoundaryPoint> }} "
         "?node_1 a ?type_3 . "
-        f"?node_1 <{EU}BoundaryPoint.ConnectivityNode> ?root . "
+        f"VALUES ?predicate_2 {{ <{EU}BoundaryPoint.ConnectivityNode> "
+        f"<{EU_DATA}BoundaryPoint.ConnectivityNode> }} "
+        "?node_1 ?predicate_2 ?root . "
         "?node_4 a <cim:Terminal> . "
         "VALUES ?predicate_5 { <cim:Terminal.ConductingEquipment> <cim:Terminal.name> } "
         "?node_4 ?predicate_5 ?node_1 ."
