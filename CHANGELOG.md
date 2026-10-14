@@ -1,5 +1,83 @@
 # Changelog
 
+## [0.2.0](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.6...lazycim-v0.2.0) (2026-10-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* settle a short name by one rule, and drop ambiguity=
+* name namespace aliases outright, and drop namespace_aliases=suggest
+* read the predicate catalog from the vocabulary, not by scanning the data
+* find a namespace alias by one bounded probe, not by listing the data
+* drop namespace_mode=discover
+
+### Features
+
+* add a namespace registry and the warnings and view that describe it ([ece10bf](https://github.com/p-swamp/LazyCIM/commit/ece10bfbf725287fddfbae905a2e0bb948dedad1))
+* commit in one update request when the backend can apply a change set ([f30f2ec](https://github.com/p-swamp/LazyCIM/commit/f30f2ec7cb5cdb0b72a80ceb38b51a4cb65cee5d))
+* compile queries against the predicates of every namespace ([d797b41](https://github.com/p-swamp/LazyCIM/commit/d797b41d8d1c0d1cf9e725409e9f1b7290635fd9))
+* configure namespaces on the repository and read a backend's prefixes ([fbde9b1](https://github.com/p-swamp/LazyCIM/commit/fbde9b1abd9b308ae314bf322cf37ca4a90dfe6c))
+* find a namespace alias by one bounded probe, not by listing the data ([4ce2b0f](https://github.com/p-swamp/LazyCIM/commit/4ce2b0f0672a6e3002da61f6edc6a35f4f61b2ea))
+* let a query for a class find the instances of its subclasses ([8fb0aca](https://github.com/p-swamp/LazyCIM/commit/8fb0aca6bad98c1ca14fcf782f7eebf852915a4b))
+* let the GraphDB backend apply a change set in one request ([c88eca6](https://github.com/p-swamp/LazyCIM/commit/c88eca64010beded29780f9108eeb2184559f393))
+* look a class or predicate in an aliased data namespace up as the ontology's ([780a897](https://github.com/p-swamp/LazyCIM/commit/780a89715df2e297c761c2d1f46fdb73f2322b42))
+* name a field, class or namespace with its prefix ([969f52d](https://github.com/p-swamp/LazyCIM/commit/969f52d61d13a3fc49700497f166740e0bf6cee2))
+* name namespace aliases outright, and drop namespace_aliases=suggest ([d3a7eba](https://github.com/p-swamp/LazyCIM/commit/d3a7eba42b453be7931170ff26ad6498425e96ce))
+* **named-graphs:** describe which named graph holds each profile and vocabulary ([b91b3d1](https://github.com/p-swamp/LazyCIM/commit/b91b3d1d6c176eebf9dc62fef28747acad3a16fd))
+* **named-graphs:** read a store that keeps each profile in its own named graph ([f0035f0](https://github.com/p-swamp/LazyCIM/commit/f0035f070240f5b5210123c9d2e072607da58a9d))
+* **named-graphs:** warn when a store with named graphs is written without a layout ([40d238a](https://github.com/p-swamp/LazyCIM/commit/40d238a9878a5c6fbf2f7e755ac8d9a83f19f56f))
+* **named-graphs:** write each change to the named graph that holds it ([d9a2fb7](https://github.com/p-swamp/LazyCIM/commit/d9a2fb73b0bf168275c957968e85ac2c4420d16c))
+* pass every query through one dataset clause ([68e2189](https://github.com/p-swamp/LazyCIM/commit/68e21890f600bf7f6c000370524b92bb8aadf0dd))
+* put a dataset clause in front of a query's WHERE clause ([7597da7](https://github.com/p-swamp/LazyCIM/commit/7597da7481c88d0201e459ad7155a851cf2eabae))
+* query abstract classes without a reasoner, document namespaces (namespace correctness 5/5, follows #N4) ([#25](https://github.com/p-swamp/LazyCIM/issues/25)) ([fa44052](https://github.com/p-swamp/LazyCIM/commit/fa44052e38f725ad6c008d5300bcd7ca4b630aad))
+* query every namespace, add qualified names and namespace aliases (namespace correctness 4/5, follows #N3) ([#24](https://github.com/p-swamp/LazyCIM/issues/24)) ([360401e](https://github.com/p-swamp/LazyCIM/commit/360401e16183084aa8df8bf8fd9c1750ec4f62b0))
+* read and write stores that keep each CGMES profile in its own named graph (namespace correctness follow-up) ([#41](https://github.com/p-swamp/LazyCIM/issues/41)) ([f2aa65a](https://github.com/p-swamp/LazyCIM/commit/f2aa65ae3dc8fd4d567e55924869f5fa94cca362))
+* read cims:dataType so the ontology can tell an attribute from a link ([9184763](https://github.com/p-swamp/LazyCIM/commit/9184763e853f78942a68db97e8dba5ff6b6844db))
+* read the predicate catalog across every namespace in one query ([a52b5f0](https://github.com/p-swamp/LazyCIM/commit/a52b5f06126e961270e1b8edf0107f200918a228))
+* read the predicate catalog from the vocabulary, not by scanning the data ([6753ccb](https://github.com/p-swamp/LazyCIM/commit/6753ccbb15c67d9b36c64db011eb5314bdbbc2e0))
+* settle a short name by one rule, and drop ambiguity= ([b44c4b6](https://github.com/p-swamp/LazyCIM/commit/b44c4b63b7cffe852985896d0064415efbe50ed6))
+* tell apart the predicates one short name can mean on a class ([b9cae4a](https://github.com/p-swamp/LazyCIM/commit/b9cae4ac1eabbed10ca1a0d1c299a396e7b3b313))
+* treat a data namespace as the ontology's when the names agree ([dc34fa6](https://github.com/p-swamp/LazyCIM/commit/dc34fa6e553e99891f2df8401ed1e9745bb32e1e))
+
+
+### Bug Fixes
+
+* ask the store again when namespace discovery failed ([9f0709d](https://github.com/p-swamp/LazyCIM/commit/9f0709d490fb6260282f7327264278ad456109d9))
+* export each TOPS load once now that a class query includes its subclasses ([42da210](https://github.com/p-swamp/LazyCIM/commit/42da210f0edbe55affdc8bb6ca02a81c2123e3de))
+* keep a stored 1 and true apart when an edit removes the old value ([ccd9e7d](https://github.com/p-swamp/LazyCIM/commit/ccd9e7d4646944738bf7e823d5fc102bce99e153))
+* keep the last edit when a predicate is edited under two spellings ([28314f9](https://github.com/p-swamp/LazyCIM/commit/28314f94fc0ac20baefd13fdff61c0fb0d274698))
+* keep the terms a refresh reads, so a later edit removes what the store holds ([1fd617b](https://github.com/p-swamp/LazyCIM/commit/1fd617bc1129f71e5c19dd9ac9f68d7bc73d8c4b))
+* let a refresh update what qualified access reads per predicate ([71dd9df](https://github.com/p-swamp/LazyCIM/commit/71dd9df408af59595a56f3809b01f6514702c618))
+* list the classes of a type pattern in the same order on every run ([9a81959](https://github.com/p-swamp/LazyCIM/commit/9a819596646c47f6a49b93a58b439a5407f695f7))
+* read a literal that looks like a URL as a literal ([241d0df](https://github.com/p-swamp/LazyCIM/commit/241d0dfe7dad6447c0d7829115452f412482de7d))
+* read a plain literal in a string field as a string ([1a95fb5](https://github.com/p-swamp/LazyCIM/commit/1a95fb5e64fe15c3772e26bfb004df6c7b87d3da))
+* read L.Switches as the Switch class, and keep grounding switches out of buses ([848f694](https://github.com/p-swamp/LazyCIM/commit/848f694fb2778531b6022d0eef2ecee16002191b))
+* remove the exact stored term when a value is edited (namespace correctness 2/5, follows #N1) ([#22](https://github.com/p-swamp/LazyCIM/issues/22)) ([dbfa0be](https://github.com/p-swamp/LazyCIM/commit/dbfa0be83a6c6675b26f310b78f5141cf8714f06))
+* remove the exact term an edit replaces and write it in the same spelling ([5cde736](https://github.com/p-swamp/LazyCIM/commit/5cde736c4529b18025b94a4b07022e31894e98b3))
+
+
+### Performance
+
+* build each loaded object with less per-object work ([25e0c2c](https://github.com/p-swamp/LazyCIM/commit/25e0c2c0a91e1779ca674681092485fab99ae9c4))
+* **named-graphs:** fetch values from every named graph and keep the layout's ([10ebc9a](https://github.com/p-swamp/LazyCIM/commit/10ebc9a7c11249aa4e0c2ffbb070f9870b2a1639))
+* read the whole schema once instead of class by class ([bd65e65](https://github.com/p-swamp/LazyCIM/commit/bd65e6599e2de5e036bfb7d0ace570571a45996f))
+
+
+### Documentation
+
+* describe the one name rule, alias detection by probe and named aliases ([fb1bb58](https://github.com/p-swamp/LazyCIM/commit/fb1bb58d35f44b017240fefe16438f1721c74a85))
+* drop the discover mode from the namespaces guide ([750fae1](https://github.com/p-swamp/LazyCIM/commit/750fae1ccb8c5019109f828e0e667bb626d9b6eb))
+* explain namespaces, qualified names, aliases and subclass queries ([a260fcb](https://github.com/p-swamp/LazyCIM/commit/a260fcbc6cd0b7dc3d52f5befa77a82f204b2ca7))
+* **named-graphs:** explain named graphs, where a change goes and what a layout costs ([4270c6a](https://github.com/p-swamp/LazyCIM/commit/4270c6a136fd1ea66a980f131d4ef2a20e3eb920))
+* **named-graphs:** give the named-graph costs as the ranges measured over several sessions ([beb494f](https://github.com/p-swamp/LazyCIM/commit/beb494f22b726d1ad3bafb186b25f39a679d328c))
+* say the schema is read once per repository, not once per class ([f89234b](https://github.com/p-swamp/LazyCIM/commit/f89234b5080b24287428546f9a4edca11519de9e))
+* say what the first-query catalog read costs on a large store and how to skip it ([74b8e1c](https://github.com/p-swamp/LazyCIM/commit/74b8e1cfdec9ebdb5062f8a4ff37660df363c748))
+
+
+### Refactoring
+
+* drop namespace_mode=discover ([f1d2571](https://github.com/p-swamp/LazyCIM/commit/f1d2571cea97641ecfd564f127a19ba7fdf68817))
+
 ## [0.1.6](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.5...lazycim-v0.1.6) (2026-10-12)
 
 
