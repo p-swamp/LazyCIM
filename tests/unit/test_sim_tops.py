@@ -3,11 +3,12 @@
 import pytest
 from rdflib import Literal, URIRef
 
+from lazycim import CachePolicy, L
 from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim import RowChange, SimExportError, get_exporter
 from lazycim.sim.tops import TopsExporter, disconnect_open_switches
 
-from ..fixtures.sim_grid import CIM, tiny_grid
+from ..fixtures.sim_grid import CIM, ID, NAME, RDF_TYPE, tiny_grid
 
 
 @pytest.fixture
@@ -503,18 +504,106 @@ def test_plls_false_adds_none():
 # Refreshing
 # ======================================================
 
+LOAD = "http://grid/LD1"
 
-def test_a_refresh_reports_the_load_that_changed_in_the_graph():
-    repo = tiny_grid()
+
+@pytest.fixture
+def watched(clock):
+    """A grid whose loads expire after ten seconds and nothing else does."""
+    repo = tiny_grid(cache_policy=CachePolicy({L.ConformLoad: 10}), clock=clock)
     exporter = get_exporter("tops", repo)
-    sim = exporter.build()
+    return repo, exporter, exporter.build()
 
-    load = repo.from_mRID("LD1")
-    repo.db.graph.set(
-        (URIRef(load._uri), URIRef(f"{CIM}EnergyConsumer.p"), Literal(60.0))
-    )
-    repo.refresh(load)
+
+def write(repo, uri: str, predicate: str, value) -> None:
+    """Change a value in the store, as another writer would."""
+    repo.db.graph.set((URIRef(uri), URIRef(f"{CIM}{predicate}"), Literal(value)))
+
+
+def test_a_refresh_with_nothing_expired_costs_no_query(watched):
+    repo, exporter, _ = watched
+
+    with repo.measure() as work:
+        delta = exporter.refresh()
+
+    assert work.queries == 0
+    assert not delta
+
+
+def test_a_refresh_reports_the_load_that_changed_in_the_store(watched, clock):
+    repo, exporter, sim = watched
+    write(repo, LOAD, "EnergyConsumer.p", 60.0)
+    clock.advance(10)
+
     delta = exporter.refresh()
 
     assert delta.changes == [RowChange("loads", "LD1", "LD1", "P", old=50.0, new=60.0)]
     assert sim.model["loads"][1][2] == 60.0
+    assert not delta.rebuilt
+
+
+def test_a_refresh_reads_only_what_the_policy_expired(watched, clock):
+    repo, exporter, _ = watched
+    write(repo, LOAD, "EnergyConsumer.p", 60.0)
+    clock.advance(10)
+
+    with repo.measure() as work:
+        exporter.refresh()
+
+    assert work.queries == 2
+
+
+def test_a_refresh_does_not_see_what_the_policy_keeps(watched, clock):
+    repo, exporter, sim = watched
+    write(repo, "http://grid/L1", "ACLineSegment.r", 9.0)
+    clock.advance(10)
+
+    assert not exporter.refresh()
+    assert sim.model["lines"][1][4] == 1.6
+
+
+def test_a_terminal_that_opens_takes_its_line_out_and_says_to_start_over(clock):
+    repo = tiny_grid(cache_policy=CachePolicy({L.Terminal: 10}), clock=clock)
+    exporter = get_exporter("tops", repo)
+    sim = exporter.build()
+    write(repo, "http://grid/T-L1-2", "ACDCTerminal.connected", False)
+    clock.advance(10)
+
+    delta = exporter.refresh()
+
+    assert delta.removed == [("lines", "L1")]
+    assert sim.model["lines"] == [sim.model["lines"][0]]
+    assert delta.rebuilt
+    assert delta.reason == "rows were added or removed"
+
+
+def add_load(repo, mrid: str, node: str, p: float, q: float) -> None:
+    """Commit a load with one terminal behind the repository's back."""
+    graph = repo.db.graph
+    load, terminal = URIRef(f"http://grid/{mrid}"), URIRef(f"http://grid/T-{mrid}-1")
+    for subject, predicate, value in (
+        (load, RDF_TYPE, URIRef(f"{CIM}ConformLoad")),
+        (load, ID, Literal(mrid)),
+        (load, NAME, Literal(mrid)),
+        (load, f"{CIM}EnergyConsumer.p", Literal(p)),
+        (load, f"{CIM}EnergyConsumer.q", Literal(q)),
+        (terminal, RDF_TYPE, URIRef(f"{CIM}Terminal")),
+        (terminal, ID, Literal(f"T-{mrid}-1")),
+        (terminal, f"{CIM}Terminal.ConductingEquipment", load),
+        (terminal, f"{CIM}Terminal.ConnectivityNode", URIRef(f"http://grid/{node}")),
+        (terminal, f"{CIM}Terminal.sequenceNumber", Literal(1)),
+        (terminal, f"{CIM}ACDCTerminal.connected", Literal(True)),
+    ):
+        graph.add((subject, URIRef(predicate), value))
+
+
+def test_a_refresh_can_look_for_equipment_the_store_gained(watched):
+    repo, exporter, sim = watched
+    add_load(repo, "LD9", "CN-C", p=5.0, q=1.0)
+
+    assert not exporter.refresh()
+    delta = exporter.refresh(members=True)
+
+    assert ("loads", "LD9") in delta.added
+    assert delta.rebuilt
+    assert [row[0] for row in sim.model["loads"][1:]] == ["LD1", "LD9"]

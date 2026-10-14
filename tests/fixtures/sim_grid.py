@@ -54,9 +54,9 @@ class Grid:
         )
         return mrid
 
-    def repository(self) -> CIMRepository:
+    def repository(self, **repo_kwargs: Any) -> CIMRepository:
         backend = InMemoryGraphBackend("sim", graph=graph_from_triples(self.triples))
-        return CIMRepository(backend, default_namespace=CIM)
+        return CIMRepository(backend, default_namespace=CIM, **repo_kwargs)
 
 
 def tiny_grid(
@@ -71,6 +71,7 @@ def tiny_grid(
     stabilizer: tuple[str, dict[str, Any]] | None = None,
     line_z: tuple[float, float] = (1.6, 16.0),
     line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
+    **repo_kwargs: Any,
 ) -> CIMRepository:
     g = Grid()
 
@@ -225,4 +226,4 @@ def tiny_grid(
             **{link: uri(target)},
         )
 
-    return g.repository()
+    return g.repository(**repo_kwargs)

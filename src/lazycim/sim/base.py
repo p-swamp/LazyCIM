@@ -27,6 +27,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
+    import pandas as pd
+
+    from lazycim.frame import LiveFrame
     from lazycim.repository import CIMRepository
 
 #: The registered exporters, by name.
@@ -76,8 +79,8 @@ class SimDelta:
     added, removed : list[tuple[str, str]]
         The ``(component, row name)`` of rows that appeared or went.
     rebuilt : bool
-        Whether the model was converted again rather than patched, so a caller
-        that keeps a live simulation knows it may need to start over.
+        Whether the structure of the model changed rather than only values, so
+        a caller that keeps a live simulation knows it has to start over.
     reason : str | None
         Why it was rebuilt.
     """
@@ -140,6 +143,66 @@ def diff_models(old: SimModel, new: SimModel) -> SimDelta:
     return delta
 
 
+class _TableQuery:
+    """What ``repo.query(token)`` offers an exporter, answered from a frame."""
+
+    def __init__(self, tables: Tables, token: Any, polymorphic: bool):
+        self.tables = tables
+        self.token = token
+        self.polymorphic = polymorphic
+
+    def to_dataframe(self, **columns: Any) -> pd.DataFrame:
+        return self.tables.read(self.token, polymorphic=self.polymorphic, **columns)
+
+
+class Tables:
+    """The tables an exporter reads, each kept as a refreshable frame.
+
+    It stands in for the repository: ``tables.query(token).to_dataframe(...)``
+    answers like the repository's, so the helpers that take a repository take
+    this too. The first read of a table queries; a later one is answered by the
+    frame that holds it, and :meth:`refresh` brings every frame up to date at
+    the cost of what the repository's cache policy has expired.
+    """
+
+    def __init__(self, repo: CIMRepository):
+        self.repo = repo
+        self.frames: dict[tuple, LiveFrame] = {}
+        self._answers: dict[str, list[dict[str, Any]]] = {}
+
+    def query(self, token: Any, *, polymorphic: bool = True) -> _TableQuery:
+        """A query over ``token`` that can only be projected to a table."""
+        return _TableQuery(self, token, polymorphic)
+
+    def read(
+        self, token: Any, *, polymorphic: bool = True, **columns: Any
+    ) -> pd.DataFrame:
+        """The table of ``token`` with ``columns``, as ``to_dataframe`` builds it."""
+        key = (
+            repr(token),
+            polymorphic,
+            tuple((n, repr(c)) for n, c in columns.items()),
+        )
+        frame = self.frames.get(key)
+        if frame is None:
+            query = self.repo.query(token, polymorphic=polymorphic)
+            frame = self.frames[key] = query.frame(**columns)
+        return frame.df.reset_index(drop=True)
+
+    def _query(self, sparql: str) -> list[dict[str, Any]]:
+        """A raw SPARQL query, asked once: only a refresh that looks for members asks again."""
+        if sparql not in self._answers:
+            self._answers[sparql] = self.repo._query(sparql)
+        return self._answers[sparql]
+
+    def refresh(self, *, members: bool = False) -> bool:
+        """Refresh every frame; whether any table now differs."""
+        if members:
+            self._answers.clear()
+        moved = [bool(f.refresh(members=members)) for f in self.frames.values()]
+        return any(moved)
+
+
 class SimExportError(ValueError):
     """The graph holds something the target cannot represent.
 
@@ -175,6 +238,7 @@ class Exporter:
         self.repo = repo
         self.options = options
         self.sim: SimModel | None = None
+        self.tables = Tables(repo)
         self._problems: list[tuple[str, str]] = []
 
     def convert(self) -> SimModel:
@@ -203,16 +267,24 @@ class Exporter:
             ``None``.
         """
         self.sim = None
+        self.tables = Tables(self.repo)
         self.sim = self._convert()
         return self.sim
 
-    def refresh(self) -> SimDelta:
+    def refresh(self, *, members: bool = False) -> SimDelta:
         """Bring the model from the last :meth:`build` up to date.
 
         The model is updated in place, so whatever holds :attr:`sim` sees the
         new values, and the returned :class:`SimDelta` says what moved.
         Targets override this to patch the model without converting it again;
         this version converts, compares and copies.
+
+        Parameters
+        ----------
+        members : bool
+            Also look for equipment the store gained or lost. Targets that
+            read through :attr:`tables` pay one query per table for it; this
+            version converts anyway and ignores it.
 
         Raises
         ------
@@ -229,10 +301,15 @@ class Exporter:
         delta = diff_models(self.sim, new)
         delta.rebuilt = True
         delta.reason = "the exporter rebuilds the model to refresh it"
+        self._adopt(new)
+        return delta
+
+    def _adopt(self, new: SimModel) -> None:
+        """Copy ``new`` over :attr:`sim`, so whatever holds it sees the change."""
+        assert self.sim is not None
         for kept, fresh in ((self.sim.model, new.model), (self.sim.ids, new.ids)):
             kept.clear()
             kept.update(fresh)
-        return delta
 
 
 def register(name: str) -> Callable[[type[Exporter]], type[Exporter]]:
