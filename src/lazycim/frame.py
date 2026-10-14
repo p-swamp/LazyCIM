@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -113,7 +114,8 @@ class LiveFrame:
 
         Reads again what the repository's cache policy has expired, in the
         same batches a projection uses, and nothing else: with nothing expired
-        it costs no query.
+        it costs no query. To refresh several frames at once for fewer queries,
+        see :func:`refresh_frames`.
 
         Parameters
         ----------
@@ -127,23 +129,15 @@ class LiveFrame:
             What a column reaches through a relationship still follows the
             policy.
         """
-        if self._matches_nothing:
-            return FrameDelta()
+        return refresh_frames([self], members=members, force=force)[0]
 
+    def _apply(self, rows: list[dict[int, str]]) -> FrameDelta:
+        """Read the table of `rows` again, and say how it differs from the last."""
         query = self.query
-        repository = query.repository
-        plan = query._compile_plan()
-        scope_count = len(plan.scope_variables)
+        scope_count = len(query._compile_plan().scope_variables)
         before = self.df
 
-        rows = query._scope_rows(plan) if members else self.scope_rows
-        if force:
-            cache = repository.object_cache
-            repository.expire(*(cache[row[0]] for row in rows if row[0] in cache))
-
         query._prefetch_for_projection(rows, self.columns, self.depth)
-        # An object the store no longer holds is evicted by the refresh.
-        rows = [row for row in rows if row[0] in repository.object_cache]
         self.scope_rows = rows
         after = self._table(rows, scope_count)
 
@@ -163,3 +157,85 @@ class LiveFrame:
             for change in delta.changes:
                 before.at[change.mrid, change.column] = change.new
         return delta
+
+    @property
+    def _is_plain(self) -> bool:
+        """Whether the plan is only "every instance of a class"."""
+        query = self.query
+        return (
+            query.root_class is not None
+            and not query.traversal
+            and not query.expressions
+        )
+
+
+def refresh_frames(
+    frames: Sequence[LiveFrame], *, members: bool = False, force: bool = False
+) -> list[FrameDelta]:
+    """Refresh many frames for fewer queries than refreshing each.
+
+    What each frame holds is read again in one batch, not one per frame, and
+    with ``members`` the plans of frames that match every instance of a class
+    run as one query. The result is what each frame's
+    :meth:`~LiveFrame.refresh` would have returned, in the order of ``frames``.
+    """
+    live = [frame for frame in frames if not frame._matches_nothing]
+    rows = {id(frame): frame.scope_rows for frame in live}
+    if members:
+        rows.update(_members(live))
+
+    for repository, uris in _roots(live, rows):
+        repository.prefetch(uris, fresh=force)
+
+    # An object the store no longer holds is evicted by the refresh.
+    for frame in live:
+        cache = frame.query.repository.object_cache
+        rows[id(frame)] = [row for row in rows[id(frame)] if row[0] in cache]
+
+    deltas = {id(frame): frame._apply(rows[id(frame)]) for frame in live}
+    return [deltas.get(id(frame), FrameDelta()) for frame in frames]
+
+
+def _roots(
+    frames: Sequence[LiveFrame], rows: dict[int, list[dict[int, str]]]
+) -> list[tuple[Any, list[str]]]:
+    """Per repository, the URIs of every frame's rows."""
+    found: list[tuple[Any, list[str]]] = []
+    for frame in frames:
+        repository = frame.query.repository
+        uris = next((u for r, u in found if r is repository), None)
+        if uris is None:
+            uris = []
+            found.append((repository, uris))
+        uris.extend(row[0] for row in rows[id(frame)])
+    return found
+
+
+def _members(frames: Sequence[LiveFrame]) -> dict[int, list[dict[int, str]]]:
+    """The rows each frame's plan matches now, from as few queries as possible.
+
+    Frames matching every instance of a class share one query; any other asks
+    its own.
+    """
+    found: dict[int, list[dict[int, str]]] = {}
+    plain = [frame for frame in frames if frame._is_plain]
+    for frame in frames:
+        if frame not in plain:
+            query = frame.query
+            found[id(frame)] = query._scope_rows(query._compile_plan())
+
+    for repository in {
+        id(f.query.repository): f.query.repository for f in plain
+    }.values():
+        group = [f for f in plain if f.query.repository is repository]
+        branches = [
+            f"{{ {f.query._compile_plan().patterns} BIND({i} AS ?frame) }}"
+            for i, f in enumerate(group)
+        ]
+        union = " UNION ".join(branches)
+        answer = repository._query(
+            f"SELECT DISTINCT ?frame ?root WHERE {{ {union} }}", kind="plan"
+        )
+        for i, f in enumerate(group):
+            found[id(f)] = [{0: r["root"]} for r in answer if int(r["frame"]) == i]
+    return found

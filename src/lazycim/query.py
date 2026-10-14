@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -313,16 +313,25 @@ class CIMQuery:
                 if level < len(path.segments)
             ]
             pending: list[str] = []
+            identities: list[str] = []
             stepped: list[tuple[Path, list[Any]]] = []
 
             for path, values in frontiers:
                 containers = self._step_frontier(values, path, level)
+                # What is read off the next hop is only its mRID: it must be
+                # loaded, but an expired copy is as good as a fresh one.
+                reads_identity = level == len(path.segments) - 2 and (
+                    path.segments[-1] == "mRID"
+                )
                 self._collect_uris(
-                    containers, pending, index=path.indices[level], refreshed=refreshed
+                    containers,
+                    identities if reads_identity else pending,
+                    index=path.indices[level],
+                    refreshed=refreshed,
                 )
                 stepped.append((path, containers))
 
-            self._prefetch(pending, refreshed)
+            self._prefetch(pending, refreshed, identities)
 
             frontiers = [
                 (path, self._expand_frontier(containers, path, level))
@@ -365,14 +374,26 @@ class CIMQuery:
 
         return expanded
 
-    def _prefetch(self, uris: list[str], refreshed: set[str] | None) -> None:
-        """Load `uris`, reading them from the store when the query is fresh."""
-        if not uris:
+    def _prefetch(
+        self,
+        uris: list[str],
+        refreshed: set[str] | None,
+        identities: Sequence[str] = (),
+    ) -> None:
+        """Load `uris`, reading them from the store when the query is fresh.
+
+        `identities` are loaded when missing and otherwise left as they are,
+        unless something else in `uris` reads them for more than their mRID.
+        """
+        if not uris and not identities:
             return
+        options: dict[str, Any] = {}
+        if identities:
+            options["load_only"] = set(identities).difference(uris)
         if refreshed is None:
-            self.repository.prefetch(uris)
+            self.repository.prefetch([*uris, *identities], **options)
         else:
-            self.repository.prefetch(uris, fresh=True)
+            self.repository.prefetch([*uris, *identities], fresh=True, **options)
             refreshed.update(uris)
 
     def _prefetch_automatic_projection(

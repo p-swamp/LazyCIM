@@ -11,6 +11,7 @@ import pytest
 from rdflib import URIRef
 
 from lazycim import CachePolicy, CIMRepository, F, L
+from lazycim.frame import refresh_frames
 
 from ..conftest import RecordingRDFStore, set_literal
 from ..fixtures.graphs import (
@@ -219,3 +220,102 @@ def test_a_forced_refresh_reads_what_the_policy_would_keep(store):
     delta = frame.refresh(force=True)
 
     assert [(c.mrid, c.new) for c in delta.changes] == [(LINE_MRID, 0.07)]
+
+
+# ======================================================
+# Several frames at once
+# ======================================================
+
+
+def test_frames_refreshed_together_each_get_their_own_changes(repo, store, clock):
+    lines = repo.query(L.ACLineSegments).frame(r=F.r)
+    places = repo.query(L.Locations).frame(mrid=F.mRID)
+    set_literal(store, LINE_URI, f"{CIM}Conductor.r", 0.07)
+    clock.advance(10)
+
+    line_delta, place_delta = refresh_frames([lines, places])
+
+    assert [c.new for c in line_delta.changes] == [0.07]
+    assert not place_delta
+
+
+def test_frames_looking_for_rows_together_each_get_their_own_rows(repo, store):
+    lines = repo.query(L.ACLineSegments).frame(r=F.r)
+    places = repo.query(L.Locations).frame(mrid=F.mRID)
+    add_line(store, "http://grid/Line_2", "LINE-2", 0.2)
+
+    line_delta, place_delta = refresh_frames([lines, places], members=True)
+
+    assert line_delta.added == ["LINE-2"]
+    assert not place_delta
+    assert list(places.df.index) == list(places.df.index.unique())
+
+
+def test_a_frame_that_is_not_plain_asks_for_its_rows_alone(repo, store):
+    cheap = repo.query(L.ACLineSegments).where(F.r < 0.1).frame(r=F.r)
+    everything = repo.query(L.ACLineSegments).frame(r=F.r)
+    add_line(store, "http://grid/Line_2", "LINE-2", 0.2)
+    add_line(store, "http://grid/Line_3", "LINE-3", 0.01)
+
+    cheap_delta, all_delta = refresh_frames([cheap, everything], members=True)
+
+    assert cheap_delta.added == ["LINE-3"]
+    assert sorted(all_delta.added) == ["LINE-2", "LINE-3"]
+
+
+def test_a_forced_refresh_of_several_frames_reads_them_all(store):
+    repo = CIMRepository(store, default_namespace=CIM)
+    lines = repo.query(L.ACLineSegments).frame(r=F.r)
+    set_literal(store, LINE_URI, f"{CIM}Conductor.r", 0.07)
+
+    assert not any(refresh_frames([lines]))
+    (delta,) = refresh_frames([lines], force=True)
+
+    assert [c.new for c in delta.changes] == [0.07]
+
+
+def test_no_frames_refresh_to_nothing():
+    assert refresh_frames([]) == []
+
+
+# ======================================================
+# Objects read only for their mRID
+# ======================================================
+
+
+def test_an_expired_object_read_only_for_its_mrid_is_not_refreshed(repo, store, clock):
+    frame = repo.query(L.ACLineSegments).frame(location=F.Location.mRID)
+    location = repo.from_mRID(frame.df["location"].iloc[0])
+    set_literal(store, location.uri, f"{CIM}IdentifiedObject.name", "moved")
+    clock.advance(10)
+
+    frame.refresh()
+
+    # Reading the name would refetch it, so ask whether it is still expired.
+    assert repo._expiry.is_stale(location, clock())
+
+
+def test_an_object_read_for_a_value_as_well_is_refreshed(repo, store, clock):
+    frame = repo.query(L.ACLineSegments).frame(
+        location=F.Location.mRID, name=F.Location.name
+    )
+    location = repo.from_mRID(frame.df["location"].iloc[0])
+    set_literal(store, location.uri, f"{CIM}IdentifiedObject.name", "moved")
+    clock.advance(10)
+
+    delta = frame.refresh()
+
+    assert location.name == "moved"
+    assert [c.new for c in delta.changes] == ["moved"]
+
+
+def test_prefetch_loads_a_missing_object_it_is_told_to_only_load(repo, store, clock):
+    line = repo.from_uri(LINE_URI)
+    clock.advance(10)
+
+    repo.prefetch(
+        [LINE_URI, "http://grid/Term_1"], load_only={LINE_URI, "http://grid/Term_1"}
+    )
+
+    assert "http://grid/Term_1" in repo.object_cache
+    assert repo._expiry.is_stale(line, clock())

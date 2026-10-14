@@ -26,6 +26,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from lazycim.frame import refresh_frames
+
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -199,8 +201,8 @@ class Tables:
         """Refresh every frame; whether any table now differs."""
         if members:
             self._answers.clear()
-        moved = [bool(f.refresh(members=members)) for f in self.frames.values()]
-        return any(moved)
+        deltas = refresh_frames(list(self.frames.values()), members=members)
+        return any(bool(delta) for delta in deltas)
 
 
 class SimExportError(ValueError):
