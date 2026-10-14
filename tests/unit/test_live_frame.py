@@ -8,12 +8,14 @@ query at all.
 """
 
 import pytest
+from rdflib import URIRef
 
 from lazycim import CachePolicy, CIMRepository, F, L
 
 from ..conftest import RecordingRDFStore, set_literal
 from ..fixtures.graphs import (
     CIM,
+    RDF_TYPE,
     add_sample_ontology,
     sample_cim_graph,
     synthetic_cim_graph,
@@ -133,3 +135,87 @@ def test_a_value_missing_on_some_rows_is_not_reported_as_a_change(clock):
     clock.advance(10)
 
     assert not frame.refresh()
+
+
+# ======================================================
+# Rows that appear or disappear
+# ======================================================
+
+
+def add_line(store, uri: str, mrid: str, r: float) -> None:
+    """Commit a new line behind the repository's back."""
+    store.add_triple(uri, RDF_TYPE, f"{CIM}ACLineSegment")
+    set_literal(store, uri, f"{CIM}IdentifiedObject.mRID", mrid)
+    set_literal(store, uri, f"{CIM}Conductor.r", r)
+
+
+def test_a_refresh_does_not_look_for_new_rows_unless_asked(repo, store):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    add_line(store, "http://grid/Line_2", "LINE-2", 0.2)
+    store.reset_counts()
+
+    delta = frame.refresh()
+
+    assert store.query_count == 0
+    assert "LINE-2" not in frame.df.index
+    assert not delta.added
+
+
+def test_a_refresh_can_look_for_new_rows(repo, store):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    add_line(store, "http://grid/Line_2", "LINE-2", 0.2)
+
+    delta = frame.refresh(members=True)
+
+    assert delta.added == ["LINE-2"]
+    assert frame.df.loc["LINE-2", "r"] == 0.2
+    assert LINE_MRID in frame.df.index
+    assert bool(delta)
+
+
+def test_looking_for_new_rows_costs_the_plan_query_when_nothing_else_moved(repo, store):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    store.reset_counts()
+
+    frame.refresh(members=True)
+
+    assert store.query_count == 1
+
+
+def test_a_refresh_that_looks_for_rows_drops_the_ones_the_store_lost(repo, store):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    store.graph.remove((URIRef(LINE_URI), None, None))
+
+    delta = frame.refresh(members=True)
+
+    assert delta.removed == [LINE_MRID]
+    assert LINE_MRID not in frame.df.index
+
+
+def test_a_refresh_notices_a_row_the_store_lost_as_its_object_expires(
+    repo, store, clock
+):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    store.graph.remove((URIRef(LINE_URI), None, None))
+    clock.advance(10)
+
+    delta = frame.refresh()
+
+    assert delta.removed == [LINE_MRID]
+    assert LINE_MRID not in frame.df.index
+
+
+# ======================================================
+# Not waiting for the policy
+# ======================================================
+
+
+def test_a_forced_refresh_reads_what_the_policy_would_keep(store):
+    repo = CIMRepository(store, default_namespace=CIM)
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    set_literal(store, LINE_URI, f"{CIM}Conductor.r", 0.07)
+
+    assert not frame.refresh()
+    delta = frame.refresh(force=True)
+
+    assert [(c.mrid, c.new) for c in delta.changes] == [(LINE_MRID, 0.07)]
