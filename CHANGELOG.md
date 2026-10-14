@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.1](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.0...lazycim-v0.2.1) (2026-10-14)
+
+
+### Features
+
+* **frame:** build a table from a query that keeps its rows and columns ([4d9c2e4](https://github.com/p-swamp/LazyCIM/commit/4d9c2e442bdcb94e33fd693d8131f817b6b103cc))
+* **frame:** refresh a frame with what its cache policy has expired ([deb5dc1](https://github.com/p-swamp/LazyCIM/commit/deb5dc11e5924a2a5f2edd302124e0b3935559ae))
+* **frame:** refresh can look for added and lost rows, or ignore the policy ([cdd358f](https://github.com/p-swamp/LazyCIM/commit/cdd358f21c40c796642cd376fc1a5df0e918b65d))
+* **sim:** refresh a model and say what changed ([1b30865](https://github.com/p-swamp/LazyCIM/commit/1b30865e552937e98e1ec5c006e990b7ad1cac6f))
+* **sim:** refresh a simulator model from the store, at the cost of what expired ([#42](https://github.com/p-swamp/LazyCIM/issues/42)) ([5a5de73](https://github.com/p-swamp/LazyCIM/commit/5a5de73356cf8edcccbde3f47c1edd340e1814fb))
+* **sim:** refresh a TOPS model from the tables the cache policy expired ([1a90761](https://github.com/p-swamp/LazyCIM/commit/1a90761d944d14d925bca1270ab1f73077b1b8c2))
+
+
+### Performance
+
+* **frame:** refresh many frames in one batch and one membership query ([ce17f80](https://github.com/p-swamp/LazyCIM/commit/ce17f801d7f90bea6f6401a0eb3769eb814e3149))
+
+
+### Documentation
+
+* **sim:** describe refreshing several frames and the cost on Nordic44 ([a65ea8b](https://github.com/p-swamp/LazyCIM/commit/a65ea8b531aa7380c0ca562a58dc3fe68db562da))
+* **sim:** explain refreshing a table and a simulator model ([18e2779](https://github.com/p-swamp/LazyCIM/commit/18e27799e81aad017321106bdf8fcf2bfa6e982f))
+
 ## [0.2.0](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.1.6...lazycim-v0.2.0) (2026-10-14)
 
 
