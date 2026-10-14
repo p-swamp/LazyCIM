@@ -421,7 +421,13 @@ class CIMRepository:
         self.prefetch(requested, fresh=fresh)
         return [self.from_uri(uri) for uri in requested]
 
-    def prefetch(self, uris: Iterable[str], *, fresh: bool = False) -> None:
+    def prefetch(
+        self,
+        uris: Iterable[str],
+        *,
+        fresh: bool = False,
+        load_only: Collection[str] = (),
+    ) -> None:
         """Load every resource in `uris` that is missing or expired, in bounded queries.
 
         Missing resources are loaded; cached ones whose fields expired under
@@ -435,6 +441,9 @@ class CIMRepository:
             The resources to load.
         fresh : bool
             Treat every cached resource as expired, whatever its policy says.
+        load_only : Collection[str]
+            Resources to load when missing but never to refresh, for a caller
+            that reads nothing off them but their mRID, which never expires.
         """
         missing: list[str] = []
         expired: list[DynamicCIMObject] = []
@@ -448,6 +457,8 @@ class CIMRepository:
             cached = self.object_cache.get(uri)
             if cached is None:
                 missing.append(uri)
+            elif uri in load_only:
+                continue
             elif fresh:
                 # Same exemptions as a refresh(): pending work is not the
                 # store's to overwrite.

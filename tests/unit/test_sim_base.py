@@ -1,8 +1,19 @@
 """The simulator exporter base: registry, strict errors, the build contract."""
 
+import copy
+from typing import ClassVar
+
 import pytest
 
-from lazycim.sim import Exporter, SimExportError, SimModel, base, get_exporter, register
+from lazycim.sim import (
+    Exporter,
+    RowChange,
+    SimExportError,
+    SimModel,
+    base,
+    get_exporter,
+    register,
+)
 
 
 class DemoExporter(Exporter):
@@ -116,3 +127,113 @@ def test_objects_that_share_a_name_get_a_short_mrid_suffix():
         "87654321-bbbb": "X [87654321]",
         "c": "Y",
     }
+
+
+# ======================================================
+# Refreshing
+# ======================================================
+
+
+class Drifting(Exporter):
+    """A target whose graph can change between two conversions."""
+
+    loads: ClassVar[list[list]] = []
+    slack: ClassVar[str] = "B1"
+    bad: ClassVar[bool] = False
+
+    def convert(self):
+        if self.bad:
+            self.fail("L1", "has no p")
+        model = {
+            "slack_bus": self.slack,
+            "loads": [["name", "P", "Q"], *(list(row) for row in self.loads)],
+        }
+        ids = {"loads": {row[0]: f"uuid-{row[0]}" for row in self.loads}}
+        return SimModel(model, ids)
+
+
+@pytest.fixture
+def drifting(monkeypatch):
+    register("drifting")(Drifting)
+    monkeypatch.setattr(Drifting, "loads", [["L1", 10.0, 1.0], ["L2", 5.0, 0.5]])
+    monkeypatch.setattr(Drifting, "slack", "B1")
+    monkeypatch.setattr(Drifting, "bad", False)
+    exporter = get_exporter("drifting", object())
+    exporter.build()
+    return exporter
+
+
+def test_a_refresh_needs_a_model_to_refresh():
+    exporter = get_exporter("demo", object())
+
+    with pytest.raises(RuntimeError, match=r"^call build\(\) before refresh\(\)$"):
+        exporter.refresh()
+
+
+def test_a_refresh_with_nothing_changed_reports_nothing(drifting):
+    delta = drifting.refresh()
+
+    assert not delta
+    assert delta.changes == [] and delta.added == [] and delta.removed == []
+
+
+def test_a_refresh_names_the_value_that_changed(drifting, monkeypatch):
+    monkeypatch.setattr(Drifting, "loads", [["L1", 12.0, 1.0], ["L2", 5.0, 0.5]])
+
+    delta = drifting.refresh()
+
+    assert delta.changes == [
+        RowChange("loads", "L1", "uuid-L1", "P", old=10.0, new=12.0)
+    ]
+    assert bool(delta)
+
+
+def test_a_refresh_names_the_rows_that_came_and_went(drifting, monkeypatch):
+    monkeypatch.setattr(Drifting, "loads", [["L2", 5.0, 0.5], ["L3", 1.0, 0.1]])
+
+    delta = drifting.refresh()
+
+    assert delta.added == [("loads", "L3")]
+    assert delta.removed == [("loads", "L1")]
+    assert delta.changes == []
+
+
+def test_a_refresh_reports_a_setting_of_the_model_that_moved(drifting, monkeypatch):
+    monkeypatch.setattr(Drifting, "slack", "B2")
+
+    delta = drifting.refresh()
+
+    assert delta.changes == [
+        RowChange("model", "", None, "slack_bus", old="B1", new="B2")
+    ]
+
+
+def test_a_refresh_updates_the_model_in_place(drifting, monkeypatch):
+    sim, model, ids = drifting.sim, drifting.sim.model, drifting.sim.ids
+    monkeypatch.setattr(Drifting, "loads", [["L1", 12.0, 1.0], ["L3", 1.0, 0.1]])
+
+    drifting.refresh()
+
+    assert drifting.sim is sim
+    assert sim.model is model and sim.ids is ids
+    assert model["loads"] == [["name", "P", "Q"], ["L1", 12.0, 1.0], ["L3", 1.0, 0.1]]
+    assert ids == {"loads": {"L1": "uuid-L1", "L3": "uuid-L3"}}
+
+
+def test_a_default_refresh_says_it_rebuilt_the_model(drifting):
+    delta = drifting.refresh()
+
+    assert delta.rebuilt is True
+    assert delta.reason == "the exporter rebuilds the model to refresh it"
+
+
+def test_a_refresh_that_hits_a_problem_leaves_the_model_as_it_was(
+    drifting, monkeypatch
+):
+    before = copy.deepcopy(drifting.sim.model)
+    monkeypatch.setattr(Drifting, "bad", True)
+
+    with pytest.raises(SimExportError):
+        drifting.refresh()
+
+    assert drifting.sim.model == before

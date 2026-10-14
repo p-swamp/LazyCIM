@@ -320,6 +320,73 @@ did not, but an edit that leaves all of those unchanged goes unseen. The probe
 scans the triples, so on a very large store, scope it or probe less often.
 Probes are recorded under their own query kind, `by_kind["probe"]`.
 
+## Keeping a table up to date
+
+A DataFrame is a copy: it does not change when the store does. `query.frame()`
+takes the same columns as `to_dataframe()` and returns a `LiveFrame`, which
+keeps what it needs to bring its table up to date. The table is `frame.df`,
+indexed by the mRID of each matched resource:
+
+```python
+from lazycim import F
+
+watched = load_toy(cache_policy=CachePolicy({L.ACLineSegment.r: 10}), clock=clock)
+frame = watched.query(L.ACLineSegments).frame(r=F.r)
+row = watched.from_mRID("LINE-1")
+
+assert frame.df.loc["LINE-1", "r"] == 0.05
+```
+
+`frame.refresh()` reads again what the cache policy has expired, and nothing
+else. With nothing expired it costs no query. Once something has, it costs the
+same batch a projection costs, however many rows the frame holds:
+
+```python
+watched.db.graph.set((URIRef(row.uri), URIRef(f"{CIM}ACLineSegment.r"), Literal(0.09)))
+
+with watched.measure() as work:
+    assert not frame.refresh()  # inside its ten seconds
+
+assert work.queries == 0
+
+clock.now += 10
+with watched.measure() as work:
+    delta = frame.refresh()
+
+assert work.queries == 2
+assert [(c.mrid, c.column, c.old, c.new) for c in delta.changes] == [
+    ("LINE-1", "r", 0.05, 0.09)
+]
+assert frame.df.loc["LINE-1", "r"] == 0.09
+```
+
+The returned `FrameDelta` lists each value that moved as a `CellChange`. The
+values of `frame.df` are patched in place.
+
+The policy says when a value may have changed. It says nothing about which
+rows exist, so two options go further:
+
+- **`refresh(members=True)`** runs the query's plan again, one query, and adds
+  the rows the store gained and drops the ones it lost. They are listed in
+  `delta.added` and `delta.removed`, by mRID. When rows come or go `frame.df` is
+  replaced by a new table, so read it from the frame rather than keeping it.
+- **`refresh(force=True)`** treats the objects of the rows as expired, whatever
+  the policy says. What a column reaches *through a relationship* still follows
+  the policy.
+
+A row whose object the store no longer holds is dropped by any refresh that
+reads it again.
+
+**Several frames** refresh for fewer queries together than one by one.
+`refresh_frames([a, b, c])` from `lazycim.frame` reads the rows of all of them
+in one batch, and with `members=True` runs the plans of the frames that match
+every instance of a class as one query. A path that ends in `.mRID` loads the
+object it passes through when missing but does not refresh it: an mRID never
+expires.
+
+[Simulator models](simulation.md#keep-a-model-up-to-date) are built from
+frames, which is how a model can follow the store.
+
 ## Objects deleted in the store
 
 If a refetch finds nothing left of an object, the object is evicted from the

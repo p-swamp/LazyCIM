@@ -23,10 +23,15 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from lazycim.frame import refresh_frames
+
 if TYPE_CHECKING:
+    import pandas as pd
+
+    from lazycim.frame import LiveFrame
     from lazycim.repository import CIMRepository
 
 #: The registered exporters, by name.
@@ -47,6 +52,157 @@ class SimModel:
 
     model: dict[str, Any]
     ids: dict[str, dict[str, str]]
+
+
+@dataclass(frozen=True)
+class RowChange:
+    """One value of a model that differs after a refresh.
+
+    ``component`` is ``"model"`` for a setting of the model itself, such as the
+    slack bus, and then ``name`` is empty and ``mrid`` is ``None``.
+    """
+
+    component: str
+    name: str
+    mrid: str | None
+    column: str
+    old: Any
+    new: Any
+
+
+@dataclass
+class SimDelta:
+    """What a refresh changed in a :class:`SimModel`.
+
+    Attributes
+    ----------
+    changes : list[RowChange]
+        Values that moved in rows the model already had.
+    added, removed : list[tuple[str, str]]
+        The ``(component, row name)`` of rows that appeared or went.
+    rebuilt : bool
+        Whether the structure of the model changed rather than only values, so
+        a caller that keeps a live simulation knows it has to start over.
+    reason : str | None
+        Why it was rebuilt.
+    """
+
+    changes: list[RowChange] = field(default_factory=list)
+    added: list[tuple[str, str]] = field(default_factory=list)
+    removed: list[tuple[str, str]] = field(default_factory=list)
+    rebuilt: bool = False
+    reason: str | None = None
+
+    def __bool__(self) -> bool:
+        return bool(self.changes or self.added or self.removed)
+
+
+def _tables(model: dict[str, Any]) -> dict[str, list[list[Any]]]:
+    """The tables of a model: a header row, then rows that start with their name.
+
+    A component can also hold tables by name, as TOPS does for generators; the
+    component then stands for each of them.
+    """
+    tables: dict[str, list[list[Any]]] = {}
+    for component, value in model.items():
+        if isinstance(value, dict):
+            value = next(iter(value.values()), None)
+        if isinstance(value, list) and value and isinstance(value[0], list):
+            tables[component] = value
+    return tables
+
+
+def diff_models(old: SimModel, new: SimModel) -> SimDelta:
+    """What differs between two models built the way :class:`SimModel` says.
+
+    Rows are matched by name within a component, columns by the header.
+    """
+    delta = SimDelta()
+    before, after = _tables(old.model), _tables(new.model)
+
+    for component in [*before, *(c for c in after if c not in before)]:
+        old_rows = {row[0]: row for row in before.get(component, [[]])[1:]}
+        new_rows = {row[0]: row for row in after.get(component, [[]])[1:]}
+        delta.removed += [(component, n) for n in old_rows if n not in new_rows]
+        delta.added += [(component, n) for n in new_rows if n not in old_rows]
+        header = after.get(component, before.get(component))[0]
+        for name, row in new_rows.items():
+            if name not in old_rows:
+                continue
+            mrid = new.ids.get(component, {}).get(name)
+            delta.changes += [
+                RowChange(component, name, mrid, column, was, now)
+                for column, was, now in zip(header, old_rows[name], row, strict=False)
+                if was != now
+            ]
+
+    settings = (k for k in new.model if k not in after and k not in before)
+    delta.changes += [
+        RowChange("model", "", None, key, old.model.get(key), new.model[key])
+        for key in settings
+        if old.model.get(key) != new.model[key]
+    ]
+    return delta
+
+
+class _TableQuery:
+    """What ``repo.query(token)`` offers an exporter, answered from a frame."""
+
+    def __init__(self, tables: Tables, token: Any, polymorphic: bool):
+        self.tables = tables
+        self.token = token
+        self.polymorphic = polymorphic
+
+    def to_dataframe(self, **columns: Any) -> pd.DataFrame:
+        return self.tables.read(self.token, polymorphic=self.polymorphic, **columns)
+
+
+class Tables:
+    """The tables an exporter reads, each kept as a refreshable frame.
+
+    It stands in for the repository: ``tables.query(token).to_dataframe(...)``
+    answers like the repository's, so the helpers that take a repository take
+    this too. The first read of a table queries; a later one is answered by the
+    frame that holds it, and :meth:`refresh` brings every frame up to date at
+    the cost of what the repository's cache policy has expired.
+    """
+
+    def __init__(self, repo: CIMRepository):
+        self.repo = repo
+        self.frames: dict[tuple, LiveFrame] = {}
+        self._answers: dict[str, list[dict[str, Any]]] = {}
+
+    def query(self, token: Any, *, polymorphic: bool = True) -> _TableQuery:
+        """A query over ``token`` that can only be projected to a table."""
+        return _TableQuery(self, token, polymorphic)
+
+    def read(
+        self, token: Any, *, polymorphic: bool = True, **columns: Any
+    ) -> pd.DataFrame:
+        """The table of ``token`` with ``columns``, as ``to_dataframe`` builds it."""
+        key = (
+            repr(token),
+            polymorphic,
+            tuple((n, repr(c)) for n, c in columns.items()),
+        )
+        frame = self.frames.get(key)
+        if frame is None:
+            query = self.repo.query(token, polymorphic=polymorphic)
+            frame = self.frames[key] = query.frame(**columns)
+        return frame.df.reset_index(drop=True)
+
+    def _query(self, sparql: str) -> list[dict[str, Any]]:
+        """A raw SPARQL query, asked once: only a refresh that looks for members asks again."""
+        if sparql not in self._answers:
+            self._answers[sparql] = self.repo._query(sparql)
+        return self._answers[sparql]
+
+    def refresh(self, *, members: bool = False) -> bool:
+        """Refresh every frame; whether any table now differs."""
+        if members:
+            self._answers.clear()
+        deltas = refresh_frames(list(self.frames.values()), members=members)
+        return any(bool(delta) for delta in deltas)
 
 
 class SimExportError(ValueError):
@@ -84,6 +240,7 @@ class Exporter:
         self.repo = repo
         self.options = options
         self.sim: SimModel | None = None
+        self.tables = Tables(repo)
         self._problems: list[tuple[str, str]] = []
 
     def convert(self) -> SimModel:
@@ -94,6 +251,14 @@ class Exporter:
         """Record that ``mrid`` cannot be exported; :meth:`build` will raise."""
         self._problems.append((mrid, why))
 
+    def _convert(self) -> SimModel:
+        """:meth:`convert`, raising what it reported."""
+        self._problems = []
+        sim = self.convert()
+        if self._problems:
+            raise SimExportError(self.name, self._problems)
+        return sim
+
     def build(self) -> SimModel:
         """The model for the graph as it is now.
 
@@ -103,15 +268,50 @@ class Exporter:
             When :meth:`convert` reported any problem. :attr:`sim` is then
             ``None``.
         """
-        self._problems = []
         self.sim = None
+        self.tables = Tables(self.repo)
+        self.sim = self._convert()
+        return self.sim
 
-        sim = self.convert()
-        if self._problems:
-            raise SimExportError(self.name, self._problems)
+    def refresh(self, *, members: bool = False) -> SimDelta:
+        """Bring the model from the last :meth:`build` up to date.
 
-        self.sim = sim
-        return sim
+        The model is updated in place, so whatever holds :attr:`sim` sees the
+        new values, and the returned :class:`SimDelta` says what moved.
+        Targets override this to patch the model without converting it again;
+        this version converts, compares and copies.
+
+        Parameters
+        ----------
+        members : bool
+            Also look for equipment the store gained or lost. Targets that
+            read through :attr:`tables` pay one query per table for it; this
+            version converts anyway and ignores it.
+
+        Raises
+        ------
+        RuntimeError
+            Before :meth:`build`.
+        SimExportError
+            When the graph now holds something the target cannot represent.
+            The model is left as it was.
+        """
+        if self.sim is None:
+            raise RuntimeError("call build() before refresh()")
+
+        new = self._convert()
+        delta = diff_models(self.sim, new)
+        delta.rebuilt = True
+        delta.reason = "the exporter rebuilds the model to refresh it"
+        self._adopt(new)
+        return delta
+
+    def _adopt(self, new: SimModel) -> None:
+        """Copy ``new`` over :attr:`sim`, so whatever holds it sees the change."""
+        assert self.sim is not None
+        for kept, fresh in ((self.sim.model, new.model), (self.sim.ids, new.ids)):
+            kept.clear()
+            kept.update(fresh)
 
 
 def register(name: str) -> Callable[[type[Exporter]], type[Exporter]]:

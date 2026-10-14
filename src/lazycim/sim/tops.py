@@ -60,7 +60,15 @@ from collections import defaultdict
 from typing import Any
 
 from lazycim import F, L
-from lazycim.sim.base import Exporter, SimModel, missing, register, unique_names
+from lazycim.sim.base import (
+    Exporter,
+    SimDelta,
+    SimModel,
+    diff_models,
+    missing,
+    register,
+    unique_names,
+)
 from lazycim.sim.controllers import SPECS, read_controllers
 from lazycim.sim.topology import (
     SWITCHES,
@@ -117,6 +125,10 @@ _PLL_DEFAULTS = {"T_filter": 0.1}
 _missing = missing
 
 
+#: The columns that name a bus. A value that moves in one of them rewires the model.
+_BUS_COLUMNS = {"bus", "from_bus", "to_bus"}
+
+
 @register("tops")
 class TopsExporter(Exporter):
     """Reads the graph into a TOPS model dict. See the module for the options."""
@@ -147,8 +159,8 @@ class TopsExporter(Exporter):
         if as_branches:
             self.ids["open_switches"] = {}
 
-        terminals = terminal_table(self.repo)
-        buses = connectivity_buses(self.repo, terminals, switches=not as_branches)
+        terminals = terminal_table(self.tables)
+        buses = connectivity_buses(self.tables, terminals, switches=not as_branches)
         self._index_buses(terminals, buses)
         self.lines()
         if as_branches:
@@ -174,13 +186,44 @@ class TopsExporter(Exporter):
 
         return SimModel(self._model(), self.ids)
 
+    def refresh(self, *, members: bool = False) -> SimDelta:
+        """Bring the model up to date with what the cache policy has expired.
+
+        Every table the last :meth:`build` read is a frame, and only the
+        objects the policy has expired are read again: with none expired this
+        costs no query. The model is then derived again from the tables, which
+        costs none, and the difference is copied over the model in place.
+
+        ``delta.rebuilt`` is set when rows came or went, or a branch moved to
+        other buses, which a running simulation cannot absorb.
+
+        Parameters
+        ----------
+        members : bool
+            Also look for equipment the store gained or lost, at the price of
+            one plan query per table.
+        """
+        if self.sim is None:
+            raise RuntimeError("call build() before refresh()")
+        if not self.tables.refresh(members=members):
+            return SimDelta()
+
+        new = self._convert()
+        delta = diff_models(self.sim, new)
+        if delta.added or delta.removed:
+            delta.rebuilt, delta.reason = True, "rows were added or removed"
+        elif any(change.column in _BUS_COLUMNS for change in delta.changes):
+            delta.rebuilt, delta.reason = True, "equipment moved to other buses"
+        self._adopt(new)
+        return delta
+
     # ----------------------------------------------------------------------
     # The graph, indexed
     # ----------------------------------------------------------------------
 
     def _index_buses(self, terminals, buses: dict[str, str]) -> None:
         """Name every bus, and find the bus of every terminal."""
-        nodes = self.repo.query(L.ConnectivityNodes).to_dataframe(
+        nodes = self.tables.query(L.ConnectivityNodes).to_dataframe(
             mRID=F.mRID,
             name=F.name,
             kv=F.ConnectivityNodeContainer.BaseVoltage.nominalVoltage,
@@ -219,7 +262,7 @@ class TopsExporter(Exporter):
         rows = [
             row
             for token in tokens
-            for row in self.repo.query(token, polymorphic=False)
+            for row in self.tables.query(token, polymorphic=False)
             .to_dataframe(mRID=F.mRID, name=F.name, **columns)
             .itertuples()
         ]
@@ -275,7 +318,7 @@ class TopsExporter(Exporter):
         """
         closed_x = self.options.get("switch_impedance", 1e-4)
         open_x = self.options.get("open_impedance", 1e6)
-        states = switch_states(self.repo)
+        states = switch_states(self.tables)
         taken = set(self.ids["lines"])
         for row, name in self._read(*SWITCHES):
             terminals = self.ends.get(row.mRID, [])
@@ -299,7 +342,7 @@ class TopsExporter(Exporter):
         The ratio is that of the windings' rated voltages, tap changers
         included, against the nominal voltages of the buses they join.
         """
-        windings = self.repo.query(L.PowerTransformerEnds).to_dataframe(
+        windings = self.tables.query(L.PowerTransformerEnds).to_dataframe(
             mRID=F.mRID,
             transformer=F.PowerTransformer.mRID,
             number=F.endNumber,
@@ -309,7 +352,7 @@ class TopsExporter(Exporter):
             rated_u=F.ratedU,
             rated_s=F.ratedS,
         )
-        taps = self.repo.query(L.RatioTapChangers).to_dataframe(
+        taps = self.tables.query(L.RatioTapChangers).to_dataframe(
             end=F.TransformerEnd.mRID,
             step=F.step,
             neutral_step=F.neutralStep,
@@ -399,11 +442,11 @@ class TopsExporter(Exporter):
 
     def _solved_voltages(self) -> dict[str, float]:
         """The kV the state variables hold at each equipment's terminal."""
-        state = self.repo.query(L.SvVoltages).to_dataframe(
+        state = self.tables.query(L.SvVoltages).to_dataframe(
             node=F.TopologicalNode.mRID, v=F.v
         )
         solved = dict(zip(state.get("node", ()), state.get("v", ()), strict=True))
-        terminals = self.repo.query(L.Terminals).to_dataframe(
+        terminals = self.tables.query(L.Terminals).to_dataframe(
             equipment=F.ConductingEquipment.mRID, node=F.TopologicalNode.mRID
         )
         return {
@@ -420,7 +463,7 @@ class TopsExporter(Exporter):
         columns = {column: getattr(F, attr) for column, attr in _DYNAMICS.items()}
         dynamics = {
             row.machine: row._asdict()
-            for row in self.repo.query(L.SynchronousMachineTimeConstantReactances)
+            for row in self.tables.query(L.SynchronousMachineTimeConstantReactances)
             .to_dataframe(machine=F.SynchronousMachine.mRID, **columns)
             .itertuples()
         }
@@ -490,7 +533,7 @@ class TopsExporter(Exporter):
         """Governors, exciters and stabilizers, each a row of its TOPS model."""
         defaults = self.options.get("defaults") or {}
         machine = {mrid: name for name, mrid in self.ids["generators"].items()}
-        for found in read_controllers(self.repo):
+        for found in read_controllers(self.tables):
             name = machine.get(found.machine)
             if name is None:
                 continue  # a machine that is not exported has nothing to control

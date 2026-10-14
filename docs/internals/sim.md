@@ -126,6 +126,38 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   `IEEET1.T_r` has no CIM attribute, so it comes from `defaults`. A `PssIEEE1A`
   with `a1`, `a2` or `t6` non-zero, or a power input, has no `STAB1` equivalent.
 
+## How a refresh works
+
+The exporter reads every table through `Exporter.tables`, a `Tables` that keeps
+each one as a `LiveFrame` (see
+[Keeping a table up to date](../guide/caching.md#keeping-a-table-up-to-date)).
+`TopsExporter.refresh()`:
+
+1. refreshes every frame with `refresh_frames`, which reads again only the
+   objects the cache policy has expired: nothing, when none has. The rows of
+   all the frames go in one batch, 2 queries per `batch_size` objects, rather
+   than one batch per frame;
+2. derives the model again from the frames' tables, which asks the store for
+   nothing;
+3. compares the two models with `diff_models`, matching rows by name within a
+   component and columns by the header, and copies the new model over the old
+   in place.
+
+With `members=True` the plans of the frames that match every instance of a
+class run as one `UNION` query instead of one each. On Nordic44 a refresh with
+everything expired costs 16 queries, looking for new equipment 1, and a cold
+build 42. The queries left are the objects a column reads a value from through
+a relationship, such as a node's base voltage, and the batches themselves:
+raise the repository's `batch_size` to cut those.
+
+A refresh that finds nothing moved stops after step 1. The comparison still
+reads every row of every frame, which is Python work rather than queries; on
+Nordic44 it takes about 0.2 s.
+
+Row names come from `unique_names`, which looks at the whole set of objects, so
+a rename can rename its neighbours. The delta then shows rows removed and
+added, and `rebuilt` is set.
+
 ## Checked against
 
 The Nordic44 model with `create_dynamic=True` runs in TOPS: the initial state is

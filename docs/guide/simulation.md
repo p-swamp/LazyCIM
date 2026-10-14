@@ -50,6 +50,48 @@ in an empty repository, simulates it, then edits the graph and simulates again.
 `examples/Breakers, governors and PLLs in TOPS.ipynb` keeps the breakers with `switches_as_branches`,
 trips one live, then adds a governor to the graph and a PLL to every bus.
 
+## Keep a model up to date
+
+Over a shared store other people keep changing the graph. Rebuilding the model
+asks the store for everything again. `refresh()` reads again only what the
+repository's [cache policy](caching.md) has expired, and says what changed:
+
+<!-- skip -->
+```python
+exporter = get_exporter("tops", repo)
+sim = exporter.build()
+
+# ... later, once the policy has expired some values ...
+delta = exporter.refresh()
+
+for change in delta.changes:
+    print(change.component, change.name, change.column, change.old, "->", change.new)
+```
+
+`sim.model` is **updated in place**, so whatever holds `sim` sees the new
+values. The `SimDelta` lists:
+
+- `changes`: each value that moved, by component, row name and column, with the
+  mRID of the row's CIM object;
+- `added` and `removed`: the `(component, row name)` of rows that came or went;
+- `rebuilt` and `reason`: set when the structure changed, because rows came or
+  went or a branch moved to other buses. A running simulation cannot absorb
+  that and has to start over. A change of values alone, such as a load, is left
+  for you to push into the simulation.
+
+The cost follows the policy. A refresh with nothing expired costs no query. One
+with expired objects costs one batch per table that holds them, not a rebuild.
+Writing a rule per class keeps the equipment (EQ) out of it and refreshes the
+set-points (SSH) on their own schedule.
+
+`refresh(members=True)` also looks for equipment the store gained or lost, at
+the price of one plan query per table. Without it the model keeps the equipment
+it was built with, and drops a piece only when its object turns out to be gone.
+
+An exporter that does not override `refresh()` gets a default that converts
+again, compares the two models and copies the difference over the old one.
+`delta.rebuilt` is then always set.
+
 ## Options
 
 Pass them to `get_exporter`, after the repository.
@@ -242,6 +284,11 @@ and returns a `SimModel`. Report what cannot be mapped with `fail()` rather
 than raising, so one build lists every problem. The topology helpers in
 `lazycim.sim.topology` are shared.
 
+Read through `self.tables.query(token).to_dataframe(...)` instead of `self.repo.query(...)`
+to let `refresh()` follow the store: each table is kept as a frame. Keep
+`convert()` a function of those tables and `refresh()` can call it again at no
+cost in queries.
+
 <!-- skip -->
 ```python
 from lazycim import F, L
@@ -253,7 +300,7 @@ from lazycim.sim.topology import connectivity_buses
 class MySimExporter(Exporter):
     def convert(self):
         buses = connectivity_buses(self.repo)
-        loads = self.repo.query(L.ConformLoads).to_dataframe(name=F.name, p=F.p)
+        loads = self.tables.query(L.ConformLoads).to_dataframe(name=F.name, p=F.p)
         ...
         return SimModel(model, ids)
 ```
