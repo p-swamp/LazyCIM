@@ -36,6 +36,7 @@ NO_MATCH = "urn:lazycim:no-match"
 if TYPE_CHECKING:
     from pandas import DataFrame
 
+    from lazycim.frame import LiveFrame
     from lazycim.repository import CIMRepository
 
 
@@ -210,6 +211,27 @@ class CIMQuery:
         self._prefetch_for_projection(
             scope_rows, columns, depth, refreshed=set() if fresh else None
         )
+        return pd.DataFrame(self._records(scope_rows, columns, depth, scope_count))
+
+    def frame(self, depth: int = 0, **columns: Path) -> LiveFrame:
+        """Materialize matching resources as a table that can be refreshed.
+
+        Takes what :meth:`to_dataframe` takes. The result keeps the rows and
+        columns, so ``refresh()`` can bring the table up to date later at the
+        cost of what expired, not of a new query.
+        """
+        from lazycim.frame import LiveFrame
+
+        return LiveFrame(self, columns, depth)
+
+    def _records(
+        self,
+        scope_rows: list[dict[int, str]],
+        columns: dict[str, Path],
+        depth: int,
+        scope_count: int,
+    ) -> list[dict[str, Any]]:
+        """Evaluate the projection of each scope row from the cached objects."""
         records: list[dict[str, Any]] = []
 
         for scope_row in scope_rows:
@@ -229,7 +251,7 @@ class CIMQuery:
 
             records.append(record)
 
-        return pd.DataFrame(records)
+        return records
 
     def _prefetch_for_projection(
         self,
