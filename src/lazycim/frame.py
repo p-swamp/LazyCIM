@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -15,6 +17,37 @@ if TYPE_CHECKING:
 
 #: The name of the index: the mRID of the resource each row was matched for.
 INDEX = "mRID"
+
+
+def _missing(value: Any) -> bool:
+    """Whether `value` stands for "the store holds nothing": None or NaN."""
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
+def _differs(old: Any, new: Any) -> bool:
+    if _missing(old) or _missing(new):
+        return _missing(old) != _missing(new)
+    return bool(old != new)
+
+
+@dataclass(frozen=True)
+class CellChange:
+    """One value of a frame that differs after a refresh."""
+
+    mrid: str
+    column: str
+    old: Any
+    new: Any
+
+
+@dataclass
+class FrameDelta:
+    """What a refresh found different in a frame."""
+
+    changes: list[CellChange] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.changes)
 
 
 class LiveFrame:
@@ -55,3 +88,25 @@ class LiveFrame:
         repository = self.query.repository
         mrids = [repository.from_uri(row[0]).mRID for row in scope_rows]
         return pd.Index(mrids, name=INDEX)
+
+    def refresh(self) -> FrameDelta:
+        """Bring the table up to date and report what changed.
+
+        Reads again what the repository's cache policy has expired, in the
+        same batches a projection uses, and nothing else: with nothing expired
+        it costs no query. Rows are the ones the query matched when the frame
+        was built.
+        """
+        query = self.query
+        scope_count = len(query._compile_plan().scope_variables)
+        query._prefetch_for_projection(self.scope_rows, self.columns, self.depth)
+        records = query._records(self.scope_rows, self.columns, self.depth, scope_count)
+
+        delta = FrameDelta()
+        for mrid, record in zip(self.df.index, records, strict=True):
+            for column, new in record.items():
+                old = self.df.at[mrid, column]
+                if _differs(old, new):
+                    delta.changes.append(CellChange(mrid, column, old, new))
+                    self.df.at[mrid, column] = new
+        return delta

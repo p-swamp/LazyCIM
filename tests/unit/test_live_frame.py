@@ -11,11 +11,12 @@ import pytest
 
 from lazycim import CachePolicy, CIMRepository, F, L
 
-from ..conftest import RecordingRDFStore
+from ..conftest import RecordingRDFStore, set_literal
 from ..fixtures.graphs import (
     CIM,
     add_sample_ontology,
     sample_cim_graph,
+    synthetic_cim_graph,
 )
 
 LINE_URI = "http://grid/Line_1"
@@ -60,3 +61,75 @@ def test_a_frame_is_indexed_by_the_mrid_of_the_matched_resource(repo):
     assert LINE_MRID in frame.df.index
     assert frame.df.index.is_unique
     assert frame.df.index.name == "mRID"
+
+
+# ======================================================
+# Refreshing values
+# ======================================================
+
+
+def test_a_refresh_with_nothing_expired_costs_no_query(repo, store):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    store.reset_counts()
+
+    delta = frame.refresh()
+
+    assert store.query_count == 0
+    assert not delta
+
+
+def test_a_refresh_reports_the_value_another_writer_changed(repo, store, clock):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    set_literal(store, LINE_URI, f"{CIM}Conductor.r", 0.07)
+    clock.advance(10)
+
+    delta = frame.refresh()
+
+    assert [(c.mrid, c.column, c.old, c.new) for c in delta.changes] == [
+        (LINE_MRID, "r", 0.052, 0.07)
+    ]
+    assert frame.df.loc[LINE_MRID, "r"] == 0.07
+
+
+def test_a_refresh_before_the_policy_expires_the_value_sees_nothing(repo, store, clock):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    set_literal(store, LINE_URI, f"{CIM}Conductor.r", 0.07)
+    clock.advance(9)
+
+    assert not frame.refresh()
+    assert frame.df.loc[LINE_MRID, "r"] == 0.052
+
+
+def test_a_refresh_reads_every_expired_object_in_one_batch(repo, store, clock):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    clock.advance(10)
+    store.reset_counts()
+
+    frame.refresh()
+
+    assert store.query_count == 2
+
+
+def test_a_value_the_store_does_not_hold_is_not_reported_as_a_change(repo, clock):
+    frame = repo.query(L.ACLineSegments).frame(r=F.r, shunt=F.bch)
+    assert frame.df["shunt"].isna().all()
+    clock.advance(10)
+
+    assert not frame.refresh()
+
+
+def test_a_value_missing_on_some_rows_is_not_reported_as_a_change(clock):
+    graph = synthetic_cim_graph(3)
+    store = RecordingRDFStore(graph)
+    set_literal(store, "http://grid/line-0", f"{CIM}Conductor.r", 0.05)
+    repo = CIMRepository(
+        store,
+        default_namespace=CIM,
+        cache_policy=CachePolicy(default=10),
+        clock=clock,
+    )
+    frame = repo.query(L.ACLineSegments).frame(r=F.r)
+    assert frame.df["r"].isna().sum() == 2
+    clock.advance(10)
+
+    assert not frame.refresh()
