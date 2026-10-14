@@ -284,7 +284,7 @@ and returns a `SimModel`. Report what cannot be mapped with `fail()` rather
 than raising, so one build lists every problem. The topology helpers in
 `lazycim.sim.topology` are shared.
 
-Read through `self.tables.read(token, **columns)` instead of `self.repo.query()`
+Read through `self.tables.query(token).to_dataframe(...)` instead of `self.repo.query(...)`
 to let `refresh()` follow the store: each table is kept as a frame. Keep
 `convert()` a function of those tables and `refresh()` can call it again at no
 cost in queries.
@@ -300,7 +300,7 @@ from lazycim.sim.topology import connectivity_buses
 class MySimExporter(Exporter):
     def convert(self):
         buses = connectivity_buses(self.repo)
-        loads = self.tables.read(L.ConformLoads, name=F.name, p=F.p)
+        loads = self.tables.query(L.ConformLoads).to_dataframe(name=F.name, p=F.p)
         ...
         return SimModel(model, ids)
 ```

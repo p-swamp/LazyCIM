@@ -377,6 +377,13 @@ rows exist, so two options go further:
 A row whose object the store no longer holds is dropped by any refresh that
 reads it again.
 
+**Several frames** refresh for fewer queries together than one by one.
+`refresh_frames([a, b, c])` from `lazycim.frame` reads the rows of all of them
+in one batch, and with `members=True` runs the plans of the frames that match
+every instance of a class as one query. A path that ends in `.mRID` loads the
+object it passes through when missing but does not refresh it: an mRID never
+expires.
+
 [Simulator models](simulation.md#keep-a-model-up-to-date) are built from
 frames, which is how a model can follow the store.
 
