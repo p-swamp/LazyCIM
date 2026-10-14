@@ -149,15 +149,63 @@ class GraphDBBackend(GraphBackendModel):
         order. The operations go in one SPARQL update, joined by ``;``, which a
         store applies as one transaction: a reader never sees half a commit,
         and a commit costs one round trip.
+
+        An item may name its graph as a fourth element: a graph IRI, written
+        as an explicit ``GRAPH <g> { ... }`` (never ``WITH``, which a store
+        that unions its graphs refuses), or, for a removal with wildcards, the
+        tuple of graphs to remove the matches from.
         """
         operations: list[str] = []
         for kind, items in runs:
+            items = list(items)
+            triples = [item for item in items if len(item) == 3]
+            quads = [item for item in items if len(item) == 4]
             if kind == "add":
-                operations += self._data_operations("INSERT DATA", list(items))
+                operations += self._data_operations("INSERT DATA", triples)
+                operations += self._quad_data("INSERT DATA", quads)
             else:
-                operations += self._removal_operations(items)
+                operations += self._removal_operations(triples)
+                concrete = [q for q in quads if isinstance(q[3], str)]
+                operations += self._quad_data("DELETE DATA", concrete)
+                operations += [
+                    self._graph_pattern_delete(*q)
+                    for q in quads
+                    if not isinstance(q[3], str)
+                ]
         if operations:
             self._update(" ;\n".join(operations))
+
+    def _quad_data(self, operation: str, quads: list[tuple]) -> list[str]:
+        """One `INSERT DATA` or `DELETE DATA` with a ``GRAPH`` block per graph."""
+        if not quads:
+            return []
+        by_graph: dict[str, list[str]] = {}
+        for subject, predicate, obj, graph in quads:
+            statement = " ".join(
+                self._to_sparql_term(term) for term in (subject, predicate, obj)
+            )
+            by_graph.setdefault(graph, []).append(f"{statement} .")
+        blocks = "\n".join(
+            f"GRAPH <{graph}> {{\n" + "\n".join(statements) + "\n}"
+            for graph, statements in sorted(by_graph.items())
+        )
+        return [f"{operation} {{\n{blocks}\n}}"]
+
+    @classmethod
+    def _graph_pattern_delete(
+        cls, subject: object, predicate: object, obj: object, graphs: Iterable[str]
+    ) -> str:
+        """The operation deleting a pattern's matches from each of `graphs`."""
+        pattern = (
+            f"{cls._term_or_variable(subject, '?s')} "
+            f"{cls._term_or_variable(predicate, '?p')} "
+            f"{cls._term_or_variable(obj, '?o')} ."
+        )
+        values = " ".join(f"<{graph}>" for graph in graphs)
+        return (
+            f"DELETE {{ GRAPH ?g {{ {pattern} }} }} "
+            f"WHERE {{ VALUES ?g {{ {values} }} GRAPH ?g {{ {pattern} }} }}"
+        )
 
     def _removal_operations(self, patterns: Iterable[TriplePattern]) -> list[str]:
         """The update operations that remove every triple matching `patterns`."""

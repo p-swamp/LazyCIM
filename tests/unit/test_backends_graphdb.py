@@ -562,3 +562,43 @@ def test_apply_sends_nothing_when_there_is_nothing_to_change(backend, requests_m
     backend.apply([("add", []), ("remove", [])])
 
     assert matcher.call_count == 0
+
+
+def test_apply_writes_each_quad_in_its_named_graph(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.apply(
+        [
+            ("remove", [("http://grid/a", "http://grid/p", "old", "urn:g:ssh")]),
+            (
+                "add",
+                [
+                    ("http://grid/a", "http://grid/p", "new", "urn:g:ssh"),
+                    ("http://grid/a", "http://grid/q", "x", "urn:g:eq"),
+                ],
+            ),
+        ]
+    )
+
+    assert sent_updates(matcher) == [
+        (
+            'DELETE DATA { GRAPH <urn:g:ssh> { <http://grid/a> <http://grid/p> "old" . } } ; '
+            'INSERT DATA { GRAPH <urn:g:eq> { <http://grid/a> <http://grid/q> "x" . } '
+            'GRAPH <urn:g:ssh> { <http://grid/a> <http://grid/p> "new" . } }'
+        )
+    ]
+
+
+def test_apply_deletes_a_resource_from_every_graph_it_names(backend, requests_mock):
+    matcher = requests_mock.post(UPDATE_URL)
+
+    backend.apply(
+        [("remove", [("http://grid/a", None, None, ("urn:g:eq", "urn:g:ssh"))])]
+    )
+
+    assert sent_updates(matcher) == [
+        (
+            "DELETE { GRAPH ?g { <http://grid/a> ?p ?o . } } WHERE { "
+            "VALUES ?g { <urn:g:eq> <urn:g:ssh> } GRAPH ?g { <http://grid/a> ?p ?o . } }"
+        )
+    ]

@@ -200,7 +200,7 @@ class PredicateCatalog:
             self._pairs = set()
             self._parents = {}
             if self._has_schema():
-                for row in self._query(_SCHEMA_QUERY, kind="catalog"):
+                for row in self._query(_SCHEMA_QUERY, kind="catalog", scope="schema"):
                     if "predicate" in row:
                         self._pairs.add((row["predicate"], row.get("type")))
                     if "class" in row and "parent" in row:

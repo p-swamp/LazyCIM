@@ -13,6 +13,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import contextmanager
+from dataclasses import replace
 from itertools import groupby
 from operator import itemgetter
 from time import monotonic, perf_counter
@@ -45,10 +46,12 @@ from lazycim.export import (
     DEFAULT_PRECEDENCE,
     ExportReport,
     PendingChangesError,
+    ProfileIndex,
     RouteHook,
     export_files,
 )
 from lazycim.extensions import ExtensionRegistry
+from lazycim.graphs import GraphLayout, NamedGraphWarning
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -121,11 +124,20 @@ class CIMRepository:
         binds and treats each pair as one namespace; ``"off"`` does not look.
         ``{data IRI: ontology IRI}`` names them outright, for a store that
         binds no prefixes, such as a SPARQL server.
+    graphs : GraphLayout | Mapping[str, str] | "discover" | None
+        The named graphs the data and its vocabularies live in, for a store
+        that keeps each CGMES profile in a graph of its own. ``None`` (the
+        default) reads the store's default graph, as always. A
+        :class:`~lazycim.graphs.GraphLayout`, or ``{profile keyword: graph
+        IRI}`` for the data graphs, says where they are; ``"discover"`` reads
+        the store's graph names once and follows the ``cgmes:model:<keyword>``
+        and ``cgmes:schema:<keyword>`` convention.
 
     Raises
     ------
     ValueError
-        For `batch_size` below 1, or a namespace option outside its choices.
+        For `batch_size` below 1, or a namespace or graphs option outside its
+        choices.
     """
 
     def __init__(
@@ -140,9 +152,15 @@ class CIMRepository:
         search_order: Sequence[str] | None = None,
         namespace_mode: str = "auto",
         namespace_aliases: str | Mapping[str, str] = "apply",
+        graphs: GraphLayout | Mapping[str, str] | str | None = None,
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+        self._discover_graphs = graphs == "discover"
+        self._layout = None if self._discover_graphs else self._graph_layout(graphs)
+        self._reading_graphs = False
+        self._profiles: ProfileIndex | None = None
+        self._named_graphs_checked = False
         if cache_policy is None:
             cache_policy = CachePolicy.from_env()
         elif not isinstance(cache_policy, CachePolicy):
@@ -221,6 +239,45 @@ class CIMRepository:
         return self._registry.view()
 
     @property
+    def graphs(self) -> GraphLayout | None:
+        """The named graphs this repository reads and writes, or None.
+
+        None reads and writes the store's default graph. With
+        ``graphs="discover"``, the first look reads the store's graph names,
+        once; a store with no graph named by the convention has no layout.
+        """
+        if self._discover_graphs and self._layout is None:
+            self._layout = self._discovered_layout()
+            self._discover_graphs = False
+        return self._layout
+
+    @staticmethod
+    def _graph_layout(graphs: object) -> GraphLayout | None:
+        """The layout a ``graphs=`` value gives, other than ``"discover"``."""
+        if graphs is None or isinstance(graphs, GraphLayout):
+            return graphs
+        if isinstance(graphs, Mapping):
+            return GraphLayout(model=graphs)
+        raise ValueError(
+            "graphs must be None, 'discover', a GraphLayout or a mapping of "
+            f"profile keyword to graph IRI, got {graphs!r}"
+        )
+
+    def _discovered_layout(self) -> GraphLayout | None:
+        """The layout the store's graph names spell, read in one query."""
+        self._reading_graphs = True
+        try:
+            rows = self._query(
+                "SELECT DISTINCT ?g WHERE { GRAPH ?g { } }", kind="ontology"
+            )
+        finally:
+            self._reading_graphs = False
+        try:
+            return GraphLayout.from_graph_names(row["g"] for row in rows if "g" in row)
+        except ValueError:
+            return None
+
+    @property
     def schema_cache(self) -> dict[str, dict[str, type]]:
         """Field types per rdf:type, as discovered so far.
 
@@ -260,6 +317,7 @@ class CIMRepository:
             self._registry.invalidate()
             self._empty_collection_cache.clear()
             self._predicates.clear()
+            self._profiles = None
             self._extensions.clear_cache()
             # TTLs were resolved against the class chains just dropped.
             self._expiry.forget_resolution()
@@ -1321,11 +1379,15 @@ class CIMRepository:
         for obj in list(self._deleted.values()):
             operations.extend(self._deletion_operations(obj))
 
+        layout = self.graphs
+        if layout is None and operations:
+            self._warn_if_named_graphs()
+        placed = operations if layout is None else self._placed(operations, layout)
         runs = [
             (kind, [operation for _kind, operation in run])
-            for kind, run in groupby(operations, key=itemgetter(0))
+            for kind, run in groupby(placed, key=itemgetter(0))
         ]
-        self._apply_runs(runs)
+        self._apply_runs(runs, quads=layout is not None)
 
         self._refresh_terms(operations)
         self._record_in_catalog(operations)
@@ -1340,13 +1402,132 @@ class CIMRepository:
         self._edited_at.clear()
         self._deleted.clear()
 
-    def _apply_runs(self, runs: list[tuple[str, list[tuple]]]) -> None:
+    def _warn_if_named_graphs(self) -> None:
+        """Warn, once, that a store with named graphs is written without a layout.
+
+        Asked on the first commit only: one row of the store's graph names.
+        """
+        if self._named_graphs_checked:
+            return
+        self._named_graphs_checked = True
+        try:
+            rows = self._query("SELECT ?g WHERE { GRAPH ?g { } } LIMIT 1", kind="other")
+        except Exception:  # noqa: BLE001
+            # A store that cannot even be asked (rdflib raises a bare Exception
+            # for GRAPH on a plain graph) has no named graphs to warn about, and
+            # a warning must never stop a commit.
+            return
+        if rows and rows[0].get("g"):
+            warnings.warn(
+                NamedGraphWarning(rows[0]["g"]), skip_file_prefixes=(_PACKAGE_DIR,)
+            )
+
+    def _placed(
+        self, operations: list[tuple[str, tuple]], layout: GraphLayout
+    ) -> list[tuple[str, tuple]]:
+        """Each operation as a quad, in the named graph it applies to.
+
+        A removal is made in the graph(s) the removed term was read from; an
+        addition goes where the value it replaces is held, else to the graph
+        of the profile that owns its predicate (see :meth:`_owner_graph`). A
+        new object is typed in every graph that receives one of its values,
+        as each profile's file types it. Deleting an object deletes it from
+        every data graph, and never from a schema graph.
+
+        Raises
+        ------
+        UnownedPredicateError
+            Before anything is sent, for a new value no profile's graph owns
+            when the layout has no unowned graph.
+        """
+        placed: list[tuple[str, tuple]] = []
+        typed: dict[str, set[str]] = {}
+        for kind, (subject, predicate, value) in operations:
+            if predicate is None:
+                placed.append((kind, (subject, predicate, value, layout.data_graphs)))
+            elif predicate == RDF_TYPE and kind == "add":
+                placed.append((kind, (subject, predicate, value, None)))
+            elif kind == "remove":
+                graphs = self._graphs_holding(subject, predicate, value)
+                for graph in graphs or [self._owner_graph(layout, predicate)]:
+                    placed.append((kind, (subject, predicate, value, graph)))
+            else:
+                held = self._graphs_holding(subject, predicate, None)
+                graph = held[0] if held else self._owner_graph(layout, predicate)
+                typed.setdefault(subject, set()).add(graph)
+                placed.append((kind, (subject, predicate, value, graph)))
+
+        quads: list[tuple[str, tuple]] = []
+        for kind, (subject, predicate, value, graph) in placed:
+            if graph is not None:
+                quads.append((kind, (subject, predicate, value, graph)))
+                continue
+            graphs = typed.get(subject) or {
+                self._owner_graph(layout, None, class_iri=value)
+            }
+            quads.extend((kind, (subject, predicate, value, g)) for g in sorted(graphs))
+        return quads
+
+    def _graphs_holding(self, subject: str, predicate: str, value: Any) -> list[str]:
+        """The graphs the object read `predicate` from, for `value` or any."""
+        obj = self.object_cache.get(subject) or next(
+            (o for o in self._deleted.values() if o.uri == subject), None
+        )
+        if obj is None:
+            return []
+        terms = obj._terms.get(predicate, ())
+        return sorted(
+            {
+                term.graph
+                for term in terms
+                if term.graph is not None
+                and (value is None or term.to_rdflib() == value)
+            }
+        )
+
+    def _owner_graph(
+        self, layout: GraphLayout, predicate: str | None, *, class_iri: str = ""
+    ) -> str:
+        """The graph of the profile whose vocabulary declares `predicate`.
+
+        Or that declares `class_iri`, for a type. When several profiles do,
+        the first in CGMES order (EQ, TP, SSH, SV, GL, OP) that the layout
+        has a graph for; with none, the layout's unowned graph.
+        """
+        index = self._profile_index()
+        profiles = (
+            index.profiles_of_predicate(predicate)
+            if predicate is not None
+            else index.profiles_of_class(class_iri)
+        )
+        keywords = {k for k in (index.keyword(p) for p in profiles) if k}
+        rank = {keyword: n for n, keyword in enumerate(DEFAULT_PRECEDENCE)}
+        ordered = sorted(keywords, key=lambda k: (rank.get(k, len(rank)), k))
+        in_layout = [k for k in ordered if k in layout.model]
+        keyword = (in_layout or ordered or [None])[0]
+        return layout.write_target(keyword, predicate=predicate or class_iri)
+
+    def _profile_index(self) -> ProfileIndex:
+        """Which profile's vocabulary declares each predicate, read once."""
+        if self._profiles is None:
+            self._profiles = ProfileIndex.from_store(self)
+        return self._profiles
+
+    def _apply_runs(
+        self, runs: list[tuple[str, list[tuple]]], *, quads: bool = False
+    ) -> None:
         """Send a commit's runs of additions and removals, in order.
 
         A backend with ``apply`` takes them all at once, as one request;
-        any other gets one call per run.
+        any other gets one call per run. Quads, placed in named graphs, need
+        a backend with ``apply``.
         """
         apply = getattr(self.db, "apply", None)
+        if apply is None and quads:
+            raise TypeError(
+                f"{type(self.db).__name__} cannot write to named graphs; use a "
+                "backend with apply(), such as GraphDBBackend, or graphs=None"
+            )
         if apply is None:
             for kind, triples in runs:
                 if kind == "add":
@@ -2035,14 +2216,23 @@ class CIMRepository:
     # Query wrapper
     # ======================================================
 
-    def _dataset_clause(self, kind: str) -> str:
+    def _dataset_clause(self, kind: str, scope: str | None = None) -> str:
         """The dataset clause (``FROM <g>``…) for a query of `kind`, or ``""``.
 
         Every query passes through here, so this is the one place that decides
-        which graphs a query reads. With nothing configured the store's default
-        graph is read, as it always was.
+        which graphs a query reads. With no graph layout the store's default
+        graph is read, as it always was. With one, a query reads the model
+        graphs, or the schema graphs when it reads the vocabulary: `scope`
+        says which, else an ``ontology`` query is the vocabulary's. A query
+        that matches ``GRAPH ?g`` itself has scope ``"named"`` and no clause.
         """
-        return ""
+        if self._reading_graphs or scope == "named":
+            return ""
+        layout = self.graphs
+        if layout is None:
+            return ""
+        role = scope or ("schema" if kind == "ontology" else "data")
+        return layout.dataset("schema" if role == "schema" else "data")
 
     def _query(
         self,
@@ -2050,6 +2240,7 @@ class CIMRepository:
         *,
         kind: str = "other",
         terms: bool | Collection[str] = False,
+        scope: str | None = None,
     ) -> list[dict[str, Any]]:
         """Execute a SPARQL query and normalize result bindings into a list of string dicts.
 
@@ -2066,8 +2257,12 @@ class CIMRepository:
             and language kept) rather than as plain strings: ``True`` for
             every column, or their names. Only what a caller needs, since a
             value fetch has tens of thousands of rows.
+        scope : str | None
+            ``"data"`` or ``"schema"``: which graphs of a layout it reads;
+            ``"named"`` for one that picks its graphs with ``GRAPH ?g``. None
+            leaves it to `kind`.
         """
-        sparql = with_dataset(sparql, self._dataset_clause(kind))
+        sparql = with_dataset(sparql, self._dataset_clause(kind, scope))
         logger.trace("Executing {} query:\n{}", kind, sparql)
         started = perf_counter()
         result = self.db.execute(sparql)
@@ -2193,6 +2388,15 @@ class CIMRepository:
         forward: dict[str, list[dict[str, Any]]] = {uri: [] for uri in uris}
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
 
+        # With named graphs, each value says which graph holds it: that is the
+        # graph an edit replaces it in. The query reads every named graph and
+        # the values of other graphs are dropped here: a dataset clause would
+        # do the same, but makes Oxigraph two to three times slower.
+        layout = self.graphs
+        in_graphs = layout is not None
+        data_graphs = frozenset(layout.data_graphs) if layout else frozenset()
+        triple = "GRAPH ?g { ?s ?p ?o . }" if in_graphs else "?s ?p ?o ."
+
         for start in range(0, len(uris), self.batch_size):
             chunk = uris[start : start + self.batch_size]
 
@@ -2200,22 +2404,26 @@ class CIMRepository:
             # longer needs a query of its own.
             for row in self._query(
                 f"""
-                SELECT ?s ?p ?o
+                SELECT ?s ?p ?o{" ?g" if in_graphs else ""}
                 WHERE {{
                     {values_block("?s", chunk)}
-                    ?s ?p ?o .
+                    {triple}
                 }}
                 """,
                 kind=kind,
                 # The subject and predicate are always IRIs; only the object
                 # keeps the term it was stored as.
                 terms=("o",),
+                scope="named" if in_graphs else None,
             ):
                 subject = row.get("s")
                 if subject in forward:
-                    forward[subject].append(
-                        {"s": subject, "p": row["p"], "o": row["o"]}
-                    )
+                    term = row["o"]
+                    if in_graphs:
+                        if row.get("g") not in data_graphs:
+                            continue
+                        term = replace(term, graph=row.get("g"))
+                    forward[subject].append({"s": subject, "p": row["p"], "o": term})
 
             try:
                 reverse_rows = self._query(

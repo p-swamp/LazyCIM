@@ -26,12 +26,6 @@ PROFILES = ("EQ", "TP", "SSH", "SV", "GL")
 
 pytestmark = pytest.mark.integration
 
-no_union_not_yet = pytest.mark.xfail(
-    reason="named graphs are not supported yet: without a union default graph "
-    "nothing is read",
-    strict=True,
-)
-
 
 @pytest.fixture(scope="module")
 def corpus():
@@ -46,7 +40,7 @@ def corpus():
 @pytest.fixture(
     params=[
         pytest.param(True, id="union"),
-        pytest.param(False, id="no-union", marks=no_union_not_yet),
+        pytest.param(False, id="no-union"),
     ]
 )
 def backend(request, corpus) -> DatasetSparqlBackend:
@@ -62,7 +56,7 @@ def backend(request, corpus) -> DatasetSparqlBackend:
 
 @pytest.fixture
 def repo(backend) -> CIMRepository:
-    return CIMRepository(backend, default_namespace=CIM)
+    return CIMRepository(backend, default_namespace=CIM, graphs="discover")
 
 
 def test_every_breaker_and_its_state_is_read(repo):
@@ -72,10 +66,6 @@ def test_every_breaker_and_its_state_is_read(repo):
     assert {type(breaker.open) for breaker in breakers} == {bool}
 
 
-@pytest.mark.xfail(
-    reason="named graphs are not supported yet: an edit lands in the default graph",
-    strict=True,
-)
 def test_flipping_a_breaker_leaves_one_value_in_its_ssh_graph(repo, backend):
     breaker = repo.query(L.Breakers).first()
     assert breaker is not None, "no breaker is visible"

@@ -77,8 +77,14 @@ def forward_fields(rows: list[dict[str, Any]]) -> ForwardFields:
             looks_like_uri(term.value) if term.kind is None else term.kind == "uri"
         )
         if reference:
-            references.setdefault(name, []).append(term.value)
-            references_by_predicate.setdefault(predicate, []).append(term.value)
+            # One graph states a triple once; two graphs (EQ and TP) may both
+            # state it, which is still one reference.
+            for found in (
+                references.setdefault(name, []),
+                references_by_predicate.setdefault(predicate, []),
+            ):
+                if term.value not in found:
+                    found.append(term.value)
         else:
             literals[name] = decode(term)
             literals_by_predicate[predicate] = literals[name]
