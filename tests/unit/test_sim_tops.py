@@ -1,10 +1,10 @@
 """The TOPS exporter on the three-bus grid of ``tests/fixtures/sim_grid.py``."""
 
 import pytest
-from rdflib import URIRef
+from rdflib import Literal, URIRef
 
 from lazycim.constants import RDFS_SUBCLASS_OF
-from lazycim.sim import SimExportError, get_exporter
+from lazycim.sim import RowChange, SimExportError, get_exporter
 from lazycim.sim.tops import TopsExporter, disconnect_open_switches
 
 from ..fixtures.sim_grid import CIM, tiny_grid
@@ -497,3 +497,24 @@ def test_plls_false_adds_none():
     sim = get_exporter("tops", tiny_grid(), plls=False).build()
 
     assert "pll" not in sim.model
+
+
+# ======================================================
+# Refreshing
+# ======================================================
+
+
+def test_a_refresh_reports_the_load_that_changed_in_the_graph():
+    repo = tiny_grid()
+    exporter = get_exporter("tops", repo)
+    sim = exporter.build()
+
+    load = repo.from_mRID("LD1")
+    repo.db.graph.set(
+        (URIRef(load._uri), URIRef(f"{CIM}EnergyConsumer.p"), Literal(60.0))
+    )
+    repo.refresh(load)
+    delta = exporter.refresh()
+
+    assert delta.changes == [RowChange("loads", "LD1", "LD1", "P", old=50.0, new=60.0)]
+    assert sim.model["loads"][1][2] == 60.0
