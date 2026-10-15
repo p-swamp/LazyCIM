@@ -17,6 +17,7 @@ repo = load_nordic44()
 | Profile | Short | Holds |
 | --- | --- | --- |
 | Equipment | EQ | The physical network: what exists, and its electrical parameters. |
+| Equipment Boundary | EQBD | The boundary between two networks: the points where they meet. |
 | Topology | TP | How it is connected: terminals to connectivity nodes. |
 | Steady State Hypothesis | SSH | The operator's inputs: setpoints, switch positions, in-service flags. |
 | State Variables | SV | A solved power flow: voltages, angles, flows. |
@@ -45,7 +46,7 @@ ontology header names its profile — a short `dcat:keyword` and the versioned
 
 A property carries no profile of its own: it belongs to whichever vocabulary
 *declares* it, and a shared one belongs to several — `IdentifiedObject.mRID` is
-declared by all seven. Once the vocabularies are merged into one graph that
+declared by all seven (EQ, EQBD, GL, TP, SV, SSH and OP). Once the vocabularies are merged into one graph that
 information is gone, so export reads each vocabulary file on its own to keep
 it.
 
@@ -107,18 +108,43 @@ not be loaded — that is the first thing to check. See
 
 ## The demo model's profiles
 
-The demo loads seven RDFS profiles: the six the test suite uses plus Operation,
-so the Measurement classes have a schema:
+The demo loads seven RDFS profiles. Six are the ones the test suite uses (EQ,
+EQBD, GL, TP, SV and SSH); Operation (OP) comes on top, so the Measurement
+classes have a schema:
 
 ```python
+from lazycim import ProfileIndex
 from lazycim.demo import cgmes_profile_files
 
-assert len(cgmes_profile_files()) == 7
+files = cgmes_profile_files()
+index = ProfileIndex.from_files(*files)
+
+assert len(files) == 7
+assert set(index.keywords.values()) == {
+    "EQ", "EQBD", "GL", "TP", "SV", "SSH", "OP"
+}
 ```
 
 Nordic44's *instance* data covers EQ, GL, TP, SSH and SV — there is no
 Operation data, which is why `Analog` has a schema but no members until you
 create one.
+
+## Finding the profiles in a store
+
+`ProfileIndex.from_files()` reads the vocabulary files themselves. A store that
+keeps each vocabulary in its own named graph has the same information in the
+graphs, and `ProfileIndex.from_store(repo)` reads it from there: a graph counts
+as a vocabulary when it holds an `owl:Ontology` node, whose `owl:versionIRI` is
+the profile IRI and `dcat:keyword` the short name. It costs two ontology
+queries, or one when the store has no vocabulary graphs. A store that merged
+every vocabulary into its default graph, or cannot answer `GRAPH` queries, gives
+an empty index.
+
+A repository with a graph layout (`graphs=`) does this by itself, once, at the
+first commit that needs it, to decide which graph each new value goes to (see
+[Named graphs](named-graphs.md#where-a-change-goes)). A cache policy with
+profile rules reads the same index from the store, unless you pass one with
+`profile_index=` (see [Live data and cache expiry](caching.md#by-cgmes-profile)).
 
 ## Freshness per profile
 

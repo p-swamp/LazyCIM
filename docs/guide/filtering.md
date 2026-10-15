@@ -137,6 +137,24 @@ high = repo.query(L.ACLineSegments).where(F.BaseVoltage.nominalVoltage >= 400)
 assert high.count() == 52
 ```
 
+## Qualified names
+
+A model that mixes namespaces can have the same field name in more than one.
+Name the namespace with its prefix, either as an attribute or as a string:
+
+```python
+lines = repo.query(L.ACLineSegments)
+by_attribute = lines.where(F.cim.name.contains("ARENDAL"))
+by_string = lines.where(F["cim:IdentifiedObject.name"].contains("ARENDAL"))
+
+assert by_attribute.count() == by_string.count() == 4
+```
+
+`F.eu.shortName` and `F["eu:IdentifiedObject.shortName"]` read the European
+extension's field in the same way. The attribute form does not check the
+prefix; the string form raises a `KeyError` for one that does not exist. See
+[Namespaces](namespaces.md).
+
 ## Class of an object
 
 `F.cim_class` and `F.cim_class_uri` expose the RDF type. These are mainly

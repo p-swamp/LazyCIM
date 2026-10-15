@@ -24,7 +24,7 @@ assert work.queries > 0
 ```
 
 ```text
-QueryStats(queries=6, rows=3541, seconds=0.532, writes=0, catalog=1, instance=2, ontology=2, plan=1)
+QueryStats(queries=6, rows=3541, seconds=1.746, writes=0, catalog=1, instance=2, ontology=2, plan=1, hits=68)
 ```
 
 | Field | Meaning |
@@ -35,22 +35,31 @@ QueryStats(queries=6, rows=3541, seconds=0.532, writes=0, catalog=1, instance=2,
 | `write_calls` | write round trips |
 | `triples_written`, `triples_removed` | triples in those writes |
 | `by_kind` | queries split by purpose |
+| `cache_hits` | lookups by URI or mRID answered from the cache (`hits=` in the printout) |
+| `objects_expired`, `objects_refreshed`, `objects_evicted` | what the [cache policy](caching.md) did: objects found expired, reloaded in place, dropped because the store no longer holds them |
+
+The printout shows the cache counters only when they are not zero.
 
 The kinds are `ontology` (schema discovery), `instance` (loading objects),
-`plan` (the query itself), `catalog`, `lookup` and `other`. A block dominated
-by `ontology` or `catalog` is doing first-touch work that will not repeat.
+`refresh` (reloading objects whose fields expired), `plan` (the query itself),
+`catalog`, `lookup`, `probe` (fingerprinting the store to see whether it
+changed) and `other`. A block dominated by `ontology` or `catalog` is doing
+first-touch work that will not repeat.
 
 `repo.reset_stats()` zeroes the counters outside a block.
 
 ## The guarantees
 
-Measured on the 68-line Nordic44 model:
+Measured on the 68-line Nordic44 model, with the schema already read and no
+object cached. The first query of a repository costs more, as the figure in
+brackets shows:
 
 | Operation | Queries | Grows with model size? |
 | --- | --- | --- |
 | `count()`, `exists()` | 1 | no |
 | `all()` on 68 objects | 3 (6 the first time) | no |
-| DataFrame, 68 rows across a relationship | 19 | no |
+| DataFrame, 68 rows across a relationship (`name`, `Terminals.ConnectivityNode.name`) | 7 (10) | no |
+| DataFrame along a deeper path, to `BaseVoltage.nominalVoltage` through the `ConnectivityNodeContainer` | 11 (14) | no |
 | `len(collection)` | 0 | no |
 
 The important column is the last one. Loading 68 objects costs the same number
@@ -63,6 +72,19 @@ with repo.measure() as work:
     repo.query(L.ACLineSegments).count()
 
 assert work.queries == 1
+```
+
+```python
+cold = load_nordic44()
+with cold.measure() as first:
+    cold.query(L.ACLineSegments).all()
+
+warm = load_nordic44()
+warm.query(L.ACLineSegments).count()  # reads the schema
+with warm.measure() as second:
+    warm.query(L.ACLineSegments).all()
+
+assert (first.queries, second.queries) == (6, 3)
 ```
 
 ## Where the queries go
@@ -164,11 +186,14 @@ assert work.queries < 40
 
 ## Writes
 
-`commit()` sends batched calls rather than one per triple. Against GraphDB (or
-Oxigraph through the same backend) a whole commit is one HTTP request, one
-SPARQL update the store applies as a transaction, also when it writes to
-[named graphs](named-graphs.md). A backend without that ability gets roughly four
-calls for a mixed commit.
+`commit()` sends batched calls rather than one per triple. A backend with an
+`apply()` method sends the whole commit as one SPARQL update, which the store
+applies as a single transaction, also when it writes to
+[named graphs](named-graphs.md): that is `GraphDBBackend`,
+`OxigraphServerBackend` (one HTTP request) and the embedded `OxigraphBackend`
+(no request at all). A backend without it (`InMemoryGraphBackend`,
+`KGraphPyBackend`) gets roughly four calls for a mixed commit, and is not atomic.
+See [Transactions](transactions.md#what-a-commit-actually-sends).
 
 Accumulate your changes and commit once. Committing in a loop is the write-side
 N+1.
@@ -227,6 +252,24 @@ assert work.objects_refreshed == 3
 `work.objects_expired`, `objects_refreshed` and `objects_evicted` say what the
 cache did inside a `measure()` block. See
 [Live data and cache expiry](caching.md).
+
+## Choosing a backend
+
+The embedded `OxigraphBackend` (`pip install 'LazyCIM[oxigraph]'`) parses and
+queries several times faster than the rdflib backend. On Nordic44, on one
+laptop (median of five runs), against the rdflib backend's copy of the model the
+demo has already parsed:
+
+| | rdflib backend | `OxigraphBackend` |
+| --- | --- | --- |
+| Load the model and its profiles | 1.2 s | 0.35 s |
+| First query (`count()` of the 68 lines) | 740 ms | 37 ms |
+| `.all()` of the 68 lines | 170 ms | 44 ms |
+| A DataFrame across a relationship | 345 ms | 95 ms |
+
+These are one machine's numbers, not a benchmark; the query counts are the same
+on both. See [Backends](backends.md#oxigraph). `OxigraphServerBackend` speaks to
+an Oxigraph server over HTTP, so there the round trips matter again.
 
 ## Local is not remote
 

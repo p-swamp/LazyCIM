@@ -75,6 +75,9 @@ assert "root.name" in frame.columns
 Six rows — one per terminal — each carrying its own fields plus the line it
 belongs to under `root.`.
 
+`depth` belongs to the automatic projection only. When you name columns it is
+ignored, so ask for what you want with a path (`line=F.Terminals.name`).
+
 ## How values are flattened
 
 A DataFrame cell holds a value, not an object graph, so:
@@ -213,11 +216,18 @@ frame = repo.query(L.ACLineSegments).to_dataframe(fresh=True, name=F.name)
 It costs one batch per level of the paths, not per row. `fresh` is an option,
 so a column cannot be called `fresh`.
 
-→ [Seeing another repository's commits](caching.md#seeing-another-repositorys-commits)
+`.all()` and `.first()` take `fresh=True` in the same way.
+`repo.query(...).frame(**columns)` takes the same columns as `to_dataframe()`
+and returns a `LiveFrame`, a table that can bring itself up to date later
+without a new query.
+
+→ [Seeing another repository's commits](caching.md#seeing-another-repositorys-commits),
+[Keeping a table up to date](caching.md#keeping-a-table-up-to-date)
 
 ## Empty results
 
-A query that matches nothing gives an empty frame with your columns intact:
+A query that matches nothing gives an empty frame with no columns, whether or
+not you named any, so check `len(frame)` rather than `frame.columns`:
 
 ```python
 frame = (
@@ -227,6 +237,7 @@ frame = (
 )
 
 assert len(frame) == 0
+assert list(frame.columns) == []
 ```
 
 ## Validation

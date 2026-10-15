@@ -16,6 +16,7 @@ import warnings
 
 from lazycim import F, L
 from lazycim.demo import load_nordic44
+from lazycim.namespaces import NamespaceWarning
 
 CIM = "http://iec.ch/TC57/CIM100#"
 EU = "http://iec.ch/TC57/CIM100-European#"
@@ -57,7 +58,9 @@ the data. See [What it costs](#what-it-costs).
 | `"auto"` (default) | what you name with `namespaces=` and `default_namespace`, plus what the store's RDFS declares and its backend binds. A prefix you name wins a clash. | almost always |
 | `"explicit"` | only `namespaces=` and `default_namespace`. Nothing is read from the store, and nothing is looked for. | you want exactly the behaviour from before namespaces were tracked, or no discovery queries |
 
-With nothing named, `"auto"` knows only what the store declares.
+With nothing named, `"auto"` knows only what the store declares. `"explicit"`
+reads nothing from the store, so no `eu:` or `nc:` namespace is discovered: a
+namespace you want to write as `eu:` has to be in `namespaces=`.
 
 ```python
 explicit = load_nordic44(namespace_mode="explicit", namespaces={"eu": EU})
@@ -149,6 +152,29 @@ ordered = load_svedala(
 assert ordered.query(L.Equipments).count() == ordered.query("cim18:Equipment").count()
 ```
 
+Every entry must be a prefix or a namespace IRI that the repository knows. In
+`"explicit"` mode, where the namespaces are all known up front, an unknown entry
+is a `ValueError`. In `"auto"` mode the store's namespaces are not known until
+the first query, so an unknown entry is ignored and a `NamespaceWarning` says so:
+
+```python
+try:
+    load_nordic44(namespace_mode="explicit", namespaces={"eu": EU}, search_order=["zz"])
+except ValueError as error:
+    assert "search_order" in str(error)
+else:
+    raise AssertionError("expected a ValueError")
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    load_nordic44(search_order=["zz"]).query(L.ACLineSegments).count()
+
+assert any(
+    issubclass(w.category, NamespaceWarning) and "search_order" in str(w.message)
+    for w in caught
+)
+```
+
 With neither a `search_order` nor a default namespace that declares the name,
 there is nothing to go by, and the error says how to write it:
 
@@ -196,14 +222,40 @@ assert line.shortName == "NORTH-2"
 
 repo.commit()
 assert repo.query(L.ACLineSegments).where(F.eu.shortName == "NORTH-2").count() == 1
+
+# A prefix nothing has: F.zz.shortName is read as a field path and matches nothing.
+assert repo.query(L.ACLineSegments).where(F.zz.shortName == "x").count() == 0
 ```
 
 `F.eu.shortName` reads as "the field `shortName` in the namespace `eu`", and
 the `eu` there is a prefix only when it is a registered one. A field that is
-itself called `eu` wins, and a warning says the prefix was not used. A prefix
-that no namespace has is a `KeyError` that lists the ones it knows. A bare
-class name given to `repo.query` is still a `TypeError`, as it names no
-namespace.
+itself called `eu` wins, and a `NamespaceWarning` says the prefix was not used
+(write `eu:shortName` to use the namespace). A bare class name given to
+`repo.query` is still a `TypeError`, as it names no namespace.
+
+`NamespaceWarning` is the base class of every warning on this page, the alias
+warning included (`NamespaceAliasWarning`). Filter on it to silence or escalate
+them all: `warnings.simplefilter("error", NamespaceWarning)`.
+
+The dotted form `F.eu.shortName` does not check the prefix, so `F.zz.shortName`
+raises nothing: it is read as a path through a field called `zz`, and matches
+nothing. The explicit forms do check. A prefix that no namespace has is a
+`KeyError` that lists the ones it knows, for `F["zz:IdentifiedObject.shortName"]`
+in a query, `L.zz.Xs` and `repo.query("zz:X")` alike:
+
+```python
+for use in (
+    lambda: repo.query(L.ACLineSegments).where(F["zz:IdentifiedObject.shortName"] == "x").count(),
+    lambda: repo.query(L.zz.ACLineSegments).count(),
+    lambda: repo.query("zz:ACLineSegment"),
+):
+    try:
+        use()
+    except KeyError as error:
+        assert "zz" in str(error)
+    else:
+        raise AssertionError("expected a KeyError")
+```
 
 ## Aliases
 

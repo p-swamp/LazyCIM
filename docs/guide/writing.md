@@ -186,6 +186,23 @@ LazyCIM reads and writes a single merged graph; `CIMRepository.export()` puts
 each edit back in the profile file it belongs to. See
 [CGMES profiles](profiles.md) and [Exporting](exporting.md).
 
+## Where a change goes in a store with named graphs
+
+When the repository has a graph layout (`graphs=`), `commit()` writes each
+change to a named graph rather than the default one:
+
+- an edited value goes to the graph that held the old value;
+- a new value goes to the graph of the profile that declares its field;
+- a new value that no profile's graph owns raises `UnownedPredicateError`
+  before anything is sent, unless the layout says where such values go with
+  `unowned=<graph IRI>`.
+
+A repository with no layout that commits to a store with named graphs gets a
+`NamedGraphWarning` on its first commit: its changes go to the default graph,
+and an edited value stays in the named graph that held it, beside the new one.
+Pass `graphs="discover"` or a layout to avoid it. The rules are in
+[Named graphs](named-graphs.md#where-a-change-goes).
+
 ## A committed change is not reloaded
 
 The repository is an identity map, and a collection you already hold does not

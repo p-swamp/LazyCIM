@@ -44,13 +44,32 @@ moment its parent is loaded, so some things cost nothing:
 assert len(line.Terminals) == 2
 ```
 
-`len()` runs no query. Neither does slicing, or asking whether the list is
-empty. Members are fetched when you actually read one:
+`len()` runs no query, nor does asking whether the list is empty. Members are
+fetched when you actually read one. An index fetches that one member (two
+queries the first time); a slice such as `line.Terminals[0:2]` loads its
+members together:
 
 ```python
 first = line.Terminals[0]
 
 assert first.sequenceNumber == 1
+```
+
+```python
+other = load_toy()
+fresh_line = other.query(L.ACLineSegments).first()
+fresh_line.Terminals  # the parent is loaded, so the members are known
+
+with other.measure() as work:
+    len(fresh_line.Terminals)
+    bool(fresh_line.Terminals)
+
+assert work.queries == 0
+
+with other.measure() as work:
+    fresh_line.Terminals[0:2]
+
+assert work.queries > 0
 ```
 
 Iterating fetches in batches rather than one member per query:
@@ -177,7 +196,8 @@ by it.
 | Operation | Queries |
 | --- | --- |
 | `len(obj.Xs)` | none |
-| `obj.Xs[0]` | one batch, first time |
+| `obj.Xs[0]` | that member only: two queries, first time |
+| `obj.Xs[0:2]` | its members, loaded together |
 | iterating `obj.Xs` | one per batch of `batch_size` |
 | `obj.ref` (first touch) | one |
 | `obj.ref == other` | none |
