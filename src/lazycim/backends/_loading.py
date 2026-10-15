@@ -3,7 +3,7 @@
 A store that serves as a central graph keeps ``cgmes:model:<keyword>`` for each
 profile's data and ``cgmes:schema:<keyword>`` for each vocabulary; a
 :class:`~lazycim.graphs.GraphLayout` names them. The backends that can load
-files share the naming here and supply only ``load_file``.
+files share the naming here and supply only how a file gets into a graph.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -15,7 +15,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from lazycim.export import vocabulary_source
+from lazycim.constants import DCAT_KEYWORD, OWL_ONTOLOGY, OWL_VERSION_IRI, RDF_TYPE
+from lazycim.export import DEFAULT_PRECEDENCE, vocabulary_source
 from lazycim.graphs import MODEL_PREFIX, SCHEMA_PREFIX
 
 type Paths = str | Path | Iterable[str | Path]
@@ -42,6 +43,14 @@ class NamedGraphLoader(ABC):
             A CIM/XML, Turtle or other RDF file, recognised by its suffix.
         graph : str | None
             The named graph to add to; the default graph when ``None``.
+        """
+
+    @abstractmethod
+    def _load_by_header(self, path: Path, keywords: Mapping[str, str]) -> str:
+        """Load ``path`` into the graph its header's profile names; say which.
+
+        ``keywords`` maps each vocabulary's profile IRI to its keyword. Use
+        :meth:`_choose_keyword` to settle on one.
         """
 
     def load_profiles(self, files: Mapping[str, Paths]) -> None:
@@ -81,6 +90,86 @@ class NamedGraphLoader(ABC):
                     "name to give its graph."
                 )
             self.load_file(path, graph=f"{SCHEMA_PREFIX}{keyword}")
+
+    def load_cgmes(
+        self, files: Iterable[str | Path], vocabularies: Paths = ()
+    ) -> dict[str, list[Path]]:
+        """Load a CGMES exchange, each file into the graph of the profile it states.
+
+        A file says what it is in its model header (``md:Model.profile``, or
+        ``dcterms:conformsTo``); the vocabularies say which profile keyword
+        that is. So the files can be given in any order, and need no keyword.
+
+        Parameters
+        ----------
+        files : Iterable[str | Path]
+            The instance files (EQ, TP, SSH, SV…).
+        vocabularies : str | Path | Iterable[str | Path]
+            The RDFS vocabularies, loaded first into their own graphs. Leave
+            empty when the store already holds them.
+
+        Returns
+        -------
+        dict[str, list[Path]]
+            The files placed in each profile's graph, by profile keyword.
+
+        Raises
+        ------
+        ValueError
+            For a file whose header names no profile the store has a
+            vocabulary for. Nothing is loaded from that file.
+        """
+        vocabulary_paths = _as_list(vocabularies)
+        if vocabulary_paths:
+            self.load_vocabularies(vocabulary_paths)
+        keywords = self._schema_keywords()
+
+        placed: dict[str, list[Path]] = {}
+        for path in files:
+            path = Path(path)
+            keyword = self._load_by_header(path, keywords)
+            placed.setdefault(keyword, []).append(path)
+        return dict(sorted(placed.items()))
+
+    @staticmethod
+    def _choose_keyword(
+        path: Path, profiles: Iterable[str], keywords: Mapping[str, str]
+    ) -> str:
+        """The keyword of the profile ``path`` conforms to.
+
+        A file that conforms to several takes the first in CGMES order (EQ, TP,
+        SSH, SV…): its statements are of that profile, and the graph is one.
+        """
+        profiles = set(profiles)
+        found = {keywords[profile] for profile in profiles if profile in keywords}
+        if not found:
+            raise ValueError(
+                f"{path.name} states no profile the store has a vocabulary for "
+                f"(it states {', '.join(sorted(profiles)) or 'none'}), so there is "
+                "no graph to put it in. Load the vocabularies first."
+            )
+        rank = {keyword: index for index, keyword in enumerate(DEFAULT_PRECEDENCE)}
+        return min(found, key=lambda keyword: (rank.get(keyword, len(rank)), keyword))
+
+    def _schema_keywords(self) -> dict[str, str]:
+        """Each vocabulary graph's profile IRI, with the keyword it states."""
+        result = self.execute(  # type: ignore[attr-defined]
+            f"""
+            SELECT DISTINCT ?profile ?keyword
+            WHERE {{
+                GRAPH ?g {{
+                    ?ontology <{RDF_TYPE}> <{OWL_ONTOLOGY}> ;
+                              <{DCAT_KEYWORD}> ?keyword ;
+                              <{OWL_VERSION_IRI}> ?profile .
+                }}
+                FILTER STRSTARTS(STR(?g), "{SCHEMA_PREFIX}")
+            }}
+            """
+        )
+        return {
+            row["profile"]["value"]: row["keyword"]["value"]
+            for row in result["results"]["bindings"]
+        }
 
     def _vocabulary_keyword(self, path: str | Path) -> str | None:
         """The profile keyword a vocabulary file states."""

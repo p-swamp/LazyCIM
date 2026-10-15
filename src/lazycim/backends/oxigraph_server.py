@@ -11,13 +11,16 @@ Oxigraph applies as one transaction.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import ClassVar, Self
 
 from rdflib import Graph
 
+from lazycim._header import find_header
 from lazycim._rdf import parse_into
 from lazycim.config import EnvSetting, env_required
+from lazycim.graphs import MODEL_PREFIX
 
 from ._loading import NamedGraphLoader
 from ._sparql import SparqlProtocolBackend
@@ -95,7 +98,19 @@ class OxigraphServerBackend(SparqlProtocolBackend, NamedGraphLoader):
         graph : str | None
             The named graph to add to; the default graph when ``None``.
         """
+        self._post(parse_into(Graph(), [path]), graph)
+
+    def _load_by_header(self, path: Path, keywords: Mapping[str, str]) -> str:
         parsed = parse_into(Graph(), [path])
+        header = find_header(parsed)
+        keyword = self._choose_keyword(
+            path, () if header is None else header.profiles, keywords
+        )
+        self._post(parsed, f"{MODEL_PREFIX}{keyword}")
+        return keyword
+
+    def _post(self, parsed: Graph, graph: str | None) -> None:
+        """Add a parsed file's statements to a graph through the graph store."""
         response = self.session.post(
             self.store_url,
             params={"graph": graph} if graph else {"default": ""},

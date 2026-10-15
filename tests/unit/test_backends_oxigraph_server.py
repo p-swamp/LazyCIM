@@ -11,7 +11,7 @@ import pytest
 from lazycim.backends.oxigraph_server import OxigraphServerBackend
 from lazycim.config import MissingSettingError
 
-from ..fixtures.cgmes_mini import VOCABULARY_FILES
+from ..fixtures.cgmes_mini import INSTANCE_FILES, VOCABULARY_FILES
 
 BASE = "http://oxigraph.test:7878"
 QUERY_URL = f"{BASE}/query"
@@ -19,6 +19,24 @@ UPDATE_URL = f"{BASE}/update"
 STORE_URL = f"{BASE}/store"
 
 EMPTY_RESULT = {"head": {"vars": []}, "results": {"bindings": []}}
+
+CIM_PROFILES = "http://iec.ch/TC57/ns/CIM"
+SCHEMA_KEYWORDS = {
+    "head": {"vars": ["profile", "keyword"]},
+    "results": {
+        "bindings": [
+            {
+                "profile": {"type": "uri", "value": f"{CIM_PROFILES}/{name}/3.0"},
+                "keyword": {"type": "literal", "value": keyword},
+            }
+            for name, keyword in (
+                ("CoreEquipment-EU", "EQ"),
+                ("SteadyStateHypothesis-EU", "SSH"),
+                ("Topology-EU", "TP"),
+            )
+        ]
+    },
+}
 
 
 @pytest.fixture
@@ -132,6 +150,21 @@ def test_a_vocabulary_is_loaded_into_the_graph_of_its_keyword(backend, requests_
 
     [graph] = requests_mock.last_request.qs["graph"]
     assert graph.startswith("cgmes:schema:")
+
+
+def test_load_cgmes_posts_each_file_to_the_graph_of_its_profile(backend, requests_mock):
+    requests_mock.post(STORE_URL)
+    requests_mock.post(QUERY_URL, json=SCHEMA_KEYWORDS)
+
+    placed = backend.load_cgmes(INSTANCE_FILES)
+
+    graphs = [
+        r.qs["graph"]
+        for r in requests_mock.request_history
+        if r.url.startswith(STORE_URL)
+    ]
+    assert graphs == [["cgmes:model:eq"], ["cgmes:model:ssh"], ["cgmes:model:tp"]]
+    assert list(placed) == ["EQ", "SSH", "TP"]
 
 
 def test_from_env_reads_the_url(monkeypatch):

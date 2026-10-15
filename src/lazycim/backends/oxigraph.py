@@ -11,6 +11,8 @@ runs in memory, or on disk when given a path, and needs the ``oxigraph`` extra.
 from __future__ import annotations
 
 import json
+import uuid
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import ClassVar, Self
 
@@ -18,6 +20,8 @@ import pyoxigraph as ox
 
 from lazycim._rdf import DEFAULT_PUBLIC_ID
 from lazycim.config import EnvSetting, env_str
+from lazycim.constants import DCTERMS_CONFORMS_TO, MD_PROFILE
+from lazycim.graphs import MODEL_PREFIX
 
 from ..backend import SparqlJsonResult
 from ._loading import NamedGraphLoader
@@ -64,7 +68,7 @@ class OxigraphBackend(SparqlUpdateBackend, NamedGraphLoader):
         path: str | Path | None = None,
         *,
         union: bool = True,
-        files=None,
+        files: Iterable[str | Path] | None = None,
     ):
         self.name = name
         self.union = union
@@ -99,16 +103,46 @@ class OxigraphBackend(SparqlUpdateBackend, NamedGraphLoader):
 
     def load_file(self, path: str | Path, graph: str | None = None) -> None:
         path = Path(path)
-        suffix = path.suffix.lstrip(".").lower()
-        rdf_format = ox.RdfFormat.from_extension(suffix)
-        if rdf_format is None:
-            raise ValueError(f"Cannot tell the RDF format of {path.name}.")
         self.store.bulk_load(
             path=str(path),
-            format=rdf_format,
+            format=self._format_of(path),
             base_iri=DEFAULT_PUBLIC_ID,
             to_graph=None if graph is None else ox.NamedNode(graph),
         )
+
+    def _load_by_header(self, path: Path, keywords: Mapping[str, str]) -> str:
+        """Load into a scratch graph, read the header there, and move the file on.
+
+        The header is read from the store itself, so the file is parsed once, by
+        Oxigraph, and never by rdflib.
+        """
+        scratch = ox.NamedNode(f"urn:lazycim:loading:{uuid.uuid4().hex}")
+        self.store.bulk_load(
+            path=str(path),
+            format=self._format_of(path),
+            base_iri=DEFAULT_PUBLIC_ID,
+            to_graph=scratch,
+        )
+        try:
+            profiles = {
+                quad.object.value
+                for predicate in (MD_PROFILE, DCTERMS_CONFORMS_TO)
+                for quad in self.store.quads_for_pattern(
+                    None, ox.NamedNode(predicate), None, scratch
+                )
+            }
+            keyword = self._choose_keyword(path, profiles, keywords)
+            self.store.update(f"ADD <{scratch.value}> TO <{MODEL_PREFIX}{keyword}>")
+        finally:
+            self.store.remove_graph(scratch)
+        return keyword
+
+    @staticmethod
+    def _format_of(path: Path) -> ox.RdfFormat:
+        rdf_format = ox.RdfFormat.from_extension(path.suffix.lstrip(".").lower())
+        if rdf_format is None:
+            raise ValueError(f"Cannot tell the RDF format of {path.name}.")
+        return rdf_format
 
     @classmethod
     def from_env(cls, name: str, **overrides) -> Self:

@@ -15,7 +15,14 @@ from lazycim import CIMRepository, GraphLayout, L
 from lazycim.backends.oxigraph import OxigraphBackend
 from lazycim.constants import RDF_TYPE
 
-from ..fixtures.cgmes_mini import CIM, EQ_FILE, VOCABULARY_FILES
+from ..fixtures.cgmes_mini import (
+    CIM,
+    EQ_FILE,
+    INSTANCE_FILES,
+    SSH_FILE,
+    TP_FILE,
+    VOCABULARY_FILES,
+)
 from ..fixtures.named_graphs import (
     MODEL_FILES,
     DatasetSparqlBackend,
@@ -110,6 +117,41 @@ def test_load_vocabularies_names_each_graph_by_the_vocabulary_keyword():
     backend.load_vocabularies(VOCABULARY_FILES)
 
     assert backend.graph_names() == sorted(schema_graph(k) for k in ("EQ", "SSH", "TP"))
+
+
+def test_load_cgmes_sorts_each_file_into_the_graph_of_its_profile():
+    backend = OxigraphBackend()
+
+    placed = backend.load_cgmes(INSTANCE_FILES, VOCABULARY_FILES)
+
+    assert backend.graph_names() == sorted(
+        [EQ, SSH, TP] + [schema_graph(k) for k in ("EQ", "SSH", "TP")]
+    )
+    assert placed == {"EQ": [EQ_FILE], "SSH": [SSH_FILE], "TP": [TP_FILE]}
+
+
+def test_load_cgmes_leaves_nothing_behind_in_a_scratch_graph():
+    backend = OxigraphBackend()
+
+    backend.load_cgmes(INSTANCE_FILES, VOCABULARY_FILES)
+
+    assert all(name.startswith("cgmes:") for name in backend.graph_names())
+
+
+def test_a_file_of_no_known_profile_is_refused_by_name():
+    backend = OxigraphBackend()
+
+    with pytest.raises(ValueError, match=r"mini_EQ\.xml"):
+        backend.load_cgmes([EQ_FILE], VOCABULARY_FILES[1:2])
+
+
+def test_load_cgmes_builds_the_store_a_repository_can_discover():
+    backend = OxigraphBackend()
+    backend.load_cgmes(INSTANCE_FILES, VOCABULARY_FILES)
+
+    repo = CIMRepository(backend, default_namespace=CIM, graphs="discover")
+
+    assert repo.query(L.Breakers).first().name == "BRK-1"
 
 
 # ======================================================
