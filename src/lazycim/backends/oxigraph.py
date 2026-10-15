@@ -109,6 +109,7 @@ class OxigraphBackend(SparqlUpdateBackend, NamedGraphLoader):
             base_iri=DEFAULT_PUBLIC_ID,
             to_graph=None if graph is None else ox.NamedNode(graph),
         )
+        self._record(path, graph)
 
     def _load_by_header(self, path: Path, keywords: Mapping[str, str]) -> str:
         """Load into a scratch graph, read the header there, and move the file on.
@@ -135,6 +136,7 @@ class OxigraphBackend(SparqlUpdateBackend, NamedGraphLoader):
             self.store.update(f"ADD <{scratch.value}> TO <{MODEL_PREFIX}{keyword}>")
         finally:
             self.store.remove_graph(scratch)
+        self._record(path, f"{MODEL_PREFIX}{keyword}")
         return keyword
 
     @staticmethod

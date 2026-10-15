@@ -11,6 +11,7 @@ files share the naming here and supply only how a file gets into a graph.
 
 from __future__ import annotations
 
+import hashlib
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -18,6 +19,8 @@ from pathlib import Path
 from lazycim.constants import DCAT_KEYWORD, OWL_ONTOLOGY, OWL_VERSION_IRI, RDF_TYPE
 from lazycim.export import DEFAULT_PRECEDENCE, vocabulary_source
 from lazycim.graphs import MODEL_PREFIX, SCHEMA_PREFIX
+
+from ._store_export import LoadedFile, export_view
 
 type Paths = str | Path | Iterable[str | Path]
 
@@ -44,6 +47,38 @@ class NamedGraphLoader(ABC):
         graph : str | None
             The named graph to add to; the default graph when ``None``.
         """
+
+    @property
+    def loaded_files(self) -> tuple[LoadedFile, ...]:
+        """The files this backend loaded, in order, as they were when loaded.
+
+        Export patches these rather than rewriting what they held, so the lines
+        an edit does not touch stay as they were.
+        """
+        return tuple(self.__dict__.setdefault("_loaded_files", []))
+
+    def forget_loaded_files(self) -> None:
+        """Stop remembering the files loaded, as a client of a store it did not fill.
+
+        Export then writes one new file per profile graph instead of patching
+        the files that were loaded.
+        """
+        self.__dict__["_loaded_files"] = []
+
+    def _record(self, path: Path, graph: str | None) -> None:
+        """Remember that ``path`` was loaded into ``graph``."""
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.__dict__.setdefault("_loaded_files", []).append(
+            LoadedFile(path, graph, digest)
+        )
+
+    def export_view(self):
+        """The store described as the exchange files export writes.
+
+        See :func:`lazycim.export.export_files`, which asks for this when a
+        backend keeps no ``sources`` of its own.
+        """
+        return export_view(self)
 
     @abstractmethod
     def _load_by_header(self, path: Path, keywords: Mapping[str, str]) -> str:

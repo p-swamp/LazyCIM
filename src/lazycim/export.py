@@ -206,6 +206,11 @@ class SourceFile:
     sha256 : str
         Hex digest of the bytes read, so an export can tell whether the file on
         disk is still the one the graph was loaded from.
+    on_disk : bool
+        Whether the source is a file that was read. ``False`` for one made from
+        statements a store holds (see
+        :func:`lazycim.backends._store_export.export_view`): there is no text
+        to patch and nothing on disk to have changed, so it is written whole.
     """
 
     path: Path
@@ -218,6 +223,7 @@ class SourceFile:
     profile_vocabularies: Mapping[str, frozenset[str]] = field(default_factory=dict)
     qualifier: Qualifier = "underscore"
     sha256: str = ""
+    on_disk: bool = True
 
 
 def vocabulary_source(path: str | Path) -> SourceFile:
@@ -245,6 +251,16 @@ def vocabulary_source(path: str | Path) -> SourceFile:
     data = path.read_bytes()
     graph = Graph().parse(data=data, format="xml", publicID=path.resolve().as_uri())
 
+    return vocabulary_source_of(graph, path, sha256=hashlib.sha256(data).hexdigest())
+
+
+def vocabulary_source_of(graph: Graph, path: Path, *, sha256: str = "") -> SourceFile:
+    """A vocabulary source over statements already in hand.
+
+    What :func:`vocabulary_source` makes of a parsed file, for a vocabulary that
+    came from somewhere else -- a named graph of a store -- and has no bytes to
+    hash. ``path`` names it; it is never read when ``sha256`` is empty.
+    """
     keyword = None
     profiles: set[str] = set()
     for ontology in graph.subjects(URIRef(RDF_TYPE), URIRef(OWL_ONTOLOGY)):
@@ -260,7 +276,7 @@ def vocabulary_source(path: str | Path) -> SourceFile:
         profiles=frozenset(profiles),
         keyword=None if keyword is None else str(keyword),
         profile_vocabularies=_profile_vocabularies(graph),
-        sha256=hashlib.sha256(data).hexdigest(),
+        sha256=sha256,
     )
 
 
@@ -1036,6 +1052,13 @@ def export_files(
     Unpatchable
         With ``strict``, when a file cannot be patched in place.
     """
+    # A store that keeps profiles in named graphs describes what it holds as
+    # the files an exchange would have: its own record of the files it loaded,
+    # and a file per graph for the rest.
+    export_view = getattr(backend, "export_view", None)
+    if getattr(backend, "sources", None) is None and export_view is not None:
+        backend = export_view()
+
     sources = getattr(backend, "sources", None)
     live = getattr(backend, "graph", None)
     writer = getattr(backend, "write_cimxml", None)
@@ -1043,7 +1066,8 @@ def export_files(
         raise TypeError(
             f"{type(backend).__name__} does not record the source files it was "
             "loaded from, so there is nothing to write back to. Load the model "
-            "with KGraphPyBackend to export it as CGMES files."
+            "with KGraphPyBackend or an Oxigraph backend to export it as CGMES "
+            "files."
         )
     if mode not in ("patch", "rewrite"):
         raise ValueError(f"Unknown export mode {mode!r}.")
@@ -1118,7 +1142,8 @@ def export_files(
     texts: dict[SourceFile, str | None] = {}
     for source in instances:
         texts[source] = None
-        if mode != "patch" or source in generated:
+        # A source that was never a file has no text to patch.
+        if mode != "patch" or source in generated or not source.on_disk:
             continue
         try:
             texts[source] = _patched_text(
@@ -1279,6 +1304,8 @@ def _patched_text(
 
 def _check_unchanged(instances: Sequence[SourceFile]) -> None:
     for source in instances:
+        if not source.on_disk:
+            continue
         try:
             digest = hashlib.sha256(source.path.read_bytes()).hexdigest()
         except FileNotFoundError:

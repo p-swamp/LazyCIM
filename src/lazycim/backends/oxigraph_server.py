@@ -99,6 +99,7 @@ class OxigraphServerBackend(SparqlProtocolBackend, NamedGraphLoader):
             The named graph to add to; the default graph when ``None``.
         """
         self._post(parse_into(Graph(), [path]), graph)
+        self._record(Path(path), graph)
 
     def _load_by_header(self, path: Path, keywords: Mapping[str, str]) -> str:
         parsed = parse_into(Graph(), [path])
@@ -107,6 +108,7 @@ class OxigraphServerBackend(SparqlProtocolBackend, NamedGraphLoader):
             path, () if header is None else header.profiles, keywords
         )
         self._post(parsed, f"{MODEL_PREFIX}{keyword}")
+        self._record(path, f"{MODEL_PREFIX}{keyword}")
         return keyword
 
     def _post(self, parsed: Graph, graph: str | None) -> None:
