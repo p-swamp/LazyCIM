@@ -7,7 +7,12 @@ settled.
 ```python
 import lazycim
 
-for name in ("NamespaceInfo", "NamespaceView", "NamespaceWarning", "AmbiguousNameError"):
+for name in (
+    "NamespaceInfo",
+    "NamespaceView",
+    "NamespaceWarning",
+    "AmbiguousNameError",
+):
     assert name in lazycim.__all__
 ```
 

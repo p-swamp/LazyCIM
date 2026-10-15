@@ -120,9 +120,7 @@ files = cgmes_profile_files()
 index = ProfileIndex.from_files(*files)
 
 assert len(files) == 7
-assert set(index.keywords.values()) == {
-    "EQ", "EQBD", "GL", "TP", "SV", "SSH", "OP"
-}
+assert set(index.keywords.values()) == {"EQ", "EQBD", "GL", "TP", "SV", "SSH", "OP"}
 ```
 
 Nordic44's *instance* data covers EQ, GL, TP, SSH and SV — there is no

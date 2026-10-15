@@ -245,7 +245,11 @@ in a query, `L.zz.Xs` and `repo.query("zz:X")` alike:
 
 ```python
 for use in (
-    lambda: repo.query(L.ACLineSegments).where(F["zz:IdentifiedObject.shortName"] == "x").count(),
+    lambda: (
+        repo.query(L.ACLineSegments)
+        .where(F["zz:IdentifiedObject.shortName"] == "x")
+        .count()
+    ),
     lambda: repo.query(L.zz.ACLineSegments).count(),
     lambda: repo.query("zz:ACLineSegment"),
 ):
