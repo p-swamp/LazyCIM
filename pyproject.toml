@@ -80,8 +80,8 @@ Homepage = "https://github.com/p-swamp/LazyCIM"
 Repository = "https://github.com/p-swamp/LazyCIM"
 Issues = "https://github.com/p-swamp/LazyCIM/issues"
 Documentation = "https://p-swamp.github.io/LazyCIM/"
-# Set once the documentation site has an address. The checklist of everything
-# that has to change at the same time is in docs/project/deploying-docs.md.
+# The same address as `site_url` in mkdocs.yml, and case-sensitive. Every place
+# it is written is listed in docs/project/deploying-docs.md.
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
