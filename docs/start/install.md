@@ -24,6 +24,8 @@ Extras exist for the backends and tooling that need more than the core.
 | --- | --- | --- |
 | `graphdb` | `pip install 'LazyCIM[graphdb]'` | [`GraphDBBackend`](../guide/backends.md#graphdb), for a remote SPARQL endpoint. Pulls in `requests`. |
 | `kgraphpy` | `pip install 'LazyCIM[kgraphpy]'` | [`KGraphPyBackend`](../guide/backends.md#kgraphpy), an alternative file loader that also canonicalises CIM UUIDs. |
+| `oxigraph` | `pip install 'LazyCIM[oxigraph]'` | [`OxigraphBackend`](../guide/backends.md#oxigraph), an embedded Oxigraph store, and `OxigraphServerBackend`, a client for an Oxigraph server. Pulls in `pyoxigraph` and `requests`. |
+| `tops` | `pip install 'LazyCIM[tops]'` | The [TOPS](https://github.com/hallvar-h/TOPS) simulator, which `lazycim.sim` exports to and the TOPS notebooks run. |
 | `validation` | `pip install 'LazyCIM[validation]'` | SHACL validation through KGVerifyPy. |
 | `docs` | `pip install 'LazyCIM[docs]'` | Builds this site. |
 

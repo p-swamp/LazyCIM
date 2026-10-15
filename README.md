@@ -16,7 +16,11 @@ Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven
 - ✏️ Creation and modification of CIM objects
 - 🔄 Change tracking and commits
 - 📤 Write back to the original CGMES profile files, changing only the edited lines
-- 🌐 Multiple backends with SPARQL support (RDFLib, GraphDB, ...)
+- 🌐 Multiple backends with SPARQL support (RDFLib, GraphDB, Oxigraph, ...)
+- 🗄️ [Oxigraph](https://p-swamp.github.io/LazyCIM/guide/backends/#oxigraph): an embedded store that loads each CGMES profile into its own named graph and exports back, and an HTTP client for an Oxigraph server
+- 🧩 [Named graphs](https://p-swamp.github.io/LazyCIM/guide/named-graphs/): read and write a store that keeps data in several graphs (`graphs=` layouts)
+- 🏷️ [Namespaces and aliases](https://p-swamp.github.io/LazyCIM/guide/namespaces/): models that mix CIM and extension namespaces, and data stated under a different IRI than its ontology
+- ⚙️ [Simulator export](https://p-swamp.github.io/LazyCIM/guide/simulation/): `lazycim.sim` exports a model to [TOPS](https://github.com/hallvar-h/TOPS) and refreshes it from live data
 
 ## Install
 
@@ -30,7 +34,7 @@ pip install LazyCIM
 The Nordic44 grid model, ENTSO-E's MicroGrid test model and ReliCapGrid's
 Svedala — a grid with its Network Code datasets — are downloaded on first use;
 `load_toy()` needs no network at all. For a guided tour of a grid and its
-Network Codes, open [`examples/Svedala Grid.ipynb`](examples/Svedala%20Grid.ipynb).
+Network Codes, open [`examples/Svedala Grid.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Svedala%20Grid.ipynb).
 
 ```python
 from lazycim import F, L
@@ -41,6 +45,10 @@ repo = load_nordic44()
 assert repo.query(L.ACLineSegments).count() == 68
 assert repo.query(L.Substations).count() == 44
 ```
+
+The first query on Nordic44 emits a harmless `NamespaceAliasWarning`; the
+[demo models page](https://p-swamp.github.io/LazyCIM/start/demo-data/#the-nordic44-model)
+explains it and how to silence it.
 
 Query CIM objects using Python expressions:
 

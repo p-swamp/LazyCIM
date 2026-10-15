@@ -3,6 +3,9 @@
 Everything LazyCIM does, in one scroll, on the real Nordic44 grid model. Every
 block runs; the numbers are asserted, not quoted.
 
+The first query on Nordic44 emits a harmless `NamespaceAliasWarning`; see
+[The demo models](demo-data.md#the-nordic44-model) to silence it.
+
 For depth on any section, follow the link at its end.
 
 ```python

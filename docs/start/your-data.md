@@ -116,8 +116,10 @@ A namespace not ending in `#` or `/` gets a `#` appended.
 
 Without one, LazyCIM falls back to matching class and predicate names by string
 suffix. That works, but it is slower and looser. (When the store's RDFS declares
-the class, creation finds its namespace without one; `namespace_mode="explicit"`
-keeps the older rule that creation needs a `default_namespace`.)
+the class, creation finds its namespace without one. `namespace_mode="explicit"`
+reads nothing from the store: it knows only the `namespaces` and
+`default_namespace` you pass, so no `eu:` or `nc:` namespace is discovered, and
+creating an object without a `default_namespace` raises a `ValueError`.)
 
 ### Models that mix namespaces
 

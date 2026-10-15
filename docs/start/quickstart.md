@@ -5,7 +5,7 @@ a DataFrame. It takes a few minutes and needs no CIM files of your own.
 
 ## 1. A model to work with
 
-`lazycim.demo` carries three ready-made models. Start with the toy one — it is
+`lazycim.demo` carries four ready-made models. Start with the toy one — it is
 built in memory, so there is nothing to download:
 
 ```python
@@ -139,6 +139,12 @@ assert grid.query(L.Substations).count() == 44
 
     It is downloaded rather than bundled, and it is non-commercial. See
     [The demo models](demo-data.md).
+
+!!! tip "Expect one `NamespaceAliasWarning`"
+
+    The first query on Nordic44 warns that two `eu` namespaces are being treated
+    as one. It is harmless; [The demo models](demo-data.md#the-nordic44-model)
+    shows how to silence it.
 
 ## Next
 
