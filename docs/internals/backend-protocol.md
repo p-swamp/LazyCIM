@@ -76,12 +76,14 @@ def remove_triple(self, subject, predicate=None, obj=None) -> None: ...
 `None` in a removal is a **wildcard**. Deletion relies on this: it removes both
 `(uri, None, None)` and `(None, None, uri)`.
 
-Whether a value is a reference or a literal follows one rule, which
-[`lazycim._rdf.to_term`](../api/backends.md) implements: a string beginning
-`http://`, `https://` or `urn:` is an IRI, anything else is a literal. The read
-path uses the same rule, so values round trip consistently. **If you write your
-own conversion, match it** — otherwise a URI you store as a literal comes back
-as a string.
+Whether a value is a reference or a literal on the way *in* follows one rule,
+which `lazycim._rdf.to_term` implements: a string beginning `http://`,
+`https://` or `urn:` is an IRI, anything else is a literal. The read path is
+wider: it takes any `scheme://` (so a store that emits `file://` IRIs still reads
+as references), which means `ftp://host` written as a plain string is stored as
+a literal and read back as a reference. Pass a `URIRef` to store such a value as
+an IRI. **If you write your own conversion, match the write rule** — otherwise a
+URI you store as a literal comes back as a string.
 
 ## Batch writing
 
@@ -108,6 +110,53 @@ second and a minute.
     `GraphDBBackend` partitions them by shape — fully concrete, subject
     wildcard, object wildcard — and emits a suitable statement for each.
 
+## One request per commit: `apply`
+
+Also optional, and what a store with [named graphs](../guide/named-graphs.md)
+needs:
+
+```py
+def apply(self, runs) -> None: ...
+```
+
+`runs` is the whole commit, in order: a list of `("add", items)` and
+`("remove", items)`. An item is a triple or removal pattern, or the same with a
+fourth element naming its graph: a graph IRI, or, for a removal with wildcards,
+the tuple of graphs to remove the matches from. A backend that implements it
+applies every run as one unit, so a commit costs one round trip and a reader
+never sees half of it.
+
+The repository probes for it before the batch methods. Without it, a commit is
+one call per run, and a commit that has to place values in named graphs raises
+`TypeError`.
+
+## Prefixes: `namespaces`
+
+```py
+def namespaces(self) -> dict[str, str]: ...
+```
+
+The prefixes the store binds, as `{prefix: namespace IRI}`. Optional: they only
+label namespaces the ontology already names, so a store with none leaves it out
+and the default returns nothing.
+
+## Shortcuts for a SPARQL store
+
+A store that speaks SPARQL Update does not have to render writes itself.
+`SparqlUpdateBackend` (in `lazycim.backends._sparql`) turns triples, removal
+patterns and quads into update text, chunks them, and implements `apply` by
+joining a commit into one update; give it `execute` and `_update(sparql)`.
+`SparqlProtocolBackend` adds the HTTP half. The shipped backends use them like
+this:
+
+| Backend | Base | `add_triples` / `remove_triples` | `apply` | `namespaces` |
+| --- | --- | --- | --- | --- |
+| `InMemoryGraphBackend` | the Protocol | yes | no | yes |
+| `KGraphPyBackend` | the Protocol | no (single triples only) | no | yes |
+| `GraphDBBackend` | `SparqlProtocolBackend` | yes | yes | from `/namespaces` |
+| `OxigraphServerBackend` | `SparqlProtocolBackend` | yes | yes | none |
+| `OxigraphBackend` | `SparqlUpdateBackend` | yes | yes | none |
+
 ## Configuration
 
 Declare the environment variables you understand and get `from_env()` and
@@ -132,7 +181,9 @@ coexist: `{NAME}_URL`. Raise `MissingSettingError` for a missing required one.
 `GraphBackendModel` exists mainly as documentation and to supply the looping
 defaults for the batch methods. Subclassing is optional — the shipped
 `InMemoryGraphBackend` does, the test suite's store does, and neither is
-required to.
+required to. The Protocol marks `execute`, `from_env` and `to_CIMGraph_backend`
+abstract, so a subclass supplies them; a duck-typed backend needs only
+`execute`.
 
 ```python
 from lazycim import GraphBackendModel
@@ -158,8 +209,10 @@ For your own, start with these:
 
 ## What LazyCIM never assumes
 
-- **No SPARQL UPDATE.** Writes go through the triple methods.
-- **No transactions.** `commit()` is a batched flush.
+- **No SPARQL UPDATE.** Writes go through the triple methods, or through
+  `apply` when you provide it; what text you send your store is yours.
+- **No transactions.** `commit()` is a batched flush, atomic only as far as
+  your `apply` makes it.
 - **No reasoning.** It walks `rdfs:subClassOf` itself. If your store *does*
   reason and materialises every ancestor type, that is handled —
   `Ontology.most_specific_type` picks the leaf.
