@@ -53,7 +53,7 @@ from __future__ import annotations
 
 from functools import cache
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from rdflib import Graph, URIRef
 
@@ -304,6 +304,7 @@ def load_nordic44(
     ontology: bool = True,
     fresh: bool = True,
     create_dynamic: bool = False,
+    backend: Literal["rdflib", "oxigraph"] = "rdflib",
     **repository_kwargs: Any,
 ) -> CIMRepository:
     """A repository over the Nordic44 demo model, ready to query.
@@ -320,6 +321,12 @@ def load_nordic44(
         taken from the Nordic44 model in TOPS (github.com/hallvar-h/TOPS, MIT):
         the parameters of the TOPS machine with the nearest rated power. The
         model carries no dynamics of its own. Needs ``ontology`` and ``fresh``.
+    backend : {"rdflib", "oxigraph"}
+        What holds the model. ``"oxigraph"`` loads it into an in-memory
+        :class:`~lazycim.backends.oxigraph.OxigraphBackend`, one named graph
+        per profile (``cgmes:model:EQ``…) and per vocabulary, and reads it
+        through them (``graphs="discover"``). It needs the ``oxigraph`` extra
+        and ``ontology``, and is always the repository's own copy.
     **repository_kwargs : Any
         Passed to :class:`~lazycim.repository.CIMRepository`, for example
         ``batch_size``.
@@ -336,6 +343,8 @@ def load_nordic44(
         the command that fills the cache.
     ValueError
         When ``create_dynamic`` is combined with ``ontology=False`` or
+        ``fresh=False``, when ``backend`` is not one of the two, or when
+        ``backend="oxigraph"`` is combined with ``ontology=False`` or
         ``fresh=False``.
 
     Examples
@@ -343,7 +352,22 @@ def load_nordic44(
     >>> repo = load_nordic44()                          # doctest: +SKIP
     >>> repo.query(L.ACLineSegments).count()            # doctest: +SKIP
     68
+    >>> repo = load_nordic44(backend="oxigraph")        # doctest: +SKIP
     """
+    if backend not in ("rdflib", "oxigraph"):
+        raise ValueError(f"backend is 'rdflib' or 'oxigraph', not {backend!r}")
+    if backend == "oxigraph":
+        if not ontology:
+            raise ValueError(
+                "backend='oxigraph' sorts each file into the graph of its "
+                "profile, which needs the CGMES profiles: ontology=True"
+            )
+        if not fresh:
+            raise ValueError(
+                "backend='oxigraph' always holds its own copy, so fresh=False "
+                "means nothing"
+            )
+        return _load_nordic44_oxigraph(create_dynamic, repository_kwargs)
     if create_dynamic and not ontology:
         raise ValueError("create_dynamic needs the CGMES profiles: ontology=True")
     if create_dynamic and not fresh:
@@ -352,6 +376,25 @@ def load_nordic44(
     repository_kwargs.setdefault("default_namespace", CIM100)
     backend = nordic44_backend(ontology=ontology, fresh=fresh, dynamics=create_dynamic)
     repo = CIMRepository(backend, **repository_kwargs)
+
+    if create_dynamic:
+        add_nordic44_dynamics(repo)
+
+    return repo
+
+
+def _load_nordic44_oxigraph(
+    create_dynamic: bool, repository_kwargs: dict[str, Any]
+) -> CIMRepository:
+    """Nordic44 in an Oxigraph store with a graph per profile."""
+    from lazycim import OxigraphBackend
+
+    store = OxigraphBackend("nordic44")
+    store.load_cgmes(nordic44_files(), cgmes_profile_files(dynamics=create_dynamic))
+
+    repository_kwargs.setdefault("default_namespace", CIM100)
+    repository_kwargs.setdefault("graphs", "discover")
+    repo = CIMRepository(store, **repository_kwargs)
 
     if create_dynamic:
         add_nordic44_dynamics(repo)
