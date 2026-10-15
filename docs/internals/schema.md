@@ -152,9 +152,24 @@ grouping instance rows: the predicate's local name before the dot (or the
 source's `rdf:type`) is pluralised, so `Terminal.ConductingEquipment` pointing
 at a line gives that line a `Terminals` collection.
 
-The pluralisation is naive English — `ies → y`, `ses → se`, otherwise a
-trailing `s`. A CIM class with an irregular plural would degrade here. In
-practice CIM names are regular.
+`pluralize` (in `lazycim/_names.py`) is naive English. A name ending in `s`,
+`x`, `ch` or `sh` takes `es`, a consonant followed by `y` becomes `ies`, and
+anything else takes `s`. The inverse, which turns `Terminals` back into the
+class `Terminal` when you write `L.Terminals`, drops `ies` to `y`, drops the
+`es` after `ses`, `xes`, `ches` and `shes`, and drops a trailing `s` unless the
+name ends in `ss`. A CIM class with an irregular plural would not round-trip.
+In practice CIM names are regular, and a class that ends in `s` such as
+`TurbineGovernorDynamics` is `L.TurbineGovernorDynamicses`.
+
+```python
+from lazycim._names import pluralize
+
+assert pluralize("Terminal") == "Terminals"
+assert pluralize("Substation") == "Substations"
+assert pluralize("Dynamics") == "Dynamicses"
+assert pluralize("Entity") == "Entities"
+assert pluralize("Relay") == "Relays"
+```
 
 ## What it costs
 

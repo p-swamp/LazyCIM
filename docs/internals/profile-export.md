@@ -23,6 +23,7 @@ flowchart LR
 | `lazycim.cimxml_text` | Pure text: `scan`, `verify`, `patch` |
 | `lazycim.backends.kgraphpy` | Records sources at load; `write_cimxml`, `line_renderer`, `rdf_id_attr` |
 | `lazycim.backends._kgraphpy_render` | Renders single lines through kgraphpy's serializer |
+| `lazycim.backends._store_export` | `export_view`: describes a store of profile graphs as the files export works on |
 
 ## Remembering where statements came from
 
@@ -68,6 +69,14 @@ stereotypes concrete. That is why a line joining an SSH file is typed
 `cim:Equipment` — SSH declares neither `ACLineSegment` nor `Conductor`, and
 `ConductingEquipment` is abstract there — exactly as Nordic44's SSH file does.
 
+**Missing profiles.** With `create_missing_profiles=True`, `export_files` does
+not leave a statement unroutable when its profile has a vocabulary but no
+loaded instance file. For each such profile it builds a new `SourceFile`, named
+after the exchange pattern of the loaded files and with a header modelled on
+theirs, and routes into it. Only a profile that ends up with statements is
+written, and it is written whole even in `mode="patch"`, because there is
+nothing to patch. See [Exporting](../guide/exporting.md#when-no-file-can-take-a-statement).
+
 ## Headers
 
 `plan_headers` writes each header back unchanged, or with `bump_header` makes
@@ -108,6 +117,24 @@ untouched byte are kept.
 A file that cannot be patched is written whole through kgraphpy instead, with a
 warning; `strict=True` refuses instead, and `mode="rewrite"` writes every file
 whole.
+
+## Stores that keep profiles in named graphs
+
+Recording sources at load is `KGraphPyBackend`'s way. `export_files` also takes
+any backend that has no sources of its own but provides `export_view()`: the
+Oxigraph backends do, through `lazycim.backends._store_export`. The view is a
+`KGraphPyBackend` filled from the store, one `cgmes:model:` graph per profile
+and one `cgmes:schema:` graph per vocabulary, and export then runs on it
+unchanged. It raises `TypeError` when the store holds no `cgmes:model:` graph.
+
+A file the backend loaded itself is remembered, with the SHA-256 of its bytes
+and the graph it went into. Its graph is exported against that file, re-read
+from disk, so the file is patched byte for byte like any other. A profile graph
+with no remembered file, such as one a server holds or another process filled,
+stands for the one file its profile would be: it is written whole, named after
+the backend and the profile keyword, and keeps the model header the graph
+holds. The `SourceFile` of such a file has `on_disk` false, so export neither
+checks it against the disk nor tries to patch it.
 
 ## What this is held to
 

@@ -124,8 +124,23 @@ reason about and to test. It splits each object's rows into:
 - **several references** → a `LazyList`
 - **reverse references** → a `LazyList` on the target
 
-Whether a value is a reference is decided by an RFC-3986 scheme regex, mirrored
-exactly by the write path's `to_term` so a value round trips consistently.
+Whether a value is a reference is decided by `looks_like_uri` in `_rows.py`: a
+`urn:` value, or one that starts with any RFC-3986 scheme followed by `://`, so
+that stores which emit `file://` resource IRIs still read as references. The
+write path's `to_term` is narrower: it takes only `http://`, `https://` and
+`urn:`. A string such as `ftp://host` is therefore read as a reference but
+written as a literal; write it as a `URIRef` to keep it one.
+
+```python
+from rdflib import Literal, URIRef
+
+from lazycim._rdf import to_term
+from lazycim._rows import looks_like_uri
+
+assert looks_like_uri("ftp://host") and looks_like_uri("file:///a")
+assert to_term("https://host") == URIRef("https://host")
+assert to_term("ftp://host") == Literal("ftp://host")
+```
 
 ### 6. Materialising
 

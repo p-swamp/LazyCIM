@@ -172,7 +172,7 @@ works either way).
 | Reads | yes |
 | Writes | yes; a commit is one update, applied as one transaction |
 | Named graphs | yes, with a [graph layout](named-graphs.md) |
-| Export | yes, the loaded files patched in place; see [Exporting](exporting.md#oxigraph) |
+| Export | yes, the loaded files patched in place; see [Exporting](exporting.md#export-from-an-oxigraph-store) |
 | Persistence | in memory, or the directory given as `path=` |
 
 ### Server { #oxigraph-server }

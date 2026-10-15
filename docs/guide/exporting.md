@@ -206,6 +206,43 @@ A rewritten file holds the same statements, but kgraphpy lays it out its own
 way — subjects grouped by type, properties sorted — so a text diff against the
 original touches nearly every line.
 
+## Export from an Oxigraph store
+
+`KGraphPyBackend` is not the only way in. Any backend that can describe its
+profile graphs as files, which the embedded `OxigraphBackend` and the
+`OxigraphServerBackend` do, exports the same way. The store keeps each profile
+in a named graph, so a file the backend loaded itself is remembered and patched
+byte for byte, just as above:
+
+```python
+from lazycim.demo import load_nordic44
+
+oxi = load_nordic44(backend="oxigraph")
+line = oxi.query(L.ACLineSegments).where(F.name.contains("ARENDAL")).first()
+line.r = 0.123
+oxi.commit()
+
+report = oxi.export(out / "oxigraph")
+
+assert [file.source.name for file in report.changed] == ["Nordic44-HV_EQ.xml"]
+assert not report.changed[0].rewritten
+```
+
+A profile graph the backend has no file for, because a server holds it or
+another process filled it, is written whole as the one file its profile would
+be, named after the backend and the profile (`nordic44_EQ.xml`) and keeping the
+model header the graph holds. Such a file has nothing to patch, so its entry in
+the report has `rewritten=True`:
+
+```python
+oxi.db.forget_loaded_files()
+
+report = oxi.export(out / "oxigraph-whole")
+
+assert (out / "oxigraph-whole" / "nordic44_EQ.xml").exists()
+assert all(file.rewritten for file in report.files.values())
+```
+
 ## Checking the result with KGVerifyPy
 
 The written files are ordinary CIM/XML, so any CGMES validator can check them.
