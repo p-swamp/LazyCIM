@@ -118,13 +118,7 @@ class NamedGraphLoader(ABC):
             For a vocabulary that states no keyword, which would have no name.
         """
         for path in _as_list(paths):
-            keyword = self._vocabulary_keyword(path)
-            if not keyword:
-                raise ValueError(
-                    f"{path} states no dcat:keyword, so there is no profile "
-                    "name to give its graph."
-                )
-            self.load_file(path, graph=f"{SCHEMA_PREFIX}{keyword}")
+            self._load_vocabulary(path)
 
     def load_cgmes(
         self, files: Iterable[str | Path], vocabularies: Paths = ()
@@ -206,6 +200,21 @@ class NamedGraphLoader(ABC):
             for row in result["results"]["bindings"]
         }
 
-    def _vocabulary_keyword(self, path: str | Path) -> str | None:
-        """The profile keyword a vocabulary file states."""
-        return vocabulary_source(path).keyword
+    def _load_vocabulary(self, path: str | Path) -> None:
+        """Load one vocabulary into the graph named for the keyword it states.
+
+        This reads the keyword by parsing the file with rdflib; a backend that
+        can read it more cheaply overrides this.
+        """
+        keyword = vocabulary_source(path).keyword
+        self.load_file(path, graph=f"{SCHEMA_PREFIX}{self._named(path, keyword)}")
+
+    @staticmethod
+    def _named(path: str | Path, keyword: str | None) -> str:
+        """``keyword``, or the error that a vocabulary without one has no name."""
+        if not keyword:
+            raise ValueError(
+                f"{path} states no dcat:keyword, so there is no profile name to "
+                "give its graph."
+            )
+        return keyword

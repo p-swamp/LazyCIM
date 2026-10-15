@@ -20,8 +20,8 @@ import pyoxigraph as ox
 
 from lazycim._rdf import DEFAULT_PUBLIC_ID
 from lazycim.config import EnvSetting, env_str
-from lazycim.constants import DCTERMS_CONFORMS_TO, MD_PROFILE
-from lazycim.graphs import MODEL_PREFIX
+from lazycim.constants import DCAT_KEYWORD, DCTERMS_CONFORMS_TO, MD_PROFILE
+from lazycim.graphs import MODEL_PREFIX, SCHEMA_PREFIX
 
 from ..backend import SparqlJsonResult
 from ._loading import NamedGraphLoader
@@ -138,6 +138,31 @@ class OxigraphBackend(SparqlUpdateBackend, NamedGraphLoader):
             self.store.remove_graph(scratch)
         self._record(path, f"{MODEL_PREFIX}{keyword}")
         return keyword
+
+    def _load_vocabulary(self, path: str | Path) -> None:
+        """Load into a scratch graph, read the keyword there, and move it on."""
+        path = Path(path)
+        scratch = ox.NamedNode(f"urn:lazycim:loading:{uuid.uuid4().hex}")
+        self.store.bulk_load(
+            path=str(path),
+            format=self._format_of(path),
+            base_iri=DEFAULT_PUBLIC_ID,
+            to_graph=scratch,
+        )
+        try:
+            keywords = sorted(
+                quad.object.value
+                for quad in self.store.quads_for_pattern(
+                    None, ox.NamedNode(DCAT_KEYWORD), None, scratch
+                )
+            )
+            graph = (
+                f"{SCHEMA_PREFIX}{self._named(path, keywords[0] if keywords else None)}"
+            )
+            self.store.update(f"ADD <{scratch.value}> TO <{graph}>")
+        finally:
+            self.store.remove_graph(scratch)
+        self._record(path, graph)
 
     @staticmethod
     def _format_of(path: Path) -> ox.RdfFormat:

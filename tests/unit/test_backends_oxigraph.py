@@ -119,6 +119,32 @@ def test_load_vocabularies_names_each_graph_by_the_vocabulary_keyword():
     assert backend.graph_names() == sorted(schema_graph(k) for k in ("EQ", "SSH", "TP"))
 
 
+def test_a_vocabularys_keyword_is_read_from_the_store_not_by_rdflib(monkeypatch):
+    def refuse(path):
+        raise AssertionError("rdflib parsed a vocabulary the store could read")
+
+    monkeypatch.setattr("lazycim.backends._loading.vocabulary_source", refuse)
+    backend = OxigraphBackend()
+
+    backend.load_vocabularies(VOCABULARY_FILES)
+
+    assert backend.graph_names() == sorted(schema_graph(k) for k in ("EQ", "SSH", "TP"))
+
+
+def test_a_vocabulary_with_no_keyword_is_refused_and_leaves_no_scratch_graph(tmp_path):
+    bare = tmp_path / "bare.rdf"
+    bare.write_text(
+        '<?xml version="1.0"?>'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>'
+    )
+    backend = OxigraphBackend()
+
+    with pytest.raises(ValueError, match="dcat:keyword"):
+        backend.load_vocabularies([bare])
+
+    assert backend.graph_names() == []
+
+
 def test_load_cgmes_sorts_each_file_into_the_graph_of_its_profile():
     backend = OxigraphBackend()
 
