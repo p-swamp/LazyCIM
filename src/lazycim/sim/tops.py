@@ -194,14 +194,16 @@ class TopsExporter(Exporter):
         costs no query. The model is then derived again from the tables, which
         costs none, and the difference is copied over the model in place.
 
-        ``delta.rebuilt`` is set when rows came or went, or a branch moved to
-        other buses, which a running simulation cannot absorb.
+        ``delta.rebuilt`` is set when rows came or went, or when any row's
+        ``bus``, ``from_bus`` or ``to_bus`` changed, which a running simulation
+        cannot absorb.
 
         Parameters
         ----------
         members : bool
-            Also look for equipment the store gained or lost, at the price of
-            one plan query per table.
+            Also look for equipment the store gained or lost. Tables that read
+            every instance of a class share one query; any other table adds
+            one plan query of its own.
         """
         if self.sim is None:
             raise RuntimeError("call build() before refresh()")

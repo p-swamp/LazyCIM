@@ -13,6 +13,24 @@ from ._sparql import ACCEPT_SPARQL_JSON, SparqlProtocolBackend
 
 
 class GraphDBBackend(SparqlProtocolBackend):
+    """A GraphDB repository (or any RDF4J-style endpoint), over HTTP.
+
+    A whole commit is one SPARQL update, which the store applies as one
+    transaction. Needs the ``graphdb`` extra (``requests``).
+
+    Parameters
+    ----------
+    repository_url : str
+        The repository, such as ``http://localhost:7200/repositories/cim``.
+        Updates go to ``<repository_url>/statements``.
+    name : str
+        Client name, also the prefix ``from_env`` reads variables under.
+    username, password : str | None
+        HTTP basic authentication; used only when both are given.
+    timeout : int
+        Seconds to wait for each request.
+    """
+
     env_settings: ClassVar[tuple[EnvSetting]] = (
         EnvSetting(
             "GRAPHDB_URL",

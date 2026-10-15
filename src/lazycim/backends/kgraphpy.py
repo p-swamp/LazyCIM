@@ -130,6 +130,14 @@ def _instance_source(path: Path, graph: Graph, data: bytes) -> SourceFile:
 
 
 class KGraphPyBackend(GraphBackendModel):
+    """A backend over an in-process ``kgraphpy`` graph, loaded from CIM/XML files.
+
+    It records every file it loads (:attr:`sources`), which is what lets
+    :meth:`~lazycim.repository.CIMRepository.export` put an edited model back
+    into the files it came from. Writes go triple by triple; there is no batch
+    or single-update commit. Needs the ``kgraphpy`` extra.
+    """
+
     env_settings: ClassVar[tuple[EnvSetting]] = (
         EnvSetting(
             "CIM_FILES",

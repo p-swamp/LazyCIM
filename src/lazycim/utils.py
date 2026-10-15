@@ -1,9 +1,12 @@
+"""Helpers shared by the backends."""
+
 import inspect
 
 from loguru import logger
 
 
 def not_implemented() -> None:
+    """Log and raise ``NotImplementedError`` for the method that called this."""
     frame = inspect.currentframe().f_back
     method_name = frame.f_code.co_name
 
