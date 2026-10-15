@@ -159,7 +159,10 @@ assert repo.query(L.ACLineSegments).count() == 68
 ```
 
 `load_nordic44(backend="oxigraph")` does exactly that. `graphs="discover"` reads
-the layout from the graph names; see [Named graphs](named-graphs.md).
+the layout from the graph names; see [Named graphs](named-graphs.md). The notebook
+[Nordic44 in an embedded Oxigraph store](https://github.com/p-swamp/LazyCIM/blob/main/examples/Nordic44%20in%20Oxigraph.ipynb)
+loads the model, edits a breaker and a line, exports the files and loads them
+again.
 
 Pass `path=` for a store on disk that survives the process, and `union=False` for
 a store whose queries that name no graph should see only the default graph, as a
