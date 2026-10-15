@@ -11,6 +11,8 @@ import pytest
 from lazycim.backends.oxigraph_server import OxigraphServerBackend
 from lazycim.config import MissingSettingError
 
+from ..fixtures.cgmes_mini import VOCABULARY_FILES
+
 BASE = "http://oxigraph.test:7878"
 QUERY_URL = f"{BASE}/query"
 UPDATE_URL = f"{BASE}/update"
@@ -121,6 +123,15 @@ def test_load_profiles_sends_one_request_per_profile(backend, tmp_path, requests
 
     graphs = [request.qs["graph"] for request in requests_mock.request_history]
     assert graphs == [["cgmes:model:eq"], ["cgmes:model:ssh"]]
+
+
+def test_a_vocabulary_is_loaded_into_the_graph_of_its_keyword(backend, requests_mock):
+    requests_mock.post(STORE_URL)
+
+    backend.load_vocabularies(VOCABULARY_FILES[:1])
+
+    [graph] = requests_mock.last_request.qs["graph"]
+    assert graph.startswith("cgmes:schema:")
 
 
 def test_from_env_reads_the_url(monkeypatch):

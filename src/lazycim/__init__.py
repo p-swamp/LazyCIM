@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     from .backends.graphdb import GraphDBBackend
     from .backends.kgraphpy import KGraphPyBackend
     from .backends.memory import InMemoryGraphBackend
+    from .backends.oxigraph import OxigraphBackend
+    from .backends.oxigraph_server import OxigraphServerBackend
 
 L = LazyGraphClasses()
 
@@ -48,6 +50,8 @@ _LAZY_BACKENDS: dict[str, tuple[str, str | None]] = {
     "GraphDBBackend": ("lazycim.backends.graphdb", "graphdb"),
     "InMemoryGraphBackend": ("lazycim.backends.memory", None),
     "KGraphPyBackend": ("lazycim.backends.kgraphpy", "kgraphpy"),
+    "OxigraphBackend": ("lazycim.backends.oxigraph", "oxigraph"),
+    "OxigraphServerBackend": ("lazycim.backends.oxigraph_server", "oxigraph"),
 }
 
 # Renamed backends: old name -> new name. Kept working but not cached, so every
@@ -132,6 +136,8 @@ __all__ = [
     "NamespaceView",
     "NamespaceWarning",
     "ObjectDeletedError",
+    "OxigraphBackend",
+    "OxigraphServerBackend",
     "ProfileIndex",
     "SparqlJsonResult",
     "UnownedPredicateError",

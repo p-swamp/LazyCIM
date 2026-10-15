@@ -34,7 +34,12 @@ def test_backends_are_resolved_lazily_and_cached():
 
 @pytest.mark.parametrize(
     ("attribute", "extra"),
-    [("GraphDBBackend", "graphdb"), ("KGraphPyBackend", "kgraphpy")],
+    [
+        ("GraphDBBackend", "graphdb"),
+        ("KGraphPyBackend", "kgraphpy"),
+        ("OxigraphBackend", "oxigraph"),
+        ("OxigraphServerBackend", "oxigraph"),
+    ],
 )
 def test_a_missing_extra_is_reported_with_its_install_hint(
     monkeypatch, attribute, extra

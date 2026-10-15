@@ -11,7 +11,6 @@ Oxigraph applies as one transaction.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import ClassVar, Self
 
@@ -19,12 +18,12 @@ from rdflib import Graph
 
 from lazycim._rdf import parse_into
 from lazycim.config import EnvSetting, env_required
-from lazycim.graphs import MODEL_PREFIX
 
+from ._loading import NamedGraphLoader
 from ._sparql import SparqlProtocolBackend
 
 
-class OxigraphServerBackend(SparqlProtocolBackend):
+class OxigraphServerBackend(SparqlProtocolBackend, NamedGraphLoader):
     """An Oxigraph server: ``/query``, ``/update`` and the graph store ``/store``.
 
     Parameters
@@ -105,24 +104,6 @@ class OxigraphServerBackend(SparqlProtocolBackend):
             timeout=self.timeout,
         )
         response.raise_for_status()
-
-    def load_profiles(
-        self, files: Mapping[str, str | Path | Iterable[str | Path]]
-    ) -> None:
-        """Add each profile's files to the graph that holds that profile.
-
-        Parameters
-        ----------
-        files : Mapping[str, str | Path | Iterable[str | Path]]
-            Profile keyword (``"EQ"``, ``"SSH"``…) to its file, or files. The
-            graph is ``cgmes:model:<keyword>``, the name a graph layout
-            recognises.
-        """
-        for keyword, paths in files.items():
-            if isinstance(paths, str | Path):
-                paths = [paths]
-            for path in paths:
-                self.load_file(path, graph=f"{MODEL_PREFIX}{keyword}")
 
     @classmethod
     def from_env(cls, name: str, **overrides) -> Self:

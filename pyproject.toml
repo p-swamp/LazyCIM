@@ -31,6 +31,9 @@ kgraphpy = ["kgraphpy"]
 
 graphdb = ["requests>=2.31.0"]
 
+# An embedded Oxigraph store (pyoxigraph) and a client for an Oxigraph server.
+oxigraph = ["pyoxigraph>=0.4", "requests>=2.31.0"]
+
 # SHACL validation of CIM/CGMES models, used by the integration tier.
 validation = ["kgverifypy"]
 
@@ -59,6 +62,7 @@ dev = [
     "dotenv>=0.9.9",
     "LazyCIM[tests]",
     "LazyCIM[kgraphpy]",
+    "LazyCIM[oxigraph]",
     "LazyCIM[validation]",
     "LazyCIM[tops]",
     "LazyCIM[lint]",
