@@ -106,10 +106,11 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   as an empty list. Either falls back to the nominal voltage of the bus.
 - **PLLs.** One `PLL1` per exported bus, named after it, with `T_filter` 0.1 s.
 - **Controllers.** `lazycim.sim.controllers` holds the CIM-to-TOPS table.
-  Each class is read with one query by its own name: a query for a family such
-  as `TurbineGovernorDynamics` does not return its subclasses, even with the
-  profile loaded. The classes present are found with one SPARQL, so a class with
-  no TOPS model is reported rather than unseen. A governor or exciter is linked
+  The classes present are found with one SPARQL, so a class with no TOPS model
+  is reported rather than unseen, and each is then read with one query by its
+  own name. A query for a family such as `TurbineGovernorDynamics` would return
+  its subclasses too, like any class query; the exporter asks per concrete class
+  because each class has its own attributes to read. A governor or exciter is linked
   to the machine through its `SynchronousMachineDynamics`, a stabilizer through
   its exciter. The conversions that are not a rename:
 
@@ -124,7 +125,8 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
 
   `ExcIEEEDC1A` becomes `IEEET1` only when its lead-lag `tb`, `tc` is zero, and
   `IEEET1.T_r` has no CIM attribute, so it comes from `defaults`. A `PssIEEE1A`
-  with `a1`, `a2` or `t6` non-zero, or a power input, has no `STAB1` equivalent.
+  with `a1`, `a2` or `t6` non-zero, unequal limits, or an input other than the
+  speed, has no `STAB1` equivalent.
 
 ## How a refresh works
 
@@ -150,9 +152,11 @@ build 42. The queries left are the objects a column reads a value from through
 a relationship, such as a node's base voltage, and the batches themselves:
 raise the repository's `batch_size` to cut those.
 
-A refresh that finds nothing moved stops after step 1. The comparison still
-reads every row of every frame, which is Python work rather than queries; on
-Nordic44 it takes about 0.2 s.
+A refresh that finds nothing moved stops after step 1: `Tables.refresh` returns
+false and `refresh()` returns an empty delta without converting or comparing
+the models. What it still does is compare, frame by frame, the rows before and
+after, which is Python work rather than queries; on Nordic44 it takes about
+half a second on a laptop.
 
 Row names come from `unique_names`, which looks at the whole set of objects, so
 a rename can rename its neighbours. The delta then shows rows removed and

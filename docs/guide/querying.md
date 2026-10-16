@@ -139,6 +139,8 @@ Conditions accumulate, so that matches the three of the four ARENDAL lines that
 are on the 300 kV level.
 
 The full filter vocabulary has its own page: [Filtering with F](filtering.md).
+A field in a given namespace is written `F.eu.shortName` or
+`F["eu:IdentifiedObject.shortName"]`; see [Namespaces](namespaces.md).
 
 ## Traversal
 

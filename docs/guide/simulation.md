@@ -75,22 +75,60 @@ values. The `SimDelta` lists:
   mRID of the row's CIM object;
 - `added` and `removed`: the `(component, row name)` of rows that came or went;
 - `rebuilt` and `reason`: set when the structure changed, because rows came or
-  went or a branch moved to other buses. A running simulation cannot absorb
-  that and has to start over. A change of values alone, such as a load, is left
-  for you to push into the simulation.
+  went or any value in a `bus`, `from_bus` or `to_bus` column changed: a line
+  or transformer moved to other buses, but also a load, shunt or machine moved
+  to another bus. A running simulation cannot absorb that and has to start
+  over. A change of any other value, such as the `P` of a load, is left for you
+  to push into the simulation.
+
+The delta is false when it holds no change, no added row and no removed row,
+even if `rebuilt` is set, so test `delta.rebuilt` as well as `delta`. A change
+of the model itself, such as the slack bus, is a `RowChange` whose `component`
+is `"model"`, with an empty `name` and no mRID.
 
 The cost follows the policy. A refresh with nothing expired costs no query. One
-with expired objects costs one batch per table that holds them, not a rebuild.
-Writing a rule per class keeps the equipment (EQ) out of it and refreshes the
-set-points (SSH) on their own schedule.
+with expired objects reads them again in a single batch whatever the number of
+tables, not a rebuild. Writing a rule per class keeps the equipment (EQ) out of
+it and refreshes the set-points (SSH) on their own schedule.
 
-`refresh(members=True)` also looks for equipment the store gained or lost, at
-the price of one plan query per table. Without it the model keeps the equipment
-it was built with, and drops a piece only when its object turns out to be gone.
+`refresh(members=True)` also looks for equipment the store gained or lost. The
+frames that stand for every instance of a class share one query, so on Nordic44
+this costs one query; one per table is the most it can cost. Without it the
+model keeps the equipment it was built with, and drops a piece only when its
+object turns out to be gone.
+
+`refresh()` raises a `RuntimeError` before `build()`. If the graph now holds
+something the target cannot represent, it raises a `SimExportError` and leaves
+the model as it was. `build()` starts again from the store: it discards
+`exporter.tables` and reads every table anew.
 
 An exporter that does not override `refresh()` gets a default that converts
 again, compares the two models and copies the difference over the old one.
 `delta.rebuilt` is then always set.
+
+`SimModel`, `SimDelta`, `RowChange`, `SimExportError`, `Exporter`,
+`get_exporter` and `register` are importable from `lazycim.sim`. `fail()` is a
+method of `Exporter`.
+
+```python
+from lazycim.sim import SimDelta, SimExportError
+
+exporter = get_exporter("tops", repo)
+try:
+    exporter.refresh()
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("refresh() before build() must raise")
+
+sim = exporter.build()
+with repo.measure() as m:
+    delta = exporter.refresh()
+assert m.queries == 0 and not delta
+
+assert not SimDelta(rebuilt=True)
+assert issubclass(SimExportError, ValueError)
+```
 
 ## Options
 
@@ -245,7 +283,7 @@ A controller is never exported with other dynamics than the graph gives it, so
 what TOPS cannot represent is an error that says why:
 
 - a class with no TOPS model, such as `GovCT1`;
-- a `ExcIEEEDC1A` with a lead-lag (`tb` or `tc`), which `IEEET1` lacks;
+- an `ExcIEEEDC1A` with a lead-lag (`tb` or `tc`), which `IEEET1` lacks;
 - a `PssIEEE1A` with an input filter (`a1`, `a2`), a transducer (`t6`), unequal
   limits, or an input other than the speed.
 

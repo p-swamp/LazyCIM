@@ -4,7 +4,7 @@ Five tiers. Two are deselected from the default pytest run; the mutation tier
 runs separately.
 
 ```bash
-uv sync --extra tests --extra kgraphpy --extra validation --extra docs
+uv sync --extra tests --extra kgraphpy --extra validation --extra oxigraph
 ```
 
 | Tier | Command | What it covers |
@@ -16,7 +16,21 @@ uv sync --extra tests --extra kgraphpy --extra validation --extra docs
 | mutation | `uv run mutmut run` | Whether the unit tier notices when the code is wrong. |
 
 The default run is `-m 'not integration and not docs'`, so it stays hermetic
-and fast. The other two need corpora and a network on a cold cache.
+and fast. The other two need corpora and a network on a cold cache. The docs
+tier does not need the `docs` extra: it runs the examples, and does not build
+the site. The embedded-Oxigraph and export tests skip themselves when
+`pyoxigraph` or `kgraphpy` is not installed.
+
+The markers are `integration`, `slow`, `docs` and `graphdb`. `graphdb` marks
+tests that need a live GraphDB endpoint, named by `LAZYCIM_GRAPHDB_URL`. The
+Oxigraph server tests are in the integration tier and run when `OXIGRAPH_URL`
+names a server, which CI starts as a container; locally,
+
+```bash
+docker run --rm -p 127.0.0.1:7878:7878 ghcr.io/oxigraph/oxigraph:0.5.11 \
+    serve --bind 0.0.0.0:7878
+OXIGRAPH_URL=http://127.0.0.1:7878 uv run pytest -m integration tests/integration/test_oxigraph.py
+```
 
 ## The unit tier
 
@@ -223,7 +237,16 @@ is.
 ## CI
 
 `.github/workflows/ci.yml` runs lint, unit on Python 3.12/3.13/3.14,
-integration, the docs examples, then the combined coverage gate.
+integration (with an Oxigraph server started as a container), the docs
+examples, then the combined coverage gate. It also builds the docs, audits the
+workflows with zizmor, and on `main` opens the release pull request and
+publishes: a development build to TestPyPI on every push, a release to PyPI
+when release-please tags one.
+
+The unit job passes `-m "not integration"`, which replaces the default marker
+expression rather than adding to it, so it collects the docs-marked tests as
+well; they skip when the corpora cannot be downloaded.
+
 `.github/workflows/docs.yml` builds and publishes the site — see
 [Deploying the docs](deploying-docs.md).
 

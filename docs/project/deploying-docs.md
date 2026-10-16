@@ -23,6 +23,20 @@ and the deployed URL shown on the PR.
     `strict: true` is **not** set in `mkdocs.yml`, so `mkdocs serve` stays
     forgiving while you write.
 
+## The address
+
+The site is published at `https://p-swamp.github.io/LazyCIM/`. GitHub Pages
+treats the path as case-sensitive, so `/lazycim/` is a different, empty site.
+The address is written in these places, and has to change in all of them if it
+moves:
+
+- `site_url` in `mkdocs.yml`, which sets the canonical links and the sitemap;
+- `Documentation` under `[project.urls]` in `pyproject.toml`, which PyPI shows;
+- the badge and the links in `README.md`, absolute because PyPI cannot resolve
+  relative ones;
+- the link in `CONTRIBUTING.md`;
+- the documentation links in the notebooks under `examples/`.
+
 ## Per-PR preview URLs
 
 Not set up. Real per-PR URLs need either the `gh-pages` subdirectory model,
@@ -34,8 +48,8 @@ landing documentation changes regularly.
 ## Versioned docs
 
 Not set up either. [`mike`](https://github.com/jimporter/mike) requires the
-`gh-pages` push model, adds a version selector that would currently read
-`0.1.0` and nothing else, and prefixes every URL with a version.
+`gh-pages` push model, adds a version selector with a single entry, and
+prefixes every URL with a version.
 
 **Adopt `mike` at the first release that breaks API compatibility.** Migrating
 then costs one workflow file and a `site_url` change; adopting it now taxes

@@ -52,7 +52,7 @@ flowchart LR
 | `DynamicModelFactory` | `models.py` | Builds Pydantic classes at runtime from discovered schema. |
 | `LazyObject`, `LazyList` | `lazy.py` | Stand in for references until something touches them. |
 | `CachePolicy` | `cache.py` | How long each loaded field may be served; tracks and refreshes what expired. |
-| `ProfileIndex` | `profiles.py` | Which CGMES profile declares each predicate, from files or named graphs. |
+| `ProfileIndex` | `export.py` | Which CGMES profile declares each predicate, from files or named graphs. |
 | `F` expressions | `expressions.py` | A backend-neutral filter AST. |
 | `ExtensionRegistry` | `extensions.py` | User methods attached to collections by element class (`repo.extend`). |
 | `GraphBackendModel` | `backend.py` | The Protocol a store satisfies. |
@@ -60,7 +60,30 @@ flowchart LR
 Supporting modules: `sparql.py` (escaping, the single chokepoint), `stats.py`
 (round-trip instrumentation), `debug.py` (`debug_object`), `_rows.py` (turning
 a resource's rows into field values), `_names.py`, `constants.py`,
-`changes.py`, `config.py`, `_rdf.py`, `_corpora.py`, `demo.py`.
+`changes.py`, `config.py`, `_rdf.py`, `_corpora.py`, `demo.py`. Also:
+
+- `graphs.py`: `GraphLayout`, which named graph of a store holds each profile
+  and each vocabulary, so reads and writes can name them;
+- `namespaces.py` and `_namespaces.py`: the namespaces a repository works in,
+  how a short name that two of them declare is settled, and the warnings and
+  error for the case it cannot be (`repo.namespaces`);
+- `frame.py`: `LiveFrame`, a query result that refreshes without asking the
+  store again, and `refresh_frames`, which refreshes many in few queries;
+- `probe.py`: a fingerprint of the store, to learn cheaply whether anything
+  changed;
+- `export.py`: writes the merged graph back out as the CGMES files it came
+  from, and holds `ProfileIndex`;
+- `cimxml_text.py`: reads and patches CIM/XML text line by line, so an edit
+  leaves every other line byte-identical;
+- `_header.py`: the model header of an exchange file, in its W3C or CIM form;
+- `cim_loader.py`: a compatibility module that re-exports the loader
+  components;
+- `sim/`: the simulator exporters, see [Simulator exporters](sim.md);
+- `backends/`: the stores. `memory.py` (rdflib), `kgraphpy.py`, `graphdb.py`,
+  `oxigraph.py` (embedded) and `oxigraph_server.py` (over HTTP), with
+  `_sparql.py` (the SPARQL updates the SPARQL backends share, `apply()`
+  included), `_loading.py` (loading files into the graph of each profile) and
+  `_store_export.py` (describing a store of profile graphs to `export.py`).
 
 ## The separation that matters
 
@@ -105,15 +128,20 @@ then lazily and in batches.
 
 ## What it deliberately does not do
 
-- **No transactions.** `commit()` is a batched flush; see
+- **No transactions of its own.** `commit()` is a batched flush. A backend with
+  `apply()` sends it as one SPARQL update, which the store applies as one
+  transaction; any other backend gets several calls and can fail partway. See
   [The write path](write-path.md).
 - **No background refresh.** Loaded fields expire only under a
   [cache policy](../guide/caching.md), and only when they are read; the schema
   caches never expire. See [Laziness and caching](laziness.md).
-- **No profile awareness while working.** Reads and writes go to one merged
-  graph; the profile files are only reconstructed on export, see
-  [Profile export](profile-export.md). A cache policy can still tell the
-  profiles apart, see [CGMES profiles](../guide/profiles.md).
+- **No profile awareness unless you give it a layout.** By default reads and
+  writes go to one merged graph; the profile files are only reconstructed on
+  export, see [Profile export](profile-export.md). With a `GraphLayout` over a
+  store that keeps each profile in a named graph, reads name those graphs and
+  each write goes to the graph of the profile that owns it, see
+  [Named graphs](../guide/named-graphs.md). A cache policy can tell the
+  profiles apart either way, see [CGMES profiles](../guide/profiles.md).
 - **No schema of its own.** If the ontology is absent, it infers what it can
   from the data and loses typed fields and object creation.
 
@@ -126,3 +154,5 @@ then lazily and in batches.
 5. [Batching](batching.md) — why cost is flat in model size.
 6. [The write path](write-path.md) — tracking and commit.
 7. [Writing a backend](backend-protocol.md) — the contract.
+8. [Profile export](profile-export.md) — writing the merged graph back as files.
+9. [Simulator exporters](sim.md) — turning a graph into a simulator model.

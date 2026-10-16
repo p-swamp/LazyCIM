@@ -162,10 +162,12 @@ def to_term(value: Any) -> URIRef | Literal | BNode:
 
     Notes
     -----
-    The scheme test mirrors ``lazycim._rows.looks_like_uri``. The two must
-    agree: one decides how a value is written, the other how it is read back, so
-    a value that round trips through the store has to be classified identically
-    on both sides.
+    Only ``http://``, ``https://`` and ``urn:`` mark a reference here.
+    ``lazycim._rows.looks_like_uri``, which decides how a value is read back, is
+    wider: it takes any ``scheme://``, so that stores which emit ``file://``
+    resource IRIs still read as references. A string such as ``ftp://host`` is
+    therefore read as a reference but written as a literal; write it as a
+    ``URIRef`` to keep it one.
     """
     if isinstance(value, Term):
         return value.to_rdflib()

@@ -61,7 +61,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install
-        run: uv sync --extra tests --extra kgraphpy
+        run: uv sync --extra tests --extra kgraphpy --extra oxigraph
 
       # The 95% gate is applied once, on the combined report, so a partial run
       # here must not fail on coverage alone.
@@ -100,7 +100,23 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: uv sync --extra tests --extra kgraphpy --extra validation
+        run: uv sync --extra tests --extra kgraphpy --extra validation --extra oxigraph
+
+      # The Oxigraph tests run against a real server, in memory and with its
+      # default (non-union) default graph, which is how a central graph runs.
+      # Pinned by digest, so a moved tag cannot change what the tests ran on.
+      - name: Start Oxigraph
+        run: |
+          docker run -d --name oxigraph -p 127.0.0.1:7878:7878 \
+            ghcr.io/oxigraph/oxigraph:0.5.11@sha256:858bd397956078d99e4c8ab045004007cc9fbb30f79c952044b8df9dfb4cf4e5 \
+            serve --bind 0.0.0.0:7878
+          for _ in $(seq 30); do
+            curl -sf -H 'Content-Type: application/sparql-query' \
+              -d 'ASK {}' http://127.0.0.1:7878/query && exit 0
+            sleep 1
+          done
+          docker logs oxigraph
+          exit 1
 
       # Nordic44 is CC BY-NC-SA 4.0 and the ENTSO-E profiles are large, so
       # neither is committed. Both are pinned by commit SHA in
@@ -119,6 +135,8 @@ jobs:
       # takes a few minutes, hence the raised timeout.
       - name: Run integration tests
         timeout-minutes: 30
+        env:
+          OXIGRAPH_URL: http://127.0.0.1:7878
         run: >
           uv run pytest -m integration
           --cov --cov-report= --cov-fail-under=0

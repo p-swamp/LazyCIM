@@ -6,13 +6,13 @@ the existing ones pass.
 ## Setting up
 
 ```bash
-git clone https://github.com/LouisPauchet/LazyCIM
+git clone https://github.com/p-swamp/LazyCIM
 cd LazyCIM
 uv sync --extra dev
 ```
 
-`dev` pulls in the test, lint, docs, kgraphpy and validation extras. Python
-3.12 or newer.
+`dev` pulls in the test, lint, docs, kgraphpy, oxigraph, validation and tops
+extras, plus Jupyter for the notebooks. Python 3.12 or newer.
 
 ## Before opening a pull request
 
@@ -72,13 +72,6 @@ uv run mkdocs serve
 ```
 
 See [Testing](testing.md) for the full conventions.
-
-## Two pages with a pending follow-up
-
-`docs/guide/profiles.md` and `docs/guide/exporting.md` both document the same
-limitation: LazyCIM reads and writes one merged graph and does not split writes
-back into conformant CGMES profile files. Both open with an HTML comment saying
-so. **When profile-aware export lands, revise both.**
 
 ## Code of conduct
 

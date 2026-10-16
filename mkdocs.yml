@@ -4,10 +4,10 @@ site_description: >-
   objects. An ontology-driven API over RDF knowledge graphs.
 site_author: LazyCIM contributors
 
-# The documentation has no published address yet. Setting this affects the
-# canonical links and the sitemap only, so the site builds correctly without it.
-# docs/project/deploying-docs.md lists everything that changes once it is known.
-site_url: https://p-swamp.github.io/lazycim/
+# The address is case-sensitive on GitHub Pages. It affects the canonical links
+# and the sitemap only. docs/project/deploying-docs.md lists every place it is
+# written, which have to change together if it moves.
+site_url: https://p-swamp.github.io/LazyCIM/
 
 repo_url: https://github.com/p-swamp/LazyCIM
 repo_name: p-swamp/LazyCIM
@@ -159,6 +159,10 @@ nav:
       - Demo data: api/demo.md
       - Changes and stats: api/changes.md
       - Export: api/export.md
+      - Named graphs: api/named-graphs.md
+      - Namespaces: api/namespaces.md
+      - Simulator models: api/sim.md
+      - Live frames: api/frames.md
   - Project:
       - Contributing: project/contributing.md
       - Testing: project/testing.md

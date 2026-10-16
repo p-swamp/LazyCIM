@@ -102,10 +102,12 @@ assert work.queries < 40
 ### Commits
 
 Operations are collected in order and coalesced into contiguous runs, so a
-mixed commit is about four backend calls. Against GraphDB, triples are chunked
-1000 per HTTP request and removals are partitioned by pattern shape — deleting
-500 objects is two requests rather than a thousand. See
-[The write path](write-path.md).
+mixed commit is about four backend calls. A backend with `apply`
+(`GraphDBBackend`, `OxigraphServerBackend`, the embedded `OxigraphBackend`)
+takes every run at once and sends the whole commit as one SPARQL update: one
+request, whatever the size. The one request per chunk is the fallback, in
+`add_triples` and `remove_triples`: triples go 1000 to a request, and removals
+are partitioned by pattern shape, so deleting 500 objects is two requests there. See [The write path](write-path.md).
 
 ## Measured
 
@@ -114,9 +116,10 @@ On the 68-line Nordic44 model:
 | Operation | Queries | Per object? |
 | --- | --- | --- |
 | `count()` / `exists()` | 1 | no |
-| `.all()` | 10 | no |
+| `.all()` | 6 cold, 3 once the schema is loaded | no |
 | `len(collection)` | 0 | no |
-| DataFrame across a relationship | 19 | no |
+| DataFrame across a relationship | 10 cold, 7 once the schema is loaded | no |
+| DataFrame down to `BaseVoltage.nominalVoltage` | 14 cold, 11 once the schema is loaded | no |
 | touching an absent collection 50× | 0 | no |
 | second object of a known class | 0 ontology | no |
 

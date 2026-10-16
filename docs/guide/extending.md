@@ -31,6 +31,8 @@ terminal.Measurements.create(repo.L.Analog, mRID="V-1", name="Line 1 V")
 repo.commit()
 
 assert repo.query(L.Analogs).count() == 2
+# A class query includes subclasses: the Analogs are found as Measurements.
+assert len(repo.query(L.Terminals).Measurements.all()) == 2
 ```
 
 ## A historian to read from
@@ -109,6 +111,7 @@ assert repo.query(L.Analogs).AnalogValues.all() == []
 | --- | --- |
 | `owners()` | The objects the collection hangs off (here the Analogs), loaded in one batch on first call. `None` for a query rooted in the class itself, such as `repo.query(L.AnalogValues)`. |
 | `target_class` | The class of the collection's elements, `"AnalogValue"`. |
+| `target_class_iri` | Its IRI when the repository knows it, else `None`. Two classes in different namespaces can share a `target_class`; this tells them apart. |
 | `association` | The association the collection was reached through, `"AnalogValues"`, or `None`. |
 | `filters` | Filters placed on the collection itself (see below). |
 | `new(owner, **fields)` | A CIM object of `target_class` linked to `owner`. |
@@ -206,6 +209,10 @@ repo.extend(L.MeasurementValues, describe=lambda ctx: f"{ctx.target_class} value
 assert analog.AnalogValues.describe() == "AnalogValue values"
 ```
 
+The namespace follows the token you register on. `L.AnalogValues` applies to a
+class of that name in any namespace; `L.eu.AnalogValues` applies to the `eu:`
+class only (see [Namespaces](namespaces.md)).
+
 ## Names that cannot be used
 
 A method cannot take the name of an existing collection method such as `all`,
@@ -266,9 +273,10 @@ for batch in repo.query(L.Analogs).AnalogValues.stream():
   neither does a filtered collection navigated further
   (`analog.AnalogValues.where(...).Analog`), so a method cannot be called on
   either. Pass the filter as an argument to your function instead.
-- **Query traversal matches the exact class.** `repo.query(L.Terminals).Measurements`
-  finds no Analogs, because the graph types them `Analog`, not `Measurement`.
-  Navigating from an object, `terminal.Measurements`, is not affected.
+- **Class queries include subclasses.** `repo.query(L.Terminals).Measurements`
+  finds the Analogs, though the graph types them `Analog`, not `Measurement`,
+  and navigating from an object, `terminal.Measurements`, does the same. A
+  method registered on a class applies to its subclasses in the same way.
 - **A single forward reference is not a collection.** A graph that stores
   exactly one value on a forward link, such as `Analog.AnalogValues`, gives a
   lazy reference rather than a collection, so it has no methods. CGMES writes

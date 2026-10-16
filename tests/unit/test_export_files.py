@@ -109,8 +109,8 @@ def test_a_backend_missing_any_part_of_the_record_is_refused(tmp_path, missing):
 
     expected = (
         "Bare does not record the source files it was loaded from, so there is "
-        "nothing to write back to. Load the model with KGraphPyBackend to export "
-        "it as CGMES files."
+        "nothing to write back to. Load the model with KGraphPyBackend or an "
+        "Oxigraph backend to export it as CGMES files."
     )
     with pytest.raises(TypeError, match=f"^{re.escape(expected)}$"):
         export_files(backend, tmp_path)

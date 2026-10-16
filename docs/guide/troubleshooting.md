@@ -142,8 +142,10 @@ name it with `namespace_aliases={data IRI: ontology IRI}`.
 
 ## `Unknown namespace prefix 'eu'`
 
-A prefix in `"eu:..."`, `L.eu.X` or `F.eu.y` is not one the repository knows.
-The error lists the ones it does. Prefixes are labels the store's files bound,
+A prefix in `"eu:..."`, `L.eu.X` or `F["eu:X.y"]` is not one the repository
+knows. The error lists the ones it does. `F.eu.y` is different: it does not
+check the prefix, and reads an unknown one as a field called `eu`, which
+matches nothing and raises nothing. Prefixes are labels the store's files bound,
 so the same namespace can be `eu1` when two files bind `eu` differently; name it
 yourself with `namespaces={"eu": "http://iec.ch/TC57/CIM100-European#"}`. See
 [Prefixes are labels](namespaces.md#prefixes-are-labels).
@@ -204,13 +206,95 @@ Use `F.Terminals.any(...)`. Indices *are* allowed in DataFrame projections.
 
 Two different things:
 
-**In the store but not on your object.** A collection you already hold does not
-re-query itself. Call `repo.invalidate_caches(instances=True)` and fetch again.
-See [Creating and editing](writing.md#a-committed-change-is-not-reloaded).
+**In the store but not on your object.** What you already hold does not
+re-query itself. The targeted fix is to reload just what you hold:
+`repo.refresh(obj)` for some objects, `repo.refresh_all()` for everything
+loaded, or `repo.refresh_if_changed(token)` to do it only when the store has
+changed. See [Live data and cache expiry](caching.md#refreshing-and-expiring-by-hand).
+`repo.invalidate_caches(instances=True)` is the blunt one: it drops every
+loaded object, and the ontology caches too unless you pass `ontology=False`,
+so the next read re-discovers the schema. See
+[Creating and editing](writing.md#a-committed-change-is-not-reloaded).
 
-**Not in the store.** `commit()` is not atomic. If the backend failed partway,
-some triples were written and the pending state was cleared regardless. Check
-the backend's own errors.
+**Not in the store.** `commit()` raised, and the pending state was kept. On a
+backend with `apply()` (GraphDB, Oxigraph) a commit is one SPARQL update that
+the store applies as a transaction, so nothing was written. On a backend
+without it (in-memory, KGraphPy) a commit is written triple by triple, so some
+triples may have been. See
+[Transactions](transactions.md#what-this-is-not). Check the backend's own
+errors.
+
+## Data does not change, though the store did
+
+With no [cache policy](caching.md), nothing expires: a loaded field is read
+once and kept, so a value another writer changed is not noticed. Give the
+repository a policy (`CachePolicy({L.ACLineSegment.r: 10})`), or
+`refresh()` what you hold.
+
+## `ObjectDeletedError`
+
+```text
+http://example.org/model#LINE-1 was deleted from the store
+```
+
+A refetch found nothing left of the object, so it was evicted from the cache,
+and you read a field of the copy you still hold. Its `uri` and `repr` still
+work. It is a `LookupError`, not an `AttributeError`, so `getattr(obj, name,
+default)` does not hide it. See
+[Objects deleted in the store](caching.md#objects-deleted-in-the-store).
+
+```python
+from lazycim import ObjectDeletedError
+
+assert issubclass(ObjectDeletedError, LookupError)
+assert not issubclass(ObjectDeletedError, AttributeError)
+```
+
+## `NamedGraphWarning`
+
+```text
+This store keeps data in named graphs (such as <graph>), but this repository has
+no graph layout, so its changes go to the default graph and an edited value
+stays where it was. Pass graphs='discover' or a layout to CIMRepository to read
+and write the named graphs.
+```
+
+Shown once, on the first commit of a repository that has no graph layout to a
+store that holds named graphs. Do as it says. See
+[Named graphs](named-graphs.md#writing-without-a-layout).
+
+## The cache policy has profile rules, but the store holds no vocabulary named graphs
+
+```text
+The cache policy has profile rules, but the store holds no vocabulary named
+graphs, so no field matches them. Load each CGMES vocabulary into its own named
+graph, or pass profile_index=ProfileIndex.from_files(...).
+```
+
+A `UserWarning` from a policy with rules such as `{"SV": 1}`. Profile rules
+need to know which profile declares each field, and the store merged its
+vocabularies into one graph, so none matches and nothing expires. Pass an index
+built from the vocabulary files, as in
+[CGMES profiles](profiles.md#freshness-per-profile).
+
+## `SimExportError`
+
+```text
+2 problems building the tops model:
+  <mRID>: has no r, x or bch
+  <mRID>: joins a bus to itself
+```
+
+The graph holds something the simulator model cannot represent, such as a line
+with no `r`, `x` or `bch`, or a transformer with more than two windings. It is a `ValueError`; `error.problems` lists each
+mRID with the reason. The message starts with "1 problem" when there is one.
+`refresh()` raises it too, and leaves the model as it was. See
+[Simulator models](simulation.md).
+
+## `call build() before refresh()`
+
+A `RuntimeError` from `Exporter.refresh()` on an exporter that has not built a
+model yet. Call `build()` first.
 
 ## `CorpusUnavailable`
 

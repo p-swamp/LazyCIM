@@ -64,7 +64,7 @@ What the partial marks mean:
 
 | Tool | Maintainer | Latest release | Licence | Activity | Install |
 | --- | --- | --- | --- | --- | --- |
-| **LazyCIM** | p-SWAMP / LF Energy | 0.1.0 (alpha) | Apache-2.0 | Active | `LazyCIM` |
+| **LazyCIM** | p-SWAMP / LF Energy | 0.2.0 (alpha) | Apache-2.0 | Active | `LazyCIM` |
 | [CIM-Graph](https://github.com/PNNL-CIM-Tools/CIM-Graph) | PNNL | 0.5.0a12 (2026-08) | BSD-3 | Active | `cim-graph` |
 | [CIMpy](https://github.com/sogno-platform/cimpy) | SOGNO / RWTH ACS | 1.1.0 on PyPI (2024-06), v1.2.0 on GitHub | Apache-2.0 | Slow | `cimpy` |
 | [PyCGMES](https://github.com/alliander-opensource/pycgmes) | Alliander | 2.0.6 (2025-09) | Apache-2.0 | Low | `pycgmes` |

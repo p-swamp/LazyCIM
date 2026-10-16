@@ -54,7 +54,68 @@ The Nordic44 test system: a 44-bus model of the Nordic synchronous area,
 published by Statnett, with the ENTSO-E CGMES RDFS profiles merged into the
 same graph.
 
-Both are pinned to a commit SHA, so these counts do not drift.
+The instance data and the ontology are each pinned to a commit SHA, so these
+counts do not drift.
+
+!!! tip "A `NamespaceAliasWarning` on the first query is expected"
+
+    Nordic44's files and the CGMES RDFS both call a namespace `eu`, but under
+    different IRIs: `http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#` in the
+    data, `http://iec.ch/TC57/CIM100-European#` in the ontology. The first query
+    notices that 6 of the ontology's 32 names appear under the data's IRI,
+    treats the two as one namespace, and says so with a
+    `NamespaceAliasWarning`. It is harmless, and it comes once per repository,
+    not at load. To state the pairing yourself and silence it:
+
+    ```python
+    EU_DATA = "http://iec.ch/TC57/CIM100-EuropeanExtension/1/0#"
+    EU_ONTOLOGY = "http://iec.ch/TC57/CIM100-European#"
+
+    quiet = load_nordic44(namespace_aliases={EU_DATA: EU_ONTOLOGY})
+
+    assert quiet.query(L.ACLineSegments).count() == 68
+    ```
+
+    `namespace_aliases="off"` does not look at all. See
+    [Namespaces](../guide/namespaces.md). MicroGrid, Svedala and the toy model
+    raise no such warning.
+
+### Options
+
+`load_nordic44()` takes keyword arguments only:
+
+| Argument | Effect |
+| --- | --- |
+| `ontology=True` | Merge the CGMES RDFS profiles in. `False` leaves LazyCIM to infer a schema from the data, which loses typed fields and creation. |
+| `fresh=True` | Give the repository its own copy of the graph; see [Reading without copying](#reading-without-copying). |
+| `create_dynamic=False` | Give every synchronous machine a `SynchronousMachineTimeConstantReactance`, with the parameters of the [TOPS](https://github.com/hallvar-h/TOPS) (MIT) machine of nearest rated power. The model has no dynamics of its own. Needs `ontology` and `fresh`. |
+| `backend="rdflib"` | What holds the model; `"oxigraph"` is described below. |
+| `**repository_kwargs` | Passed to `CIMRepository`, for example `batch_size`. |
+
+`create_dynamic=True` merges the Dynamics profile in as well, and calls
+`add_nordic44_dynamics(repo)`, which you can also call yourself on a repository
+whose ontology came from `cgmes_profile_files(dynamics=True)`; it returns how
+many machines it gave dynamics to and commits them. `cgmes_profile_files()`
+lists the RDFS profiles the demo uses, and `dynamics=True` adds the Dynamics
+one (2.3 MB).
+
+#### In an Oxigraph store
+
+`backend="oxigraph"` loads the model into an embedded `OxigraphBackend` instead,
+with one named graph per profile and per vocabulary, and reads through them
+(`graphs="discover"`). It needs the `oxigraph` extra and `ontology=True`, and it
+is always the repository's own copy, so `fresh=False` is an error:
+
+```python
+oxi = load_nordic44(backend="oxigraph")
+
+assert oxi.query(L.ACLineSegments).count() == 68
+assert "cgmes:model:SSH" in oxi.db.graph_names()
+assert "cgmes:schema:EQ" in oxi.db.graph_names()
+```
+
+See [Named graphs](../guide/named-graphs.md) and
+[Backends](../guide/backends.md#oxigraph).
 
 ### What it is made of
 

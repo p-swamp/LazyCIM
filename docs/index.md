@@ -70,7 +70,21 @@ to identifiers along the way.
 `commit()`, which writes them in a handful of batched calls, or `rollback()`.
 
 **Talks to several stores.** An in-memory rdflib graph for files and tests, a
-GraphDB endpoint for production, and a small Protocol if you need another.
+GraphDB endpoint for production, an [Oxigraph](guide/backends.md#oxigraph)
+store (embedded, or a client for a server), and a small Protocol if you need
+another.
+
+**Reads named graphs.** A store that keeps each CGMES profile in its own graph
+is read and written through a `graphs=` layout, and the Oxigraph backend loads
+and exports a CGMES exchange that way. See [Named graphs](guide/named-graphs.md).
+
+**Handles mixed namespaces.** CIM, the European extension and the Network Codes
+resolve by short name, and data stated under a different IRI than its ontology
+is matched through an alias. See [Namespaces](guide/namespaces.md).
+
+**Exports to a simulator.** `lazycim.sim` turns a model into
+[TOPS](https://github.com/hallvar-h/TOPS) input and refreshes it from live data.
+See [Simulation](guide/simulation.md).
 
 ---
 

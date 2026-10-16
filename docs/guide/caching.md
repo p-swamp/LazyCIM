@@ -123,6 +123,24 @@ and equality and the cache's mRID keys depend on it.
 `0` costs a refetch on *every* read, 2 queries each time. A TTL of half a
 second or more is usually what you want.
 
+Infinity means the same as `None`. A negative or NaN TTL raises `ValueError`,
+and anything that is not a number or a `timedelta` (a string, or a boolean)
+raises `TypeError`:
+
+```python
+import math
+
+assert CachePolicy({L.ACLineSegment.r: math.inf}) is not None
+
+for bad, error in [(-1, ValueError), (math.nan, ValueError), ("5", TypeError)]:
+    try:
+        CachePolicy({L.ACLineSegment.r: bad})
+    except error:
+        pass
+    else:
+        raise AssertionError(f"expected {error.__name__} for {bad!r}")
+```
+
 ### Changing the policy
 
 `repo.cache_policy` can be replaced at any time. The new policy applies to

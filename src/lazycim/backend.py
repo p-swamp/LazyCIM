@@ -51,17 +51,29 @@ class SparqlJsonResult(TypedDict):
 
 
 class GraphBackendModel(Protocol):
+    """What a store must offer for a :class:`~lazycim.repository.CIMRepository`.
+
+    A backend answers SPARQL ``SELECT`` and ``ASK`` queries as SPARQL-JSON
+    (:meth:`execute`). Everything else is optional: a backend that cannot write
+    leaves out the write methods, and a repository probes for the rest --
+    ``add_triples``/``remove_triples``, ``apply``, ``namespaces`` -- and uses
+    what it finds. The internals page "Writing a backend" lists them.
+    """
+
     @abstractmethod
     def execute(self, query: str) -> SparqlJsonResult:
+        """Run a SPARQL query and return its answer as SPARQL-JSON."""
         not_implemented()
 
     @classmethod
     @abstractmethod
     def from_env(cls, name: str = "<name>") -> GraphBackendModel:
+        """Build the backend from the environment variables :meth:`show_config` lists."""
         not_implemented()
 
     @abstractmethod
     def to_CIMGraph_backend(self) -> SPARQLEndpointConnection:
+        """The same store as a ``cimgraph`` connection, for tools that speak it."""
         not_implemented()
 
     def add_triple(self, subject: str, predicate: str, obj: object) -> None:

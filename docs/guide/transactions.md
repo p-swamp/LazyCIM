@@ -53,8 +53,7 @@ assert repo.status().has_changes is False
 ### What a commit actually sends
 
 Not one call per triple. Operations are collected, kept in order, and
-coalesced into contiguous runs of additions and removals, so a mixed commit is
-roughly four backend calls:
+coalesced into contiguous runs of additions and removals:
 
 1. triples for created objects
 2. removals of the old values of modified fields
@@ -63,6 +62,13 @@ roughly four backend calls:
 
 Order is preserved rather than grouped by kind, because a removal can match a
 triple added earlier in the same commit.
+
+What happens next depends on the backend. One with an `apply()` method
+(`GraphDBBackend`, `OxigraphServerBackend` and the embedded `OxigraphBackend`)
+takes all the runs together and sends them as one SPARQL update, which the store
+applies as a single transaction. Any other backend (`InMemoryGraphBackend`,
+`KGraphPyBackend`) gets one call per run, so a mixed commit is roughly four
+backend calls.
 
 ```python
 repo = load_toy()
@@ -101,14 +107,35 @@ the cache. It touches the store only in the sense that it never reached it.
 
 ## What this is not
 
-!!! warning "`commit()` is not an atomic transaction"
+!!! warning "`commit()` is atomic only on a backend with `apply()`"
 
-    It is a batched flush. There is no backend-side transaction and no
-    rollback after the fact: if the store fails partway through, some triples
-    are written and some are not, and the pending state is cleared regardless.
+    On GraphDB and Oxigraph the whole commit is one SPARQL update, so the store
+    writes all of it or none of it. On a backend without `apply()` (in-memory,
+    KGraphPy) it is a batched flush: there is no backend-side transaction, and
+    if the store fails partway through, some triples are written and some are
+    not.
 
-    For a store that supports real transactions, drive them at the store and
-    treat `commit()` as the thing that fills one.
+    Either way the exception reaches you and the pending state is **kept**, so
+    you can look at `repo.status()` and retry or `rollback()`.
+
+```python
+repo = load_toy()
+repo.L.VoltageLevel(name="PENDING")
+
+
+def store_down(*args, **kwargs):
+    raise OSError("store down")
+
+
+repo.db.add_triples = store_down
+
+try:
+    repo.commit()
+except OSError:
+    pass
+
+assert repo.status().has_changes  # the pending state is kept
+```
 
 Likewise, LazyCIM's caches are a snapshot taken when it first needed them. A
 model another writer changes underneath you is not noticed until you call

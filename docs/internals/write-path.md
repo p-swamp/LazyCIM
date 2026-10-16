@@ -87,8 +87,9 @@ Both are decided from what was *read*, not from the Python value:
   for it if it states one (an alias of the declared predicate counts), else the
   one the ontology declares. A new value in a namespace that is an alias uses
   the ontology's namespace; stored data is never rewritten. A short name that
-  two namespaces declare on the class is settled by the name rule (the first of
-  unless the object holds one of them. A qualified key names it.
+  two namespaces declare on the class is settled by the name rule (the first
+  namespace of `search_order` that declares it, else the default namespace's,
+  else an error) unless the object holds one of them. A qualified key names it.
 - **The removal.** The exact RDF term that was read — `"0.05"` plain or
   `"0.05"^^xsd:double` — kept on the object (`_terms`) when it was
   materialised. Removing the Python value's own spelling would leave a typed
@@ -132,7 +133,7 @@ RDF stores it.
 
 ## Commit
 
-Not a transaction — an ordered, coalesced flush:
+An ordered, coalesced flush, atomic only where the backend makes it so (see below):
 
 ```text
 created additions
@@ -225,17 +226,20 @@ created objects are evicted from the cache.
 
 !!! warning "There is no atomicity"
 
-    `commit()` is a batched flush. If the backend fails partway, some triples
-    are written and some are not, and `_created`/`_modified`/`_deleted` are
-    cleared regardless. There is no backend-side rollback.
+    `commit()` is a batched flush. On a backend without `apply`, if a call
+    fails partway, some triples are written and some are not, and
+    `_created`/`_modified`/`_deleted` are cleared regardless. There is no
+    backend-side rollback. A backend with `apply` sends the commit as one update,
+    which the store applies as one transaction, but the repository adds nothing
+    to that.
 
-    For real transactions, drive them at the store.
+    For transactions across commits, drive them at the store.
 
 ## Cost
 
 | Operation | Backend calls |
 | --- | --- |
-| any commit, backend with `apply` (GraphDB, Oxigraph) | 1 request |
+| any commit, backend with `apply` (`GraphDBBackend`, `OxigraphServerBackend` over HTTP, `OxigraphBackend` embedded) | 1 request |
 | 100 created objects, without `apply` | ~2 |
 | a mixed commit, without `apply` | ~4 |
 

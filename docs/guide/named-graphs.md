@@ -60,7 +60,10 @@ no layout, and the repository behaves as with `graphs=None`.
 
 A store that names its graphs differently needs a `GraphLayout`. The keyword is
 the profile's (`EQ`, `SSH`, `TP`, `SV`, `GL`, `OP`…), the same one
-[cache expiry](caching.md) and [profile export](profiles.md) use.
+[cache expiry](caching.md) and [profile export](profiles.md) use. A graph cannot
+be both a vocabulary and a place for data: a layout whose schema graph is also a
+model graph, or the `unowned` one, raises `ValueError`, because a vocabulary is
+never written to.
 
 ## What a query reads
 
@@ -102,10 +105,12 @@ time a commit needs it (see [CGMES profiles](profiles.md)).
 
 ### Values no profile owns
 
-A new value whose field no profile's vocabulary declares has no graph to go to.
-Without `unowned=` in the layout, `commit()` raises `UnownedPredicateError`
-before sending anything. The error names the field and the model graphs. With
-`unowned=<graph IRI>`, such values go to that graph.
+A new value has no graph to go to when no profile's vocabulary declares its
+field, or when the profile that does has no model graph in the layout (an
+SSH-only field, in a layout with EQ and TP graphs). Without `unowned=` in the
+layout, `commit()` raises `UnownedPredicateError` before sending anything. The
+error names the field and the model graphs. With `unowned=<graph IRI>`, such
+values go to that graph.
 
 ### Writing without a layout
 
@@ -117,9 +122,50 @@ is not bothered. The check is one query that returns at most one row.
 ## The backend
 
 Named-graph writes need a backend with an `apply` method, which sends a whole
-commit as one SPARQL update: `GraphDBBackend` has one, and so does any store
-reached through it (Oxigraph included). A layout on a backend without it makes
-`commit()` raise `TypeError`. See [Writing a backend](../internals/backend-protocol.md).
+commit as one SPARQL update: `GraphDBBackend`, `OxigraphServerBackend` and the
+embedded `OxigraphBackend` have one. A layout on a backend without it, such as
+`InMemoryGraphBackend`, makes `commit()` raise `TypeError`. See
+[Writing a backend](../internals/backend-protocol.md).
+
+## From files to graphs and back
+
+The [Oxigraph backends](backends.md#oxigraph) load a CGMES exchange into this
+layout, and export it again. Each file goes to the graph of the profile its
+header states, so there is nothing to name:
+
+```python
+import tempfile
+
+from lazycim import L
+from lazycim.demo import load_nordic44
+
+repo = load_nordic44(backend="oxigraph")
+assert repo.graphs is not None
+assert sorted(repo.graphs.model) == ["EQ", "GL", "SSH", "SV", "TP"]
+
+breaker = repo.query(L.Breakers).first()
+breaker.open = not breaker.open
+repo.commit()
+
+# The new value replaced the old one in the graph that held it.
+open_in = repo.db.execute(
+    "SELECT ?g WHERE { GRAPH ?g { <%s> <http://iec.ch/TC57/CIM100#Switch.open> ?o } }"
+    % breaker.uri
+)["results"]["bindings"]
+assert [row["g"]["value"] for row in open_in] == ["cgmes:model:SSH"]
+
+# Export puts the change back in the file of the graph it is in, and writes the
+# other four exactly as they were loaded.
+with tempfile.TemporaryDirectory() as target:
+    report = repo.export(target)
+    assert [changed.source.name for changed in report.changed] == [
+        "Nordic44-HV_SSH.xml"
+    ]
+```
+
+A store the client did not fill, such as a server another process loaded, has no
+files to put things back in. Export then writes one file per profile graph, with
+the model header the graph holds. See [Exporting](exporting.md).
 
 ## What it costs
 

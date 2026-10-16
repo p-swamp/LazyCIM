@@ -53,9 +53,12 @@ backend = GraphDBBackend("http://localhost:7200/repositories/cim")
 repo = CIMRepository(backend, default_namespace="http://iec.ch/TC57/CIM100#")
 ```
 
-Queries go to the repository URL; updates go to `{url}/statements`. Writes are
-chunked at 1000 triples per request, and removals are partitioned by pattern
-shape, so deleting 500 objects is two requests rather than a thousand.
+Queries go to the repository URL; updates go to `{url}/statements`. A commit is
+one SPARQL update, joined from every change, which GraphDB applies as one
+transaction: a reader never sees half a commit, and the commit costs one round
+trip however many objects it touches. (`add_triples` and `remove_triples`, used
+when you call them directly, chunk at 1000 triples per request, and partition
+removals by pattern shape.)
 
 With authentication and a timeout:
 
@@ -74,7 +77,8 @@ Basic auth is used only when both a username and a password are given.
 | --- | --- |
 | Extra needed | `graphdb` (`requests`) |
 | Reads | yes |
-| Writes | yes, batched |
+| Writes | yes; a commit is one request |
+| Named graphs | yes, with a [graph layout](named-graphs.md) |
 | Persistence | the store's |
 
 ### Vocabularies for cache expiry { #vocabularies-for-cache-expiry }
@@ -108,6 +112,107 @@ policy = CachePolicy.cgmes_realtime(
 repo = CIMRepository(backend, default_namespace=CIM, cache_policy=policy)
 ```
 
+## Oxigraph { #oxigraph }
+
+[Oxigraph](https://github.com/oxigraph/oxigraph) is a SPARQL store written in
+Rust that keeps named graphs well, which is how a central CGMES graph keeps its
+profiles: `cgmes:model:EQ` for the equipment data, `cgmes:model:SSH` for its
+state, and `cgmes:schema:EQ` for the vocabulary that describes them. LazyCIM has
+two backends for it, which share everything but where the store lives.
+
+```bash
+pip install 'LazyCIM[oxigraph]'
+```
+
+### Embedded { #oxigraph-embedded }
+
+`OxigraphBackend` runs the store inside your process, in memory or on disk, through
+`pyoxigraph`. It parses and queries several times faster than rdflib. On Nordic44,
+on one laptop (median of five runs):
+
+| | rdflib backend | `OxigraphBackend` |
+| --- | --- | --- |
+| Load the model and its profiles | 1.2 s | 0.35 s |
+| First query (`count()` of the 68 lines) | 740 ms | 37 ms |
+| `.all()` of the 68 lines | 170 ms | 44 ms |
+| A DataFrame across a relationship | 345 ms | 95 ms |
+
+The rdflib figure is a copy of the model the demo has already parsed; parsing it
+cold takes longer still.
+
+`load_cgmes` puts each file in the graph of the profile its header states, so
+the files can come in any order and need no keyword:
+
+```python
+from lazycim import CIMRepository, L, OxigraphBackend
+from lazycim.demo import CIM100, cgmes_profile_files, nordic44_files
+
+backend = OxigraphBackend("nordic44")
+placed = backend.load_cgmes(nordic44_files(), cgmes_profile_files())
+
+assert sorted(placed) == ["EQ", "GL", "SSH", "SV", "TP"]
+assert "cgmes:model:SSH" in backend.graph_names()
+assert "cgmes:schema:EQ" in backend.graph_names()
+
+repo = CIMRepository(backend, default_namespace=CIM100, graphs="discover")
+assert repo.query(L.ACLineSegments).count() == 68
+```
+
+`load_nordic44(backend="oxigraph")` does exactly that. `graphs="discover"` reads
+the layout from the graph names; see [Named graphs](named-graphs.md). The notebook
+[Nordic44 in an embedded Oxigraph store](https://github.com/p-swamp/LazyCIM/blob/main/examples/Nordic44%20in%20Oxigraph.ipynb)
+loads the model, edits a breaker and a line, exports the files and loads them
+again.
+
+Pass `path=` for a store on disk that survives the process, and `union=False` for
+a store whose queries that name no graph should see only the default graph, as a
+central graph's usually do (a repository with a layout names its graphs, so it
+works either way).
+
+| | |
+| --- | --- |
+| Extra needed | `oxigraph` (`pyoxigraph`) |
+| Reads | yes |
+| Writes | yes; a commit is one update, applied as one transaction |
+| Named graphs | yes, with a [graph layout](named-graphs.md) |
+| Export | yes, the loaded files patched in place; see [Exporting](exporting.md#export-from-an-oxigraph-store) |
+| Persistence | in memory, or the directory given as `path=` |
+
+### Server { #oxigraph-server }
+
+`OxigraphServerBackend` talks to an Oxigraph server over the SPARQL protocol.
+
+```py
+from lazycim import CIMRepository, OxigraphServerBackend
+
+backend = OxigraphServerBackend("http://localhost:7878")
+repo = CIMRepository(backend, graphs="discover")
+```
+
+Queries go to `/query` and updates to `/update`; a commit is one update request.
+To load a model into a server, use the same `load_cgmes`, `load_profiles` and
+`load_vocabularies` as the embedded store: each file is parsed here, so its
+identifiers come out the way every other backend writes them, and sent to the
+server's graph store.
+
+You can start a server for a test in a container, in memory:
+
+```bash
+docker run --rm -p 127.0.0.1:7878:7878 ghcr.io/oxigraph/oxigraph:0.5.11 \
+    serve --bind 0.0.0.0:7878
+```
+
+A server started without `--location` forgets everything when it stops.
+
+| | |
+| --- | --- |
+| Extra needed | `oxigraph` (`requests`) |
+| Reads | yes |
+| Writes | yes; a commit is one request |
+| Named graphs | yes, with a [graph layout](named-graphs.md) |
+| Export | yes, one file per profile graph unless this client loaded the files |
+| Persistence | the server's |
+
 ## kgraphpy { #kgraphpy }
 
 `KGraphPyBackend` also loads CIM/XML files, through
@@ -125,7 +230,8 @@ pip install 'LazyCIM[kgraphpy]'
     cannot point at a git repository from PyPI. Install `kgraphpy` from GitHub
     first, as above. Prefer `InMemoryGraphBackend` unless you need the
     canonicalisation or [profile export](exporting.md), which needs to know which
-    file each statement came from and so works only through `KGraphPyBackend`.
+    file each statement came from and so works through `KGraphPyBackend` and
+    the [Oxigraph backends](#oxigraph).
 
 KGraphPy does more than loading: it also handles model headers, profile
 bundles and DifferenceSets. See
@@ -180,7 +286,9 @@ backend = InMemoryGraphBackend.from_env("nordic44", files=["other.xml"])
 | --- | --- |
 | `InMemoryGraphBackend` | `{NAME}_FILES`, `{NAME}_FORMAT`, `{NAME}_PUBLIC_ID` |
 | `GraphDBBackend` | `{NAME}_GRAPHDB_URL` |
-| `KGraphPyBackend` | `{NAME}_CIM_FILES` |
+| `OxigraphServerBackend` | `{NAME}_OXIGRAPH_URL` |
+| `OxigraphBackend` | `{NAME}_OXIGRAPH_PATH` (optional; in memory when unset) |
+| `KGraphPyBackend` | `{NAME}_CIM_FILES`, `{NAME}_ONTOLOGY_FILES` (optional) |
 
 A missing required variable raises `MissingSettingError` naming the variable,
 rather than failing later with an empty model.
@@ -211,13 +319,19 @@ assert repo is not None
 
 That is enough to read. For writing, add `add_triple` and `remove_triple`, and
 optionally the batch forms — LazyCIM probes for them and uses them when
-present.
+present. Two more optional methods matter: `apply(runs)`, which commits a whole
+change set in one request (and which a store with
+[named graphs](named-graphs.md) needs), and `namespaces()`, which lists the
+prefixes the store binds. If your store speaks SPARQL Update, subclass
+`SparqlProtocolBackend` (HTTP) or `SparqlUpdateBackend` (anything else) and
+implement only how a query and an update reach it: the rendering of writes comes
+with them.
 
 → [Writing a backend](../internals/backend-protocol.md) for the full contract.
 
 ## Backends are imported lazily
 
-`import lazycim` pulls in neither `requests` nor `kgraphpy`. A backend is
+`import lazycim` pulls in none of `requests`, `kgraphpy` or `pyoxigraph`. A backend is
 resolved on first use, and a missing extra says which one to install:
 
 ```python

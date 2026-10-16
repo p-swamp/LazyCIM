@@ -6,7 +6,12 @@ from dataclasses import dataclass
 
 
 class Expression:
-    """Base class for a predicate that is compiled by a query backend later."""
+    """Base class for a predicate that is compiled by a query backend later.
+
+    Combine expressions with ``&`` (and), ``|`` (or) and ``~`` (not). An
+    expression has no truth value, so ``and``, ``or`` and ``if`` raise rather
+    than silently testing it.
+    """
 
     def __and__(self, other: Expression) -> LogicalExpression:
         return LogicalExpression("and", self, other)
@@ -72,6 +77,7 @@ class Path:
 
     @property
     def count(self) -> CollectionCount:
+        """The number of values the path reaches, to compare: ``F.Terminals.count == 2``."""
         return CollectionCount(self)
 
     @property
@@ -85,18 +91,35 @@ class Path:
         return Path(self.segments, self.root, self.indices, class_projection="uri")
 
     def contains(self, value: str) -> StringExpression:
+        """Match values that contain ``value``: ``F.name.contains("LINE")``."""
         return StringExpression(self, "contains", value)
 
     def startswith(self, value: str) -> StringExpression:
+        """Match values that start with ``value``: ``F.name.startswith("42")``."""
         return StringExpression(self, "startswith", value)
 
     def endswith(self, value: str) -> StringExpression:
+        """Match values that end with ``value``: ``F.name.endswith("-1")``."""
         return StringExpression(self, "endswith", value)
 
     def has(self) -> ExistsExpression:
+        """Match objects that have a value at this path: ``F.shortName.has()``."""
         return ExistsExpression(self)
 
     def any(self, expression: Expression) -> AnyExpression:
+        """Match objects where at least one value at this path satisfies ``expression``.
+
+        Parameters
+        ----------
+        expression : Expression
+            A filter built from ``F``, evaluated on each object the path
+            reaches: ``F.Terminals.any(F.connected == True)``.
+
+        Raises
+        ------
+        TypeError
+            When ``expression`` is not a filter expression.
+        """
         if not isinstance(expression, Expression):
             raise TypeError("any() expects a CIM filter expression built from F.")
         return AnyExpression(self, expression)
@@ -104,6 +127,8 @@ class Path:
 
 @dataclass(frozen=True)
 class ComparisonExpression(Expression):
+    """A path compared with a value: ``=``, ``!=``, ``<``, ``<=``, ``>`` or ``>=``."""
+
     path: Path | CollectionCount
     operator: str
     value: object
@@ -111,6 +136,8 @@ class ComparisonExpression(Expression):
 
 @dataclass(frozen=True)
 class StringExpression(Expression):
+    """A string test on a path: ``contains``, ``startswith`` or ``endswith``."""
+
     path: Path
     operator: str
     value: str
@@ -118,6 +145,8 @@ class StringExpression(Expression):
 
 @dataclass(frozen=True)
 class LogicalExpression(Expression):
+    """Two expressions joined by ``and`` or ``or``."""
+
     operator: str
     left: Expression
     right: Expression
@@ -125,11 +154,15 @@ class LogicalExpression(Expression):
 
 @dataclass(frozen=True)
 class NotExpression(Expression):
+    """The negation of an expression."""
+
     expression: Expression
 
 
 @dataclass(frozen=True)
 class CollectionCount:
+    """How many values a path reaches; comparing it gives a :class:`ComparisonExpression`."""
+
     path: Path
 
     def __eq__(self, value: object) -> ComparisonExpression:  # type: ignore[override]
@@ -153,11 +186,15 @@ class CollectionCount:
 
 @dataclass(frozen=True)
 class ExistsExpression(Expression):
+    """True for an object that has some value at ``path``."""
+
     path: Path
 
 
 @dataclass(frozen=True)
 class AnyExpression(Expression):
+    """True for an object when some value at ``path`` satisfies ``expression``."""
+
     path: Path
     expression: Expression
 

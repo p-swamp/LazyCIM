@@ -483,3 +483,23 @@ def test_the_demo_graph_stores_what_the_backends_store():
 
     for value in ("http://grid/a", "urn:uuid:1", "text", 0.5, True):
         assert _term(value) == to_term(value)
+
+
+# ======================================================
+# Choosing the backend
+# ======================================================
+
+
+def test_an_unknown_backend_is_refused():
+    with pytest.raises(ValueError, match="'rdflib' or 'oxigraph', not 'neo4j'"):
+        demo.load_nordic44(backend="neo4j")
+
+
+def test_the_oxigraph_backend_needs_the_profiles_to_sort_files_by():
+    with pytest.raises(ValueError, match="ontology=True"):
+        demo.load_nordic44(backend="oxigraph", ontology=False)
+
+
+def test_the_oxigraph_backend_is_always_its_own_copy():
+    with pytest.raises(ValueError, match="fresh=False"):
+        demo.load_nordic44(backend="oxigraph", fresh=False)

@@ -15,6 +15,18 @@ See [Backends](../guide/backends.md) for choosing one, and
 
 ::: lazycim.backends.graphdb.GraphDBBackend
 
+## Oxigraph (embedded)
+
+::: lazycim.backends.oxigraph.OxigraphBackend
+    options:
+      inherited_members: true
+
+## Oxigraph (server)
+
+::: lazycim.backends.oxigraph_server.OxigraphServerBackend
+    options:
+      inherited_members: true
+
 ## kgraphpy
 
 ::: lazycim.backends.kgraphpy.KGraphPyBackend
