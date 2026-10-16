@@ -41,7 +41,7 @@ validation = ["kgverifypy"]
 tops = ["tops>=0.3"]
 
 # Pinned so CI and local runs cannot disagree about what a lint error is.
-lint = ["ruff==0.16.9"]
+lint = ["ruff==0.16.10"]
 
 docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.27"]
 
