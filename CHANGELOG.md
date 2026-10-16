@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.2](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.1...lazycim-v0.2.2) (2026-10-16)
+
+
+### Features
+
+* add Oxigraph backends (embedded and server) and fix the documentation audit findings ([#46](https://github.com/p-swamp/LazyCIM/issues/46)) ([db692e4](https://github.com/p-swamp/LazyCIM/commit/db692e432fe01577e29248b2537e77b2ffd3b2e8))
+
+
+### Documentation
+
+* **examples:** add a notebook that edits and exports Nordic44 through Oxigraph ([014630b](https://github.com/p-swamp/LazyCIM/commit/014630bcfb9e67acbf955fb9fccedc1a0225962b))
+* **examples:** drop a noqa ruff does not need and format the Oxigraph notebook ([da3b6d2](https://github.com/p-swamp/LazyCIM/commit/da3b6d256419e8c794a0b5456c95d1cd574af35a))
+
 ## [0.2.1](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.0...lazycim-v0.2.1) (2026-10-14)
 
 
