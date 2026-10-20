@@ -108,6 +108,33 @@ def test_the_open_state_of_a_switch_is_read():
     assert graph.branches["DIS2"].closed is False
 
 
+@pytest.mark.parametrize(
+    ("present", "normal", "closed"),
+    [(None, True, False), (None, False, True), (False, True, True), (None, None, None)],
+)
+def test_a_switch_with_no_present_state_falls_back_to_its_normal_state(
+    make_store, present, normal, closed
+):
+    """As lazycim.sim.topology.switch_states: the present state wins, then normalOpen."""
+    from rdflib import Literal, URIRef
+
+    from ...fixtures.graphs import CIM, MINI
+
+    graph = mini_grid_graph()
+    switch = URIRef(f"{MINI}DIS2")
+    graph.remove((switch, URIRef(f"{CIM}Switch.open"), None))
+    if present is not None:
+        graph.add((switch, URIRef(f"{CIM}Switch.open"), Literal(present)))
+    if normal is not None:
+        graph.add((switch, URIRef(f"{CIM}Switch.normalOpen"), Literal(normal)))
+
+    drawn = GridGraph.from_repository(
+        CIMRepository(make_store(graph)), level="connectivity_node"
+    )
+
+    assert drawn.branches["DIS2"].closed is closed
+
+
 def test_switches_without_a_topological_node_still_resolve_through_their_connectivity_node():
     """DIS2 has no Terminal.TopologicalNode; CN2x maps to TN2, so it is a self-loop."""
     graph = extract()

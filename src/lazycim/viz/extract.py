@@ -365,15 +365,19 @@ def _equipment(
         }
         if kind == "switch":
             columns["open"] = F.open
+            columns["normal_open"] = F.normalOpen
         for row in _rows(_project(repo, class_name, namespace, **columns)):
             kinds[row["id"]] = kind
             flag = _flag(row["in_service"])
+            # As lazycim.sim.topology.switch_states: the present state wins.
+            present = _flag(row.get("open"))
+            is_open = _flag(row.get("normal_open")) if present is None else present
             info[row["id"]] = {
                 "kind": kind,
                 "class_name": class_name,
                 "name": row["name"] or row["id"],
                 "kv": _kilovolts(row["kv"]),
-                "open": _flag(row.get("open")),
+                "open": is_open,
                 "in_service": True if flag is None else flag,
             }
     return info, kinds
