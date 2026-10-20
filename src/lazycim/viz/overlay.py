@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from lazycim.viz.select import _identifiers
+from lazycim.viz.style import colormap_color, gray_shade
 
 __all__ = [
     "CALLOUT_SIDES",
@@ -102,15 +103,10 @@ class ValueOverlay(Overlay):
 
     def color(self, value: float, *, grayscale: bool = False) -> str:
         """The colour for a value, as ``#rrggbb``."""
-        import matplotlib
-
         fraction = self.fraction(value)
         if grayscale:
-            # Light to dark, stopping short of white so the lowest value is
-            # still visible on a white page.
-            shade = round(255 * (0.85 - 0.8 * fraction))
-            return f"#{shade:02x}{shade:02x}{shade:02x}"
-        return matplotlib.colors.to_hex(matplotlib.colormaps[self.cmap](fraction))
+            return gray_shade(fraction)
+        return colormap_color(self.cmap, fraction)
 
 
 @dataclass(frozen=True)

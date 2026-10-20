@@ -9,7 +9,7 @@ import pytest
 from lazycim.viz import overlay
 from lazycim.viz.figure import Figure
 from lazycim.viz.layout import Layout
-from lazycim.viz.render.plotly import FORMATS, scene_to_plotly
+from lazycim.viz.render.plotly import scene_to_plotly
 from lazycim.viz.scene import Marker, Polyline, Scene, SymbolRef, Text
 from lazycim.viz.style import Style
 from lazycim.viz.topology import build_topology_scene
@@ -217,10 +217,6 @@ def test_a_colour_bar_is_a_hidden_trace_carrying_the_scale(plotly_figure):
 
 def test_the_figure_serialises_to_json(plotly_figure):
     assert json.loads(plotly_figure.to_json())["data"]
-
-
-def test_the_formats_are_listed():
-    assert FORMATS == (".html",)
 
 
 def test_a_figure_gives_plotly_and_saves_as_html(scene, small_grid, tmp_path):

@@ -30,6 +30,8 @@ __all__ = [
     "Style",
     "VoltageBand",
     "VoltageStyle",
+    "colormap_color",
+    "gray_shade",
     "resolve_style",
 ]
 
@@ -50,6 +52,22 @@ OKABE_ITO: dict[str, str] = {
 
 #: Drawn when a voltage is not known, in colour and in grayscale alike.
 UNKNOWN_GRAY = "#7f7f7f"
+
+
+def gray_shade(fraction: float) -> str:
+    """A gray for a position on a value scale, light (0) to dark (1), as ``#rrggbb``.
+
+    It stops short of white, so the lowest value still shows on a white page.
+    """
+    shade = round(255 * (0.85 - 0.8 * fraction))
+    return f"#{shade:02x}{shade:02x}{shade:02x}"
+
+
+def colormap_color(cmap: str, fraction: float) -> str:
+    """The colour a matplotlib colormap gives a position from 0 to 1, as ``#rrggbb``."""
+    import matplotlib
+
+    return matplotlib.colors.to_hex(matplotlib.colormaps[cmap](fraction))
 
 
 @dataclass(frozen=True)

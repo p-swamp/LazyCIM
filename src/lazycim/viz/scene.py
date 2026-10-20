@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from lazycim.viz.style import Style
+from lazycim.viz.style import Style, colormap_color, gray_shade
 
 __all__ = [
     "Colorbar",
@@ -156,12 +156,8 @@ class Colorbar:
     def color_at(self, fraction: float) -> str:
         """The colour the bar shows a fraction of the way along, as ``#rrggbb``."""
         if self.grayscale:
-            shade = round(255 * (0.85 - 0.8 * fraction))
-            return f"#{shade:02x}{shade:02x}{shade:02x}"
-
-        import matplotlib
-
-        return matplotlib.colors.to_hex(matplotlib.colormaps[self.cmap](fraction))
+            return gray_shade(fraction)
+        return colormap_color(self.cmap, fraction)
 
 
 Primitive = Polyline | Marker | SymbolRef | Text | Region | Colorbar

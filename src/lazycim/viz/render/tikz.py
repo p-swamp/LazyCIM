@@ -16,8 +16,13 @@ figure is as large in the document as it is in the scene, and scales with
 
 from __future__ import annotations
 
-import math
-
+from lazycim.viz.render._common import (
+    GLYPH_SCALE,
+    HALO_OPACITY,
+    REGION_DASHES,
+    REGION_EDGE_WIDTH,
+    placer,
+)
 from lazycim.viz.scene import (
     Colorbar,
     Marker,
@@ -29,11 +34,7 @@ from lazycim.viz.scene import (
 )
 from lazycim.viz.symbols import Glyph, Poly, Ring, Stroke, get_symbol
 
-__all__ = ["FORMATS", "latex_escape", "scene_to_tikz"]
-
-#: File extensions the TikZ writer handles: a standalone document, and the bare
-#: picture to ``\input`` into your own.
-FORMATS: tuple[str, ...] = (".tex", ".tikz")
+__all__ = ["latex_escape", "scene_to_tikz"]
 
 _ESCAPES = {
     "&": r"\&",
@@ -158,7 +159,7 @@ class _Writer:
             options += [
                 "inner sep=0.6pt",
                 "fill=white",
-                "fill opacity=0.65",
+                f"fill opacity={_n(HALO_OPACITY)}",
                 "text opacity=1",
             ]
         else:
@@ -172,26 +173,20 @@ class _Writer:
         color = self.color(region.color)
         options = [f"fill={color}", f"fill opacity={_n(region.alpha)}", f"draw={color}"]
         if region.dashed:
-            options.append("dash pattern=on 4pt off 2pt")
-        options.append("line width=0.6pt")
+            on, off = REGION_DASHES
+            options.append(f"dash pattern=on {_n(on)}pt off {_n(off)}pt")
+        options.append(f"line width={_n(REGION_EDGE_WIDTH)}pt")
         path = " -- ".join(_point(p) for p in region.points)
         self.emit(f"\\filldraw[{', '.join(options)}] {path} -- cycle;")
 
     def symbol(self, ref: SymbolRef) -> None:
         symbol = get_symbol(self.scene.style.symbol_set, ref.symbol)
         scale = ref.size / 2.0
-        angle = math.radians(ref.rotation)
-        cos, sin = math.cos(angle), math.sin(angle)
-
-        def place(point: tuple[float, float]) -> tuple[float, float]:
-            x, y = point[0] * scale, point[1] * scale
-            return (
-                ref.position[0] + x * cos - y * sin,
-                ref.position[1] + x * sin + y * cos,
-            )
+        place = placer(ref)
 
         ink = self.color(ref.color)
         width = f"line width={_n(ref.width)}pt"
+        # Named before the shapes, so colour names follow first appearance.
         behind = self.color(ref.fill) if ref.fill is not None else None
         opacity = [f"opacity={_n(ref.alpha)}"] if ref.alpha < 1.0 else []
 
@@ -217,7 +212,7 @@ class _Writer:
                     f"\\filldraw[{', '.join(options)}] {centre} circle ({radius}pt);"
                 )
             elif isinstance(shape, Glyph):
-                font = f"\\fontsize{{{_n(shape.size * scale * 1.15)}}}{{{_n(shape.size * scale * 1.4)}}}\\selectfont"
+                font = f"\\fontsize{{{_n(shape.size * scale * GLYPH_SCALE)}}}{{{_n(shape.size * scale * 1.4)}}}\\selectfont"
                 self.emit(
                     f"\\node[text={ink}, font={font}, inner sep=0pt] "
                     f"at {_point(place(shape.position))} {{{latex_escape(shape.text)}}};"

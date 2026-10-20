@@ -12,9 +12,8 @@ on the page.
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import matplotlib
 import matplotlib.patheffects as effects
@@ -23,6 +22,16 @@ from matplotlib.figure import Figure as MplFigure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, Polygon
 
+from lazycim.viz.render._common import (
+    BOX_EDGE,
+    GLYPH_SCALE,
+    HALO_COLOR,
+    REGION_DASHES,
+    REGION_EDGE_WIDTH,
+    drawing_order,
+    face,
+    placer,
+)
 from lazycim.viz.scene import (
     Colorbar,
     Marker,
@@ -32,12 +41,10 @@ from lazycim.viz.scene import (
     SymbolRef,
     Text,
 )
+from lazycim.viz.style import gray_shade
 from lazycim.viz.symbols import Glyph, Poly, Ring, Stroke, get_symbol
 
-__all__ = ["FORMATS", "render_scene", "save_scene"]
-
-#: Output formats, by file extension.
-FORMATS: tuple[str, ...] = (".pdf", ".png", ".svg")
+__all__ = ["render_scene", "write_scene"]
 
 #: Settings that matter for a figure going into a paper. TrueType (type 42)
 #: fonts are embedded as real fonts, where the default type 3 is rejected by
@@ -50,16 +57,12 @@ _RC: dict[str, Any] = {
     "lines.scale_dashes": False,
 }
 
-_GRAY_RAMP = ("#d9d9d9", "#0d0d0d")
-
-
-def _transform(
-    point: tuple[float, float], scale: float, angle: float, origin: tuple[float, float]
-) -> tuple[float, float]:
-    """A point in a symbol's unit box, placed on the page."""
-    cos, sin = math.cos(angle), math.sin(angle)
-    x, y = point[0] * scale, point[1] * scale
-    return (origin[0] + x * cos - y * sin, origin[1] + x * sin + y * cos)
+#: No creation date, so writing the same scene twice gives identical files.
+_UNDATED: dict[str, dict[str, Any]] = {
+    "pdf": {"Creator": "LazyCIM", "CreationDate": None},
+    "svg": {"Creator": "LazyCIM", "Date": None},
+    "png": {"Creator": "LazyCIM"},
+}
 
 
 def render_scene(scene: Scene) -> MplFigure:
@@ -74,7 +77,7 @@ def render_scene(scene: Scene) -> MplFigure:
     -------
     matplotlib.figure.Figure
         A figure exactly as large as the page, with no canvas of its own yet:
-        save it through :func:`save_scene`, or ``Figure.savefig``.
+        write it through :func:`write_scene`, or ``Figure.savefig``.
     """
     with matplotlib.rc_context(_RC):
         figure = MplFigure(figsize=(scene.width / 72.0, scene.height / 72.0))
@@ -83,8 +86,7 @@ def render_scene(scene: Scene) -> MplFigure:
         axes.set_ylim(0.0, scene.height)
         axes.axis("off")
 
-        for order, primitive in enumerate(scene.in_drawing_order()):
-            z = primitive.z + order * 1e-6  # keep insertion order among equals
+        for z, primitive in drawing_order(scene):
             if isinstance(primitive, Polyline):
                 _polyline(axes, primitive, z)
             elif isinstance(primitive, Marker):
@@ -100,79 +102,28 @@ def render_scene(scene: Scene) -> MplFigure:
     return figure
 
 
-def save_scene(
+def write_scene(
     scene: Scene,
-    path: str | Path,
+    target: str | Path | IO[bytes],
+    file_format: str,
     *,
     dpi: int | None = None,
     transparent: bool = False,
-) -> Path:
-    """Render a scene and write it; the extension picks PDF, SVG or PNG.
+) -> None:
+    """Render a scene and write it as ``"pdf"``, ``"svg"`` or ``"png"``.
 
-    Output is reproducible: no creation dates are written, so saving the same
+    Output is reproducible: no creation dates are written, so writing the same
     scene twice gives identical files.
-
-    Raises
-    ------
-    ValueError
-        For a missing or unsupported extension; the message lists the supported ones.
     """
-    target = Path(path)
-    extension = target.suffix.lower()
-    if not extension:
-        raise ValueError(
-            f"{target} has no file extension; use one of {', '.join(FORMATS)}."
-        )
-    if extension not in FORMATS:
-        raise ValueError(
-            f"Cannot write {extension} files; use one of {', '.join(FORMATS)}."
-        )
-
-    metadata: dict[str, Any] = {"Creator": "LazyCIM"}
-    if extension == ".pdf":
-        metadata["CreationDate"] = None
-    elif extension == ".svg":
-        metadata["Date"] = None
-
     figure = render_scene(scene)
     with matplotlib.rc_context(_RC):
         figure.savefig(
             target,
-            format=extension[1:],
+            format=file_format,
             dpi=dpi or scene.style.dpi,
             transparent=transparent,
-            metadata=metadata,
+            metadata=_UNDATED[file_format],
         )
-    return target
-
-
-def svg_markup(scene: Scene) -> str:
-    """The scene as an ``<svg>`` element, without prolog or doctype.
-
-    Ready to embed in an HTML page, which is how the documentation shows its
-    figures.
-    """
-    from io import BytesIO
-
-    buffer = BytesIO()
-    figure = render_scene(scene)
-    with matplotlib.rc_context(_RC):
-        figure.savefig(
-            buffer, format="svg", metadata={"Creator": "LazyCIM", "Date": None}
-        )
-    text = buffer.getvalue().decode("utf-8")
-    return text[text.index("<svg") :]
-
-
-def png_bytes(scene: Scene, dpi: int | None = None) -> bytes:
-    """The scene as PNG data, for a notebook to show."""
-    from io import BytesIO
-
-    buffer = BytesIO()
-    figure = render_scene(scene)
-    with matplotlib.rc_context(_RC):
-        figure.savefig(buffer, format="png", dpi=dpi or scene.style.dpi)
-    return buffer.getvalue()
 
 
 # ======================================================
@@ -217,11 +168,7 @@ def _marker(axes: Any, marker: Marker, z: float) -> None:
 def _symbol(axes: Any, ref: SymbolRef, scene: Scene, z: float) -> None:
     symbol = get_symbol(scene.style.symbol_set, ref.symbol)
     scale = ref.size / 2.0
-    angle = math.radians(ref.rotation)
-    face = ref.fill if ref.fill is not None else "none"
-
-    def place(point: tuple[float, float]) -> tuple[float, float]:
-        return _transform(point, scale, angle, ref.position)
+    place = placer(ref)
 
     for shape in symbol.shapes:
         if isinstance(shape, Stroke):
@@ -241,7 +188,7 @@ def _symbol(axes: Any, ref: SymbolRef, scene: Scene, z: float) -> None:
                 Polygon(
                     [place(p) for p in shape.points],
                     closed=True,
-                    facecolor=ref.color if shape.filled else face,
+                    facecolor=face(ref, shape.filled) or "none",
                     edgecolor=ref.color,
                     linewidth=ref.width,
                     alpha=ref.alpha,
@@ -253,7 +200,7 @@ def _symbol(axes: Any, ref: SymbolRef, scene: Scene, z: float) -> None:
                 Circle(
                     place(shape.center),
                     shape.radius * scale,
-                    facecolor=ref.color if shape.filled else face,
+                    facecolor=face(ref, shape.filled) or "none",
                     edgecolor=ref.color,
                     linewidth=ref.width,
                     alpha=ref.alpha,
@@ -266,7 +213,7 @@ def _symbol(axes: Any, ref: SymbolRef, scene: Scene, z: float) -> None:
                 x,
                 y,
                 shape.text,
-                fontsize=shape.size * scale * 1.15,
+                fontsize=shape.size * scale * GLYPH_SCALE,
                 fontfamily=scene.style.font_family,
                 color=ref.color,
                 alpha=ref.alpha,
@@ -291,10 +238,12 @@ def _text(axes: Any, text: Text, scene: Scene, z: float) -> None:
     )
     if text.boxed:
         artist.set_bbox(
-            {"boxstyle": "round,pad=0.25", "fc": "white", "ec": "#444444", "lw": 0.4}
+            {"boxstyle": "round,pad=0.25", "fc": "white", "ec": BOX_EDGE, "lw": 0.4}
         )
     elif text.halo:
-        artist.set_path_effects([effects.withStroke(linewidth=1.8, foreground="white")])
+        artist.set_path_effects(
+            [effects.withStroke(linewidth=1.8, foreground=HALO_COLOR)]
+        )
 
 
 def _region(axes: Any, region: Region, z: float) -> None:
@@ -315,8 +264,8 @@ def _region(axes: Any, region: Region, z: float) -> None:
             closed=True,
             fill=False,
             edgecolor=region.color,
-            linewidth=0.6,
-            linestyle=(0, (4, 2)) if region.dashed else "-",
+            linewidth=REGION_EDGE_WIDTH,
+            linestyle=(0, REGION_DASHES) if region.dashed else "-",
             zorder=z,
         )
     )
@@ -332,7 +281,9 @@ def _colorbar(figure: MplFigure, bar: Colorbar, scene: Scene) -> None:
         )
     )
     cmap = (
-        LinearSegmentedColormap.from_list("gray_ramp", _GRAY_RAMP)
+        LinearSegmentedColormap.from_list(
+            "gray_ramp", (gray_shade(0.0), gray_shade(1.0))
+        )
         if bar.grayscale
         else matplotlib.colormaps[bar.cmap]
     )

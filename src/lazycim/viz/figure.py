@@ -92,9 +92,10 @@ class Figure:
             target.write_bytes(text.encode("utf-8"))
             return target
 
-        from lazycim.viz.render.mpl import save_scene
+        from lazycim.viz.render.mpl import write_scene
 
-        return save_scene(self.scene, path, dpi=dpi, transparent=transparent)
+        write_scene(self.scene, target, extension[1:], dpi=dpi, transparent=transparent)
+        return target
 
     def to_plotly(self) -> PlotlyFigure:
         """The drawing as an interactive Plotly figure.
@@ -136,12 +137,18 @@ class Figure:
         >>> draw_topology(load_toy()).to_svg().startswith("<svg")
         True
         """
-        from lazycim.viz.render.mpl import svg_markup
-
-        return svg_markup(self.scene)
+        text = self._rendered("svg").decode("utf-8")
+        return text[text.index("<svg") :]
 
     def _repr_png_(self) -> bytes:
         """What a Jupyter notebook shows."""
-        from lazycim.viz.render.mpl import png_bytes
+        return self._rendered("png", dpi=150)
 
-        return png_bytes(self.scene, dpi=150)
+    def _rendered(self, file_format: str, dpi: int | None = None) -> bytes:
+        from io import BytesIO
+
+        from lazycim.viz.render.mpl import write_scene
+
+        buffer = BytesIO()
+        write_scene(self.scene, buffer, file_format, dpi=dpi)
+        return buffer.getvalue()

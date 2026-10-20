@@ -7,7 +7,7 @@ import pytest
 from lazycim.viz import overlay
 from lazycim.viz.figure import Figure
 from lazycim.viz.layout import Layout
-from lazycim.viz.render.tikz import FORMATS, latex_escape, scene_to_tikz
+from lazycim.viz.render.tikz import latex_escape, scene_to_tikz
 from lazycim.viz.scene import (
     Colorbar,
     Marker,
@@ -278,10 +278,6 @@ def test_a_standalone_document_loads_what_it_needs(figure):
     assert out.startswith("\\documentclass[tikz")
     assert "\\usetikzlibrary{shapes.geometric}" in out
     assert out.rstrip().endswith("\\end{document}")
-
-
-def test_the_formats_are_listed():
-    assert FORMATS == (".tex", ".tikz")
 
 
 def test_saving_a_tex_file_writes_a_standalone_document(figure, tmp_path):

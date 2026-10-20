@@ -22,6 +22,15 @@ from typing import TYPE_CHECKING, Any
 import plotly.graph_objects as go
 
 from lazycim.viz.graph import GridGraph
+from lazycim.viz.render._common import (
+    BOX_EDGE,
+    GLYPH_SCALE,
+    HALO_OPACITY,
+    REGION_DASHES,
+    REGION_EDGE_WIDTH,
+    face,
+    placer,
+)
 from lazycim.viz.scene import (
     Colorbar,
     Marker,
@@ -36,10 +45,7 @@ from lazycim.viz.symbols import Glyph, Poly, Ring, Stroke, get_symbol
 if TYPE_CHECKING:
     from lazycim.viz.scene import Point
 
-__all__ = ["FORMATS", "scene_to_plotly"]
-
-#: File extensions the Plotly writer handles.
-FORMATS: tuple[str, ...] = (".html",)
+__all__ = ["scene_to_plotly"]
 
 #: A point is 1/72 inch and a CSS pixel 1/96 inch.
 _PX = 96.0 / 72.0
@@ -190,8 +196,8 @@ def _region(figure: go.Figure, region: Region) -> None:
             fillcolor=_with_alpha(region.color, region.alpha),
             line={
                 "color": region.color,
-                "width": _px(0.6),
-                "dash": _dash((4.0, 2.0)) if region.dashed else None,
+                "width": _px(REGION_EDGE_WIDTH),
+                "dash": _dash(REGION_DASHES) if region.dashed else None,
             },
             hoverinfo="skip",
             name="regions",
@@ -327,17 +333,7 @@ def _symbols(
     for ref in scene.of_type(SymbolRef):
         symbol = get_symbol(scene.style.symbol_set, ref.symbol)
         scale = ref.size / 2.0
-        angle = math.radians(ref.rotation)
-        cos, sin = math.cos(angle), math.sin(angle)
-
-        def place(
-            point: tuple[float, float], *, scale=scale, cos=cos, sin=sin, ref=ref
-        ):
-            x, y = point[0] * scale, point[1] * scale
-            return (
-                ref.position[0] + x * cos - y * sin,
-                ref.position[1] + x * sin + y * cos,
-            )
+        place = placer(ref)
 
         for shape in symbol.shapes:
             if isinstance(shape, Stroke):
@@ -362,8 +358,7 @@ def _symbols(
                         )
                         for i in range(_RING_POINTS)
                     ]
-                face = ref.color if shape.filled else ref.fill
-                key = (face, ref.color, ref.width, ref.alpha)
+                key = (face(ref, shape.filled), ref.color, ref.width, ref.alpha)
                 xs, ys = fills[key]
                 xs += [p[0] for p in [*outline, outline[0]]] + [None]
                 ys += [p[1] for p in [*outline, outline[0]]] + [None]
@@ -378,7 +373,7 @@ def _symbols(
                         "text": _html(shape.text),
                         "showarrow": False,
                         "font": {
-                            "size": _px(shape.size * scale * 1.15),
+                            "size": _px(shape.size * scale * GLYPH_SCALE),
                             "color": ref.color,
                         },
                         "xanchor": "center",
@@ -386,14 +381,14 @@ def _symbols(
                     }
                 )
 
-    for (face, edge, width, alpha), (xs, ys) in fills.items():
+    for (inside, edge, width, alpha), (xs, ys) in fills.items():
         figure.add_trace(
             go.Scatter(
                 x=xs,
                 y=ys,
                 mode="lines",
-                fill="toself" if face else "none",
-                fillcolor=face,
+                fill="toself" if inside else "none",
+                fillcolor=inside,
                 line={"color": edge, "width": _px(width)},
                 opacity=alpha,
                 hoverinfo="skip",
@@ -431,11 +426,9 @@ def _annotation(text: Text, scene: Scene) -> dict[str, Any]:
         "borderpad": 1,
     }
     if text.boxed:
-        note.update(
-            bgcolor="white", bordercolor="#444444", borderwidth=0.7, borderpad=3
-        )
+        note.update(bgcolor="white", bordercolor=BOX_EDGE, borderwidth=0.7, borderpad=3)
     elif text.halo:
-        note["bgcolor"] = "rgba(255,255,255,0.65)"
+        note["bgcolor"] = f"rgba(255,255,255,{HALO_OPACITY})"
     return note
 
 
