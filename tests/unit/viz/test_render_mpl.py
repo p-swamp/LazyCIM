@@ -97,9 +97,9 @@ def test_grayscale_scenes_render(small_grid):
 
 
 def test_every_symbol_in_the_set_can_be_drawn():
-    from lazycim.viz.symbols import SYMBOL_SETS
+    from lazycim.viz.symbols import SYMBOLS
 
-    names = sorted(SYMBOL_SETS["iec"])
+    names = sorted(SYMBOLS)
     scene = Scene(
         200,
         60,

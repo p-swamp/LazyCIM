@@ -332,7 +332,6 @@ def _stress_step(
     positions: np.ndarray,
     distances: np.ndarray,
     weights: np.ndarray,
-    laplacian: np.ndarray,
     solve: Callable[[np.ndarray], np.ndarray],
 ) -> np.ndarray:
     separation = np.linalg.norm(positions[:, None, :] - positions[None, :, :], axis=2)
@@ -367,9 +366,7 @@ def _stress(component: nx.Graph, rng: np.random.Generator) -> dict[str, Point]:
     positions = _classical_start(distances, rng)
 
     for _ in range(_STRESS_ITERATIONS):
-        updated = _stress_step(
-            positions, distances, weights, laplacian, lambda rhs: inverse @ rhs
-        )
+        updated = _stress_step(positions, distances, weights, lambda rhs: inverse @ rhs)
         updated -= updated.mean(axis=0)
         moved = np.abs(updated - (positions - positions.mean(axis=0))).max()
         positions = updated
@@ -417,7 +414,7 @@ def _stress_fixed(
         return result
 
     for _ in range(_STRESS_ITERATIONS):
-        updated = _stress_step(positions, distances, weights, laplacian, solve)
+        updated = _stress_step(positions, distances, weights, solve)
         moved = np.abs(updated - positions).max()
         positions = updated
         if moved < _STRESS_TOLERANCE * unit:

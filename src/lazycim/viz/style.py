@@ -140,8 +140,6 @@ class Style:
         Diameter of a node marker in points.
     grayscale : bool
         Draw in shades, dash patterns and marker shapes instead of colour.
-    symbol_set : str
-        Which equipment symbols to use: ``"iec"`` (IEC 60617) or ``"ansi"``.
     dpi : int
         Resolution for raster output; ignored for PDF and SVG.
     """
@@ -159,7 +157,6 @@ class Style:
     node_size: float = 4.5
     margin_pt: float = 6.0
     grayscale: bool = False
-    symbol_set: str = "iec"
     dpi: int = 300
 
     def with_(self, **changes: object) -> Style:

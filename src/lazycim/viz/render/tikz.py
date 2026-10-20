@@ -180,7 +180,7 @@ class _Writer:
         self.emit(f"\\filldraw[{', '.join(options)}] {path} -- cycle;")
 
     def symbol(self, ref: SymbolRef) -> None:
-        symbol = get_symbol(self.scene.style.symbol_set, ref.symbol)
+        symbol = get_symbol(ref.symbol)
         scale = ref.size / 2.0
         place = placer(ref)
 

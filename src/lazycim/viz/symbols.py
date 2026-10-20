@@ -8,8 +8,7 @@ nothing about any renderer.
 Attachment symbols (loads, generators, shunts) have their lead at the top,
 ``(0, 1)``: the renderer turns local ``+y`` toward the node they hang from.
 
-Only the IEC 60617 set exists so far; a set is chosen by
-:attr:`~lazycim.viz.style.Style.symbol_set`.
+The shapes follow IEC 60617.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -21,13 +20,12 @@ import math
 from dataclasses import dataclass
 
 __all__ = [
-    "SYMBOL_SETS",
+    "SYMBOLS",
     "Glyph",
     "Poly",
     "Ring",
     "Stroke",
     "Symbol",
-    "available_sets",
     "get_symbol",
 ]
 
@@ -79,7 +77,8 @@ def _square(half: float) -> tuple[Point, ...]:
     return ((-half, -half), (half, -half), (half, half), (-half, half))
 
 
-_IEC: dict[str, Symbol] = {
+#: Every symbol, by name.
+SYMBOLS: dict[str, Symbol] = {
     symbol.name: symbol
     for symbol in (
         # Two interlocking circles: IEC 60617 S00842.
@@ -169,33 +168,18 @@ _IEC: dict[str, Symbol] = {
     )
 }
 
-#: Symbol sets by name.
-SYMBOL_SETS: dict[str, dict[str, Symbol]] = {"iec": _IEC}
 
-
-def available_sets() -> list[str]:
-    """The names of the symbol sets that exist."""
-    return sorted(SYMBOL_SETS)
-
-
-def get_symbol(symbol_set: str, name: str) -> Symbol:
-    """One symbol from a set.
+def get_symbol(name: str) -> Symbol:
+    """One symbol by name.
 
     Raises
     ------
     ValueError
-        For an unknown set or an unknown symbol name; the message lists what
-        exists.
+        For an unknown symbol name; the message lists what exists.
     """
     try:
-        symbols = SYMBOL_SETS[symbol_set]
+        return SYMBOLS[name]
     except KeyError:
         raise ValueError(
-            f"Unknown symbol set {symbol_set!r}; use one of {available_sets()}."
-        ) from None
-    try:
-        return symbols[name]
-    except KeyError:
-        raise ValueError(
-            f"Unknown symbol {name!r}; the {symbol_set} set has {sorted(symbols)}."
+            f"Unknown symbol {name!r}; there are {sorted(SYMBOLS)}."
         ) from None

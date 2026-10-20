@@ -51,7 +51,6 @@ from lazycim.viz.overlay import (
 )
 from lazycim.viz.scene import Marker, Point, Polyline, Primitive, Scene, SymbolRef, Text
 from lazycim.viz.style import Style, resolve_style
-from lazycim.viz.symbols import get_symbol
 
 #: Above this many nodes per inch of figure width, attachments are left out by
 #: default: at that density their symbols hide more than they tell.
@@ -86,7 +85,6 @@ def prepare(
     if labels not in LABEL_MODES:
         raise ValueError(f"labels must be one of {LABEL_MODES}, got {labels!r}.")
     resolved = resolve_style(style, grayscale)
-    get_symbol(resolved.symbol_set, "transformer")  # fail early on an unknown set
 
     chosen = tuple(overlays)
     for item in chosen:

@@ -331,7 +331,7 @@ def _symbols(
     fills: dict[tuple, tuple[list, list]] = defaultdict(lambda: ([], []))
 
     for ref in scene.of_type(SymbolRef):
-        symbol = get_symbol(scene.style.symbol_set, ref.symbol)
+        symbol = get_symbol(ref.symbol)
         scale = ref.size / 2.0
         place = placer(ref)
 

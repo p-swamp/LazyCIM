@@ -166,7 +166,7 @@ def _marker(axes: Any, marker: Marker, z: float) -> None:
 
 
 def _symbol(axes: Any, ref: SymbolRef, scene: Scene, z: float) -> None:
-    symbol = get_symbol(scene.style.symbol_set, ref.symbol)
+    symbol = get_symbol(ref.symbol)
     scale = ref.size / 2.0
     place = placer(ref)
 

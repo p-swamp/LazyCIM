@@ -5,12 +5,10 @@ from __future__ import annotations
 import pytest
 
 from lazycim.viz.symbols import (
-    SYMBOL_SETS,
     Glyph,
     Poly,
     Ring,
     Stroke,
-    available_sets,
     get_symbol,
 )
 
@@ -45,36 +43,34 @@ def points_of(symbol):
 
 @pytest.mark.parametrize("name", NAMES)
 def test_the_iec_set_has_every_symbol_the_topology_needs(name):
-    assert get_symbol("iec", name).name == name
+    assert get_symbol(name).name == name
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_symbols_fit_the_unit_box(name):
-    for x, y in points_of(get_symbol("iec", name)):
+    for x, y in points_of(get_symbol(name)):
         assert -1.0001 <= x <= 1.0001
         assert -1.0001 <= y <= 1.0001
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_every_symbol_has_something_to_draw(name):
-    assert get_symbol("iec", name).shapes
+    assert get_symbol(name).shapes
 
 
 @pytest.mark.parametrize("name", ["load", "generator", "generator_ac", "shunt"])
 def test_attachment_symbols_connect_at_the_top(name):
     """The renderer turns local +y toward the node, so that is where the lead is."""
-    top = max(points_of(get_symbol("iec", name)), key=lambda p: p[1])
+    top = max(points_of(get_symbol(name)), key=lambda p: p[1])
 
     assert top[1] == pytest.approx(1.0, abs=0.12)
     assert abs(top[0]) < 0.1
 
 
 def test_an_open_switch_is_hollow_and_a_closed_one_is_filled():
-    open_square = [
-        s for s in get_symbol("iec", "switch_open").shapes if isinstance(s, Poly)
-    ]
+    open_square = [s for s in get_symbol("switch_open").shapes if isinstance(s, Poly)]
     closed_square = [
-        s for s in get_symbol("iec", "switch_closed").shapes if isinstance(s, Poly)
+        s for s in get_symbol("switch_closed").shapes if isinstance(s, Poly)
     ]
 
     assert open_square and not any(s.filled for s in open_square)
@@ -82,21 +78,11 @@ def test_an_open_switch_is_hollow_and_a_closed_one_is_filled():
 
 
 def test_the_generator_letter_stays_upright():
-    letters = [s for s in get_symbol("iec", "generator").shapes if isinstance(s, Glyph)]
+    letters = [s for s in get_symbol("generator").shapes if isinstance(s, Glyph)]
 
     assert [g.text for g in letters] == ["G"]
 
 
-def test_the_available_sets_are_listed():
-    assert available_sets() == sorted(SYMBOL_SETS)
-    assert "iec" in available_sets()
-
-
-def test_an_unknown_set_lists_the_known_ones():
-    with pytest.raises(ValueError, match="iec"):
-        get_symbol("jis", "transformer")
-
-
 def test_an_unknown_symbol_lists_the_known_ones():
     with pytest.raises(ValueError, match="transformer"):
-        get_symbol("iec", "teapot")
+        get_symbol("teapot")
