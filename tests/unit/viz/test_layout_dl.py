@@ -20,6 +20,62 @@ def test_the_diagrams_in_a_model_are_listed_with_their_size(diagram_repository):
     assert {d.name: d.objects for d in diagrams} == {"Overview": 4, "Station 1": 2}
 
 
+def test_text_on_a_diagram_does_not_move_what_it_labels(make_store):
+    """A TextDiagramObject is a DiagramObject subclass: it must not be an anchor."""
+    from rdflib import Literal, URIRef
+
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import (
+        CIM,
+        MINI,
+        RDF_TYPE,
+        RDFS_SUBCLASS_OF,
+        mini_grid_graph,
+    )
+
+    def repository(with_text: bool) -> CIMRepository:
+        graph = mini_grid_graph(diagrams=True)
+        graph.add(
+            (
+                URIRef(f"{CIM}TextDiagramObject"),
+                URIRef(RDFS_SUBCLASS_OF),
+                URIRef(f"{CIM}DiagramObject"),
+            )
+        )
+        if with_text:
+            text, point = URIRef(f"{MINI}TXT-S1"), URIRef(f"{MINI}TXT-S1-1")
+            for triple in (
+                (text, URIRef(RDF_TYPE), URIRef(f"{CIM}TextDiagramObject")),
+                (
+                    text,
+                    URIRef(f"{CIM}DiagramObject.Diagram"),
+                    URIRef(f"{MINI}DG-OVERVIEW"),
+                ),
+                (
+                    text,
+                    URIRef(f"{CIM}DiagramObject.IdentifiedObject"),
+                    URIRef(f"{MINI}S1"),
+                ),
+                (point, URIRef(RDF_TYPE), URIRef(f"{CIM}DiagramObjectPoint")),
+                (point, URIRef(f"{CIM}DiagramObjectPoint.DiagramObject"), text),
+                (point, URIRef(f"{CIM}DiagramObjectPoint.xPosition"), Literal(900.0)),
+                (point, URIRef(f"{CIM}DiagramObjectPoint.yPosition"), Literal(900.0)),
+                (point, URIRef(f"{CIM}DiagramObjectPoint.sequenceNumber"), Literal(1)),
+            ):
+                graph.add(triple)
+        return CIMRepository(make_store(graph), default_namespace=CIM)
+
+    plain, labelled = repository(False), repository(True)
+    graph = GridGraph.from_repository(plain, level="substation")
+
+    assert {d.name: d.objects for d in list_diagrams(labelled)}["Overview"] == 4
+    assert (
+        dl_layout(labelled, graph, "Overview").positions
+        == dl_layout(plain, graph, "Overview").positions
+    )
+
+
 def test_a_model_without_diagrams_lists_none(mini_repository):
     assert list_diagrams(mini_repository) == []
 

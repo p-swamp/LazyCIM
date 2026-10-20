@@ -59,17 +59,17 @@ def _read(
     repo: CIMRepository,
 ) -> tuple[list[DiagramInfo], dict[str, dict[str, list[Point]]]]:
     """Every diagram, and for each the points of each object it draws."""
-    diagrams = repo.query(CIMClass("Diagram", "Diagram")).to_dataframe(
-        id=F._root, name=F.name, orientation=F.orientation
-    )
+    diagrams = repo.query(
+        CIMClass("Diagram", "Diagram"), polymorphic=False
+    ).to_dataframe(id=F._root, name=F.name, orientation=F.orientation)
     if diagrams.empty:
         return [], {}
 
-    objects = repo.query(CIMClass("DiagramObject", "DiagramObject")).to_dataframe(
-        id=F._root, diagram=F.Diagram, target=F.IdentifiedObject
-    )
+    objects = repo.query(
+        CIMClass("DiagramObject", "DiagramObject"), polymorphic=False
+    ).to_dataframe(id=F._root, diagram=F.Diagram, target=F.IdentifiedObject)
     points = repo.query(
-        CIMClass("DiagramObjectPoint", "DiagramObjectPoint")
+        CIMClass("DiagramObjectPoint", "DiagramObjectPoint"), polymorphic=False
     ).to_dataframe(
         object=F.DiagramObject, x=F.xPosition, y=F.yPosition, sequence=F.sequenceNumber
     )
