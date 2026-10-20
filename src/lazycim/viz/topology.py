@@ -19,6 +19,7 @@ from itertools import pairwise
 from loguru import logger
 
 from lazycim.viz.declutter import LabelRequest, place_labels
+from lazycim.viz.geometry import along, centroid, hull_around, square, unit
 from lazycim.viz.graph import Attachment, GridBranch, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import (
@@ -79,48 +80,6 @@ _BAR_HEIGHT = 6.0
 # Drawing order: back to front.
 _Z_REGION, _Z_HALO, _Z_LINE, _Z_STUB = 0.2, 0.8, 1.0, 1.2
 _Z_NODE_HALO, _Z_NODE, _Z_SYMBOL, _Z_MARK = 2.5, 3.0, 3.5, 4.0
-
-
-def _unit(a: Point, b: Point) -> Point:
-    length = math.dist(a, b) or 1.0
-    return ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
-
-
-def _along(points: Sequence[Point], fraction: float = 0.5) -> tuple[Point, float, int]:
-    """The point a fraction of the way along a polyline, its direction, and segment."""
-    lengths = [math.dist(a, b) for a, b in pairwise(points)]
-    remaining = sum(lengths) * fraction
-    for index, length in enumerate(lengths):
-        if remaining <= length or index == len(lengths) - 1:
-            share = remaining / length if length else 0.0
-            a, b = points[index], points[index + 1]
-            point = (a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share)
-            angle = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
-            return point, angle, index
-        remaining -= length
-    raise ValueError("A polyline needs at least two points.")  # pragma: no cover
-
-
-def _hull(points: Iterable[Point]) -> list[Point]:
-    """Convex hull by Andrew's monotone chain, counter-clockwise."""
-    ordered = sorted(set(points))
-    if len(ordered) <= 2:
-        return ordered
-
-    def cross(o: Point, a: Point, b: Point) -> float:
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-
-    lower: list[Point] = []
-    for point in ordered:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
-            lower.pop()
-        lower.append(point)
-    upper: list[Point] = []
-    for point in reversed(ordered):
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
-            upper.pop()
-        upper.append(point)
-    return lower[:-1] + upper[:-1]
 
 
 @dataclass(frozen=True)
@@ -391,10 +350,7 @@ class _Builder:
 
     def _reserve(self, centre: Point, size: float) -> None:
         """Keep labels off a square of the given side, centred on a point."""
-        half = size / 2
-        self.obstacles.append(
-            (centre[0] - half, centre[1] - half, centre[0] + half, centre[1] + half)
-        )
+        self.obstacles.append(square(centre, size))
 
     # ------------------------------------------------------
     # Nodes
@@ -432,7 +388,7 @@ class _Builder:
         waypoints = [self._page(p) for p in self.layout.waypoints.get(branch.id, ())]
         points = [ends[0], *waypoints, ends[-1]]
         if offset:
-            ux, uy = _unit(points[0], points[-1])
+            ux, uy = unit(points[0], points[-1])
             shift = (-uy * offset, ux * offset)
             points = [(x + shift[0], y + shift[1]) for x, y in points]
         return points
@@ -486,7 +442,7 @@ class _Builder:
 
     def _middle(self, points: Sequence[Point]) -> tuple[Point, float, int]:
         """Where a branch's symbol sits and which way it faces: halfway along."""
-        return _along(points)
+        return along(points)
 
     def _branch_lines(
         self, branch: GridBranch, points: list[Point], alpha: float
@@ -541,11 +497,7 @@ class _Builder:
         if branch.id in self.layout:
             junction = self._page(self.layout[branch.id])
         else:
-            ends = [self.pos[n] for n in branch.nodes]
-            junction = (
-                sum(x for x, _ in ends) / len(ends),
-                sum(y for _, y in ends) / len(ends),
-            )
+            junction = centroid([self.pos[n] for n in branch.nodes])
         self.pos[branch.id] = junction
         for node_id in branch.nodes:
             leg = [self.pos[node_id], junction]
@@ -713,16 +665,25 @@ class _Builder:
             path = self.paths.get(identifier)
             if path is None:
                 path = [self.pos[n] for n in self.graph.branches[identifier].nodes]
-            return _along(path)[0]
+            return along(path)[0]
         found = [
             self.pos[n] for n in sorted(self.graph.resolve(identifier)) if n in self.pos
         ]
-        if not found:
-            return None
-        return (
-            sum(x for x, _ in found) / len(found),
-            sum(y for _, y in found) / len(found),
-        )
+        return centroid(found) if found else None
+
+    def _group(self, identifiers: Iterable[str]) -> list[str]:
+        """The drawn nodes a group of ids stands for, in id order.
+
+        A branch stands for its end nodes; anything else for the nodes the graph
+        resolves it to.
+        """
+        found: set[str] = set()
+        for identifier in identifiers:
+            if identifier in self.graph.branches:
+                found.update(self.graph.branches[identifier].nodes)
+            else:
+                found |= self.graph.resolve(identifier)
+        return sorted(n for n in found if n in self.pos)
 
     def _flow_arrows(self) -> None:
         """An arrowhead on each branch with flow, pointing the way power goes."""
@@ -734,7 +695,7 @@ class _Builder:
                 continue
             # Transformers and switches carry a symbol in the middle: sit beside it.
             fraction = 0.5 if branch.kind in ("line", "series_compensator") else 0.28
-            point, angle, _ = _along(path, fraction)
+            point, angle, _ = along(path, fraction)
             alpha = 1.0 if branch.in_service else _FADED
             self.primitives.append(
                 SymbolRef(
@@ -825,22 +786,14 @@ class _Builder:
 
     def _node_extent(self, node_id: str) -> tuple[float, float, float, float]:
         """The box a node covers on the page."""
-        x, y = self.pos[node_id]
-        half = self.style.node_size / 2
-        return (x - half, y - half, x + half, y + half)
+        return square(self.pos[node_id], self.style.node_size)
 
     def _braces(self) -> None:
         style = self.style
         height = style.node_size * 1.2
         gap = style.node_size * (5.0 if self.show_attachments else 2.5)
         for brace in self.braces:
-            found: set[str] = set()
-            for identifier in brace.ids:
-                if identifier in self.graph.branches:
-                    found.update(self.graph.branches[identifier].nodes)
-                else:
-                    found |= self.graph.resolve(identifier)
-            boxes = [self._node_extent(n) for n in sorted(found) if n in self.pos]
+            boxes = [self._node_extent(n) for n in self._group(brace.ids)]
             if not boxes:
                 continue
             x0 = min(b[0] for b in boxes)
@@ -895,44 +848,22 @@ class _Builder:
                 if outline.margin is not None
                 else self.style.node_size * 5.0
             )
-            ring = [
-                (
-                    position[0] + pad * math.cos(a * math.pi / 8),
-                    position[1] + pad * math.sin(a * math.pi / 8),
-                )
-                for position in self.pos.values()
-                for a in range(16)
-            ]
-            hull = _hull(ring)
+            shape = hull_around(self.pos.values(), pad, 16)
             color = "#808080"
             self.primitives.append(
-                Region(tuple(hull), color, alpha=0.05, id=outline.label, z=_Z_REGION)
+                Region(tuple(shape), color, alpha=0.05, id=outline.label, z=_Z_REGION)
             )
             if outline.label:
-                self._region_label(outline.label, hull, color)
+                self._region_label(outline.label, shape, color)
 
     def _regions(self) -> None:
         self._outlines()
         pad = self.style.node_size * 2.4
         for index, region in enumerate(self.regions):
-            found: set[str] = set()
-            for identifier in region.ids:
-                if identifier in self.graph.branches:
-                    found.update(self.graph.branches[identifier].nodes)
-                else:
-                    found |= self.graph.resolve(identifier)
-            found = {n for n in found if n in self.pos}
+            found = self._group(region.ids)
             if not found:
                 continue
-            ring = [
-                (
-                    self.pos[n][0] + pad * math.cos(a * math.pi / 4),
-                    self.pos[n][1] + pad * math.sin(a * math.pi / 4),
-                )
-                for n in sorted(found)
-                for a in range(8)
-            ]
-            outline = _hull(ring)
+            outline = hull_around((self.pos[n] for n in found), pad, 8)
             color = (
                 "#808080"
                 if self.style.grayscale

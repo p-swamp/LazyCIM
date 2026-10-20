@@ -24,6 +24,7 @@ from itertools import pairwise
 from loguru import logger
 
 from lazycim.viz.declutter import LabelRequest
+from lazycim.viz.geometry import box, centroid, overlaps
 from lazycim.viz.graph import Attachment, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import Overlay
@@ -173,10 +174,7 @@ class _SldBuilder(_Builder):
     def _junction(self, branch_id: str, nodes: Sequence[str]) -> Point:
         if branch_id in self.layout:
             return self._page(self.layout[branch_id])
-        return (
-            sum(self.pos[n][0] for n in nodes) / len(nodes),
-            sum(self.pos[n][1] for n in nodes) / len(nodes),
-        )
+        return centroid([self.pos[n] for n in nodes])
 
     def _nodes(self) -> None:
         for node in self.graph.nodes.values():
@@ -239,47 +237,22 @@ class _SldBuilder(_Builder):
                 kind="bar",
             )
         )
-        (x0, y0), (x1, y1) = plan.extent
-        pad = self.thickness
-        self.obstacles.append(
-            (min(x0, x1) - pad, min(y0, y1) - pad, max(x0, x1) + pad, max(y0, y1) + pad)
-        )
+        self.obstacles.append(box(plan.extent, self.thickness))
 
     def _count_overlaps(self) -> int:
-        boxes = []
-        for plan in self.plans.values():
-            (x0, y0), (x1, y1) = plan.extent
-            half = self.thickness / 2
-            boxes.append(
-                (
-                    min(x0, x1) - half,
-                    min(y0, y1) - half,
-                    max(x0, x1) + half,
-                    max(y0, y1) + half,
-                )
-            )
-        overlaps = sum(
-            1
-            for i, a in enumerate(boxes)
-            for b in boxes[i + 1 :]
-            if a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+        boxes = [self._node_extent(n) for n in self.plans]
+        count = sum(
+            1 for i, a in enumerate(boxes) for b in boxes[i + 1 :] if overlaps(a, b)
         )
-        if overlaps:
+        if count:
             logger.warning(
                 "{} pairs of bars overlap; spread the layout, shorten the bars, or edit the sidecar",
-                overlaps,
+                count,
             )
-        return overlaps
+        return count
 
     def _node_extent(self, node_id: str) -> tuple[float, float, float, float]:
-        (x0, y0), (x1, y1) = self.plans[node_id].extent
-        half = self.thickness / 2
-        return (
-            min(x0, x1) - half,
-            min(y0, y1) - half,
-            max(x0, x1) + half,
-            max(y0, y1) + half,
-        )
+        return box(self.plans[node_id].extent, self.thickness / 2)
 
     def _halo_node(self, node_id: str, color: str) -> None:
         bar = self.plans[node_id]
