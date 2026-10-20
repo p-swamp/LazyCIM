@@ -203,10 +203,7 @@ class _SldBuilder(SceneBuilder):
 
     def _bar(self, node: GridNode, plan: BarPlan) -> None:
         look = self.style.voltage_style(node.nominal_kv)
-        color = look.color
-        if node.id in self.node_values:
-            values, value = self.node_values[node.id]
-            color = self._color(values, value)
+        color = self._tint(node.id, look.color)
         self.primitives.append(
             Polyline(
                 plan.extent,

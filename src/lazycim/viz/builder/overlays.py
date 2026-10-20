@@ -233,29 +233,23 @@ class OverlayLayer:
                 self._region_label(region.label, outline, color)
 
     def _region_label(self, label: str, outline: list[Point], color: str) -> None:
-        size = self.style.font_size
-        top = max(outline, key=lambda p: p[1])
-        text = Text(
-            (top[0], top[1] + 1.0),
-            label,
-            size,
-            "#262626",
-            va="bottom",
-            bold=True,
-            kind="region_label",
-            id=label,
-        )
-        if text.bbox()[3] > self.height - self.top:
-            low = min(outline, key=lambda p: p[1])
-            text = Text(
-                (low[0], low[1] - 1.0),
+        def text(point: Point, va: str) -> Text:
+            return Text(
+                point,
                 label,
-                size,
+                self.style.font_size,
                 "#262626",
-                va="top",
+                va=va,
                 bold=True,
                 kind="region_label",
                 id=label,
             )
-        self.primitives.append(text)
-        self.obstacles.append(text.bbox())
+
+        # Above the outline, unless that runs into the title: then below it.
+        top = max(outline, key=lambda p: p[1])
+        placed = text((top[0], top[1] + 1.0), "bottom")
+        if placed.bbox()[3] > self.height - self.top:
+            low = min(outline, key=lambda p: p[1])
+            placed = text((low[0], low[1] - 1.0), "top")
+        self.primitives.append(placed)
+        self.obstacles.append(placed.bbox())

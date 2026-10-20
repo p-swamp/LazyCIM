@@ -197,7 +197,12 @@ class SceneBuilder(OverlayLayer, LegendLayer):
             )
         ]
 
-    def _color(self, values: ValueOverlay, value: float) -> str:
+    def _tint(self, element_id: str, color: str) -> str:
+        """The colour a value overlay gives an element, else the one it has."""
+        shown = self.node_values.get(element_id) or self.branch_values.get(element_id)
+        if shown is None:
+            return color
+        values, value = shown
         return values.color(value, grayscale=self.style.grayscale)
 
     # ------------------------------------------------------
@@ -343,10 +348,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
             position = self._page(self.layout[node.id])
             self.pos[node.id] = position
             look = style.voltage_style(node.nominal_kv)
-            face = look.color
-            if node.id in self.node_values:
-                values, value = self.node_values[node.id]
-                face = self._color(values, value)
+            face = self._tint(node.id, look.color)
             self.primitives.append(
                 Marker(
                     position,
@@ -406,10 +408,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         alpha: float,
     ) -> Polyline:
         look = self.style.voltage_style(kv)
-        color = look.color
-        if branch.id in self.branch_values:
-            values, value = self.branch_values[branch.id]
-            color = self._color(values, value)
+        color = self._tint(branch.id, look.color)
         return Polyline(
             tuple(points),
             color,
