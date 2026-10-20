@@ -205,3 +205,56 @@ Checkpoint (`drawing-rework/phaseA`):
 | Performance and default integration | 31 passed |
 | Docs (`-m docs`) | 57 passed, 25 skipped, once the DL counts were fixed |
 | `mkdocs build --strict` | built |
+
+### Phase B: slim the internals
+
+Each step was one or two commits, and the scene goldens stayed byte-identical
+throughout:
+
+- `viz/geometry.py`: `unit`, `along`, `centroid`, `hull`, padded hulls, boxes
+  and symbol placement, which the builders and renderers each had copies of.
+  The geometry tests moved out of `test_mutation_gaps.py`.
+- `viz/render/_common.py`: symbol placement, glyph size, halo, box and region
+  styling, shared by matplotlib, Plotly and TikZ. One gray ramp and one
+  colormap lookup in `style`. matplotlib's three render-and-save functions
+  became `write_scene`, and only `Figure.save` checks extensions.
+- `viz/builder/`: the scene builder as a package. `base` is the builder,
+  `overlays` and `legend` are layers mixed into it, and `ink` holds colours,
+  sizes and z-order. `prepare()` does the entry checks both kinds repeated.
+  `_symbol` replaces nine eleven-argument `SymbolRef` calls, the topology and
+  SLD kinds share how an attachment hangs, and `_tint` picks a value overlay's
+  colour in one place. `topology.py` is the topology entry point only.
+- `viz/_read.py`: `table`, `scalar`, `number` and `ordered_points`. Every viz
+  table, the solved-case ones included, is now read by its exact class.
+- The symbol-set plug-in point is gone (one `SYMBOLS` table), and so is a dead
+  argument of the stress solver.
+
+Fixed along the way, test-first: the GL reader crashed on a `PositionPoint`
+without a `sequenceNumber`, as the DL reader had.
+
+Outputs: every renderer's output is byte-identical except two. The inline SVG
+colour bar now uses the style's dpi, like a saved SVG, and the notebook PNG
+carries the Creator tag a saved PNG always had.
+
+Decisions taken overnight:
+
+- The package is `viz/builder`, not `viz/build`. `.gitignore` ignores `build/`
+  and ruff skips directories of that name.
+- The kind hooks (`_middle`, `_request`, `_node_extent`, `_halo_node`,
+  `_extra_inset`, `_attachment_symbol`) stay. Each is a place where the SLD kind
+  differs from the topology kind, and the plan's registered kinds build on them.
+- `meta["scale"]` stays. Bar lengths in a sidecar are in layout units, and it is
+  the only way to relate them to page points. Phase C documents it.
+- Deferred to Phase C, because each changes a format Phase C changes anyway:
+  `Region.dashed` (a golden field), `Layout.coordinate_system` (sidecar), the
+  unused level and kind literals (C3), and making constants private (C5, with
+  `__all__`).
+
+Line counts: `src/lazycim/viz` went from 7,854 to 7,913 lines. The duplication
+is gone, but the shared modules that replace it came with module docstrings
+and headers, so the line count did not drop. Viz tests went from 8,552 to
+8,671 lines (new geometry and reader tests).
+
+Checkpoint (`drawing-rework/phaseB`): unit and performance 3,503 passed; Nordic44
+viz integration 18 passed; drawing docs pages passed; `mkdocs build --strict`
+built.
