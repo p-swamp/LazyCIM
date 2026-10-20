@@ -56,9 +56,14 @@ from lazycim.viz.style import Style, resolve_style
 #: default: at that density their symbols hide more than they tell.
 CROWDED_NODES_PER_INCH = 10.0
 
-#: ``"auto"``: one label per station, dropping any that do not fit. ``"all"``:
-#: the same, but none dropped. ``"nodes"``: one per node. ``"none"``.
-LABEL_MODES: tuple[str, ...] = ("auto", "all", "nodes", "none")
+#: What gets a label: ``"stations"``, one per substation; ``"nodes"``, one per
+#: node; or ``"none"``.
+LABEL_MODES: tuple[str, ...] = ("stations", "nodes", "none")
+
+#: What happens to a label that has no room: ``"drop"`` leaves it out and
+#: reports it in ``scene.meta["dropped_labels"]``; ``"keep"`` pushes it further
+#: out on a leader line.
+OVERLAP_POLICIES: tuple[str, ...] = ("drop", "keep")
 
 
 def prepare(
@@ -69,6 +74,7 @@ def prepare(
     grayscale: bool | None,
     overlays: Iterable[Overlay],
     labels: str,
+    overlap: str,
     attachments: bool | None,
 ) -> tuple[Style, tuple[Overlay, ...], bool]:
     """Check what a scene is asked to draw, and settle the defaults.
@@ -84,6 +90,8 @@ def prepare(
     """
     if labels not in LABEL_MODES:
         raise ValueError(f"labels must be one of {LABEL_MODES}, got {labels!r}.")
+    if overlap not in OVERLAP_POLICIES:
+        raise ValueError(f"overlap must be one of {OVERLAP_POLICIES}, got {overlap!r}.")
     resolved = resolve_style(style, grayscale)
 
     chosen = tuple(overlays)
@@ -122,6 +130,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         style: Style,
         overlays: tuple[Overlay, ...],
         labels: str,
+        overlap: str,
         title: str | None,
         legend: bool,
         attachments: bool,
@@ -131,6 +140,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         self.layout = layout
         self.style = style
         self.label_mode = labels
+        self.overlap = overlap
         self.title = title
         self.show_legend = legend
         self.primitives: list[Primitive] = []
@@ -729,7 +739,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
             self.obstacles,
             self.segments,
             bounds,
-            mode="all" if self.label_mode == "all" else "auto",
+            mode="all" if self.overlap == "keep" else "auto",
         )
         placed = {t.id: t for t in placement.texts}
         for text in placement.texts:

@@ -45,7 +45,8 @@ def draw_topology(
     style: Style | str | None = None,
     grayscale: bool | None = None,
     overlays: Iterable[Overlay | str] = (),
-    labels: str = "auto",
+    labels: str = "stations",
+    overlap: str = "drop",
     title: str | None = None,
     legend: bool = True,
     switches: bool | None = None,
@@ -94,8 +95,12 @@ def draw_topology(
         ``"loading"`` and ``"flow_arrows"`` read a solved case from the model;
         see :mod:`lazycim.viz.results`.
     labels : str
-        ``"auto"`` (one per station, dropping those that do not fit), ``"all"``,
-        ``"nodes"`` or ``"none"``.
+        What gets a label: ``"stations"``, one per substation (the default);
+        ``"nodes"``, one per node; or ``"none"``.
+    overlap : str
+        A label with no room is left out with ``"drop"`` (the default, and
+        reported in ``scene.meta["dropped_labels"]``) or pushed further out on a
+        leader line with ``"keep"``.
     title : str, optional
         A title above the drawing.
     legend : bool
@@ -146,6 +151,7 @@ def draw_topology(
         style=style,
         grayscale=grayscale,
         labels=labels,
+        overlap=overlap,
         title=title,
         legend=legend,
         attachments=attachments,
@@ -168,6 +174,7 @@ def draw_sld(
     grayscale: bool | None = None,
     overlays: Iterable[Overlay | str] = (),
     labels: str = "nodes",
+    overlap: str = "drop",
     title: str | None = None,
     legend: bool = True,
     attachments: bool | None = None,
@@ -224,6 +231,7 @@ def draw_sld(
         style=style,
         grayscale=grayscale,
         labels=labels,
+        overlap=overlap,
         title=title,
         legend=legend,
         attachments=attachments,

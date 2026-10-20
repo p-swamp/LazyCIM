@@ -34,7 +34,8 @@ def build_topology_scene(
     style: Style | str | None = None,
     grayscale: bool | None = None,
     overlays: Iterable[Overlay] = (),
-    labels: str = "auto",
+    labels: str = "stations",
+    overlap: str = "drop",
     title: str | None = None,
     legend: bool = True,
     attachments: bool | None = None,
@@ -54,7 +55,10 @@ def build_topology_scene(
     overlays : Iterable[Overlay]
         Values, highlights, notes, regions and marks to draw on top.
     labels : str
-        One of :data:`LABEL_MODES`.
+        What gets a label; one of :data:`LABEL_MODES`.
+    overlap : str
+        What happens to a label with no room; one of
+        :data:`~lazycim.viz.builder.base.OVERLAP_POLICIES`.
     title : str | None
         A title above the drawing.
     legend : bool
@@ -78,8 +82,9 @@ def build_topology_scene(
         grayscale=grayscale,
         overlays=overlays,
         labels=labels,
+        overlap=overlap,
         attachments=attachments,
     )
     return SceneBuilder(
-        graph, layout, resolved, chosen, labels, title, legend, attachments
+        graph, layout, resolved, chosen, labels, overlap, title, legend, attachments
     ).build()

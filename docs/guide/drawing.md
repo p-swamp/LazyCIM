@@ -298,13 +298,13 @@ can help it, the lines. One that finds no room nearby is left out of the figure
 rather than drawn over something, and counted:
 
 ```python exec="on" source="above" html="1" session="drawing"
-figure = draw_topology(repo, labels="auto")
+figure = draw_topology(repo, labels="stations")
 
 assert isinstance(figure.scene.meta["dropped_labels"], list)
 ```
 
-`labels="all"` never drops a label and instead pushes it further out on a leader
-line; `"nodes"` labels every node; `"none"` turns them off.
+`overlap="keep"` never drops a label and instead pushes it further out on a
+leader line; `labels="nodes"` labels every node; `labels="none"` turns them off.
 
 ## Switches and attachments
 

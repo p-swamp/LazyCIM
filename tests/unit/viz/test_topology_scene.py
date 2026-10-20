@@ -391,9 +391,26 @@ def test_labels_can_be_switched_off(small_grid, layout):
     assert build(small_grid, layout, labels="none").of_kind("label") == []
 
 
-def test_an_unknown_label_mode_is_refused(small_grid, layout):
-    with pytest.raises(ValueError, match="labels"):
+def test_an_unknown_label_mode_lists_the_known_ones(small_grid, layout):
+    with pytest.raises(ValueError, match=r"stations.*nodes.*none"):
         build(small_grid, layout, labels="some")
+
+
+@pytest.mark.parametrize("old", ["auto", "all"])
+def test_the_old_label_modes_are_gone(small_grid, layout, old):
+    with pytest.raises(ValueError, match="labels"):
+        build(small_grid, layout, labels=old)
+
+
+def test_stations_is_the_default_label_mode(small_grid, layout):
+    assert [t.text for t in build(small_grid, layout).of_kind("label")] == [
+        t.text for t in build(small_grid, layout, labels="stations").of_kind("label")
+    ]
+
+
+def test_an_unknown_overlap_policy_lists_the_known_ones(small_grid, layout):
+    with pytest.raises(ValueError, match=r"drop.*keep"):
+        build(small_grid, layout, overlap="hide")
 
 
 def test_no_two_labels_overlap(small_grid, layout):
@@ -441,7 +458,7 @@ def test_labels_that_did_not_fit_are_reported():
     assert len(scene.of_kind("label")) + len(scene.meta["dropped_labels"]) == 30
 
 
-def test_all_mode_keeps_every_label():
+def test_keeping_overlapping_labels_drops_none():
     from lazycim.viz.graph import GridGraph, GridNode
 
     nodes = {
@@ -451,7 +468,7 @@ def test_all_mode_keeps_every_label():
     graph = GridGraph("topological_node", nodes, {}, {})
     positions = {f"n{i}": (i % 6 * 0.1, i // 6 * 0.1) for i in range(30)}
 
-    scene = build(graph, Layout(positions), labels="all")
+    scene = build(graph, Layout(positions), overlap="keep")
 
     assert len(scene.of_kind("label")) == 30
     assert scene.meta["dropped_labels"] == []

@@ -52,6 +52,7 @@ def build_sld_scene(
     grayscale: bool | None = None,
     overlays: Iterable[Overlay] = (),
     labels: str = "nodes",
+    overlap: str = "drop",
     title: str | None = None,
     legend: bool = True,
     attachments: bool | None = None,
@@ -65,7 +66,7 @@ def build_sld_scene(
     layout : Layout
         A position for every node; optionally a length and orientation for the
         bars (``layout.bars``) and waypoints for links.
-    style, grayscale, overlays, labels, title, legend, attachments
+    style, grayscale, overlays, labels, overlap, title, legend, attachments
         As for :func:`~lazycim.viz.topology.build_topology_scene`; ``labels``
         defaults to one per bar, which is what a one-line diagram carries.
 
@@ -88,11 +89,12 @@ def build_sld_scene(
         grayscale=grayscale,
         overlays=overlays,
         labels=labels,
+        overlap=overlap,
         attachments=attachments,
     )
 
     return _SldBuilder(
-        graph, layout, resolved, chosen, labels, title, legend, attachments
+        graph, layout, resolved, chosen, labels, overlap, title, legend, attachments
     ).build()
 
 
