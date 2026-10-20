@@ -23,6 +23,16 @@ from itertools import pairwise
 
 from loguru import logger
 
+from lazycim.viz.builder.base import SceneBuilder, prepare
+from lazycim.viz.builder.ink import (
+    ATTACHMENT_COLOR,
+    EDGE,
+    FADED,
+    Z_HALO,
+    Z_NODE,
+    Z_STUB,
+    Z_SYMBOL,
+)
 from lazycim.viz.declutter import LabelRequest
 from lazycim.viz.geometry import box, centroid, overlaps
 from lazycim.viz.graph import Attachment, GridGraph, GridNode
@@ -31,20 +41,7 @@ from lazycim.viz.overlay import Overlay
 from lazycim.viz.scene import Point, Polyline, Scene, SymbolRef, Text
 from lazycim.viz.sld.ports import SIDE_VECTORS, BarPlan, plan_bar
 from lazycim.viz.sld.router import LinkRequest, route_links, route_to_point
-from lazycim.viz.style import Style, resolve_style
-from lazycim.viz.symbols import get_symbol
-from lazycim.viz.topology import (
-    _ATTACHMENT_COLOR,
-    _EDGE,
-    _FADED,
-    _Z_HALO,
-    _Z_NODE,
-    _Z_STUB,
-    _Z_SYMBOL,
-    CROWDED_NODES_PER_INCH,
-    LABEL_MODES,
-    _Builder,
-)
+from lazycim.viz.style import Style
 
 __all__ = ["build_sld_scene"]
 
@@ -83,40 +80,27 @@ def build_sld_scene(
         and not a bus diagram; for a layout with a node missing; for an unknown
         label mode.
     """
-    if labels not in LABEL_MODES:
-        raise ValueError(f"labels must be one of {LABEL_MODES}, got {labels!r}.")
     if graph.level not in _LEVELS:
         raise ValueError(
             f"A single-line diagram is drawn at bus level, not from a "
             f"{graph.level} graph; use level='topological_node'."
         )
-    resolved = resolve_style(style, grayscale)
-    get_symbol(resolved.symbol_set, "transformer")
-
-    chosen = tuple(overlays)
-    for item in chosen:
-        if not isinstance(item, Overlay):
-            raise TypeError(
-                f"{item!r} is not an overlay; build one with lazycim.viz.overlay."
-            )
-
-    missing = layout.missing(graph.nodes)
-    if missing:
-        raise ValueError(
-            f"The layout has no position for {len(missing)} node(s): "
-            + ", ".join(missing[:5])
-            + ("..." if len(missing) > 5 else "")
-        )
-
-    if attachments is None:
-        attachments = len(graph.nodes) / resolved.width_in <= CROWDED_NODES_PER_INCH
+    resolved, chosen, attachments = prepare(
+        graph,
+        layout,
+        style=style,
+        grayscale=grayscale,
+        overlays=overlays,
+        labels=labels,
+        attachments=attachments,
+    )
 
     return _SldBuilder(
         graph, layout, resolved, chosen, labels, title, legend, attachments
     ).build()
 
 
-class _SldBuilder(_Builder):
+class _SldBuilder(SceneBuilder):
     """The topology builder, with bars, orthogonal links and stubs."""
 
     def __init__(self, *args, **kwargs) -> None:
@@ -232,7 +216,7 @@ class _SldBuilder(_Builder):
                 plan.extent,
                 color,
                 self.thickness * look.width_scale,
-                z=_Z_NODE,
+                z=Z_NODE,
                 id=node.id,
                 kind="bar",
             )
@@ -262,7 +246,7 @@ class _SldBuilder(_Builder):
                 color,
                 self.thickness * 2 + 3.0,
                 alpha=0.6,
-                z=_Z_HALO,
+                z=Z_HALO,
                 id=node_id,
                 kind="highlight",
             )
@@ -307,7 +291,7 @@ class _SldBuilder(_Builder):
         routes = route_links(requests, stub=stub, gap=gap)
 
         for branch in self.graph.branches.values():
-            alpha = 1.0 if branch.in_service else _FADED
+            alpha = 1.0 if branch.in_service else FADED
             if len(branch.nodes) > 2:
                 self._legs(branch, alpha)
                 continue
@@ -333,11 +317,11 @@ class _SldBuilder(_Builder):
                 junction,
                 size,
                 0.0,
-                _EDGE,
+                EDGE,
                 "#ffffff",
                 self.style.line_width * 0.8,
                 alpha,
-                _Z_SYMBOL,
+                Z_SYMBOL,
                 branch.id,
                 "branch_symbol",
             )
@@ -369,17 +353,17 @@ class _SldBuilder(_Builder):
         length = style.node_size * 1.6
         end = (port.point[0] + out[0] * length, port.point[1] + out[1] * length)
         centre = (end[0] + out[0] * size / 2, end[1] + out[1] * size / 2)
-        alpha = 1.0 if any(m.in_service for m in members) else _FADED
+        alpha = 1.0 if any(m.in_service for m in members) else FADED
         first = members[0]
 
         self.primitives.append(
             Polyline(
                 (port.point, end),
-                _ATTACHMENT_COLOR,
+                ATTACHMENT_COLOR,
                 style.line_width * 0.8,
                 None,
                 alpha,
-                _Z_STUB,
+                Z_STUB,
                 first.id,
                 "stub",
             )
@@ -391,11 +375,11 @@ class _SldBuilder(_Builder):
                 centre,
                 size,
                 math.degrees(math.atan2(out[1], out[0])) + 90.0,
-                _ATTACHMENT_COLOR,
+                ATTACHMENT_COLOR,
                 "#ffffff",
                 style.line_width * 0.8,
                 alpha,
-                _Z_SYMBOL,
+                Z_SYMBOL,
                 first.id,
                 "attachment",
             )
