@@ -12,11 +12,11 @@ tiles, no data fetched.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from lazycim.expressions import F
-from lazycim.lazy import CIMClass
+from lazycim.viz._read import ordered_points, table
+from lazycim.viz.geometry import centroid
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout.core import Layout, Point
 from lazycim.viz.layout.stations import spread_shared
@@ -61,19 +61,16 @@ def project(
 
 def _points_by_resource(repo: CIMRepository) -> dict[str, list[Point]]:
     """Longitude and latitude of each located resource, in sequence order."""
-    points = repo.query(CIMClass("PositionPoint", "PositionPoint")).to_dataframe(
-        location=F.Location, x=F.xPosition, y=F.yPosition, sequence=F.sequenceNumber
+    points = table(
+        repo,
+        "PositionPoint",
+        location=F.Location,
+        x=F.xPosition,
+        y=F.yPosition,
+        sequence=F.sequenceNumber,
     )
-    locations = repo.query(CIMClass("Location", "Location")).to_dataframe(
-        id=F._root, resources=F.PowerSystemResources
-    )
-
-    by_location: dict[str, list[tuple[int, Point]]] = defaultdict(list)
-    for row in points.to_dict("records"):
-        if row.get("x") is None or row.get("y") is None or not row.get("location"):
-            continue
-        order = int(row["sequence"]) if row.get("sequence") is not None else 0
-        by_location[row["location"]].append((order, (float(row["x"]), float(row["y"]))))
+    locations = table(repo, "Location", id=F._root, resources=F.PowerSystemResources)
+    by_location = ordered_points(points.to_dict("records"), "location")
 
     by_resource: dict[str, list[Point]] = {}
     for row in locations.to_dict("records"):
@@ -82,7 +79,7 @@ def _points_by_resource(repo: CIMRepository) -> dict[str, list[Point]]:
             if isinstance(row["resources"], list)
             else [row["resources"]]
         )
-        ordered = [p for _, p in sorted(by_location.get(row["id"], []))]
+        ordered = by_location.get(row["id"], [])
         for resource in resources:
             if isinstance(resource, str) and ordered:
                 by_resource[resource] = ordered
@@ -135,10 +132,7 @@ def geo_layout(
         points = located.get(station) if station else None
         if not points:
             return None
-        return (
-            sum(x for x, _ in points) / len(points),
-            sum(y for _, y in points) / len(points),
-        )
+        return centroid(points)
 
     anchors = {n: c for n in graph.nodes if (c := centre(n)) is not None}
     if not anchors:

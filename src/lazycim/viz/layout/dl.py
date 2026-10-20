@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from loguru import logger
 
 from lazycim.expressions import F
-from lazycim.lazy import CIMClass
+from lazycim.viz._read import ordered_points, scalar, table
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout.core import Layout, Point
 from lazycim.viz.layout.stations import spread_shared
@@ -50,38 +50,32 @@ class DiagramInfo:
 
 
 def _text(value: object) -> str | None:
-    if isinstance(value, list):
-        value = value[0] if value else None
-    return None if value is None or value != value else str(value)  # noqa: PLR0124
+    value = scalar(value)
+    return None if value is None else str(value)
 
 
 def _read(
     repo: CIMRepository,
 ) -> tuple[list[DiagramInfo], dict[str, dict[str, list[Point]]]]:
     """Every diagram, and for each the points of each object it draws."""
-    diagrams = repo.query(
-        CIMClass("Diagram", "Diagram"), polymorphic=False
-    ).to_dataframe(id=F._root, name=F.name, orientation=F.orientation)
+    diagrams = table(
+        repo, "Diagram", id=F._root, name=F.name, orientation=F.orientation
+    )
     if diagrams.empty:
         return [], {}
 
-    objects = repo.query(
-        CIMClass("DiagramObject", "DiagramObject"), polymorphic=False
-    ).to_dataframe(id=F._root, diagram=F.Diagram, target=F.IdentifiedObject)
-    points = repo.query(
-        CIMClass("DiagramObjectPoint", "DiagramObjectPoint"), polymorphic=False
-    ).to_dataframe(
-        object=F.DiagramObject, x=F.xPosition, y=F.yPosition, sequence=F.sequenceNumber
+    objects = table(
+        repo, "DiagramObject", id=F._root, diagram=F.Diagram, target=F.IdentifiedObject
     )
-
-    ordered: dict[str, list[tuple[int, Point]]] = defaultdict(list)
-    for row in points.to_dict("records"):
-        owner = _text(row.get("object"))
-        if owner is None or row.get("x") is None or row.get("y") is None:
-            continue
-        order = _text(row.get("sequence"))
-        sequence = int(float(order)) if order is not None else 0
-        ordered[owner].append((sequence, (float(row["x"]), float(row["y"]))))
+    points = table(
+        repo,
+        "DiagramObjectPoint",
+        object=F.DiagramObject,
+        x=F.xPosition,
+        y=F.yPosition,
+        sequence=F.sequenceNumber,
+    )
+    ordered = ordered_points(points.to_dict("records"), "object")
 
     drawn: dict[str, dict[str, list[Point]]] = defaultdict(dict)
     counts: dict[str, int] = defaultdict(int)
@@ -91,7 +85,7 @@ def _read(
             continue
         counts[diagram] += 1
         if target is not None:
-            drawn[diagram][target] = [p for _, p in sorted(ordered.get(row["id"], []))]
+            drawn[diagram][target] = ordered.get(row["id"], [])
 
     infos = [
         DiagramInfo(

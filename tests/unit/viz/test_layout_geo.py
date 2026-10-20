@@ -124,3 +124,23 @@ def test_a_mercator_layout_differs_from_the_default(located_repository):
 
     assert plain.positions != mercator.positions
     assert set(plain.positions) == set(mercator.positions)
+
+
+def test_a_position_point_without_a_sequence_number_is_still_read(make_store):
+    """sequenceNumber is optional in CIM; a substation's lone point needs no order."""
+    from rdflib import URIRef
+
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import CIM, MINI, mini_grid_graph
+
+    full = mini_grid_graph(locations=True)
+    stripped = mini_grid_graph(locations=True)
+    stripped.remove(
+        (URIRef(f"{MINI}PT-S1-1"), URIRef(f"{CIM}PositionPoint.sequenceNumber"), None)
+    )
+    with_order = CIMRepository(make_store(full))
+    without = CIMRepository(make_store(stripped))
+    graph = GridGraph.from_repository(with_order, level="substation")
+
+    assert geo_layout(without, graph)["S1"] == geo_layout(with_order, graph)["S1"]
