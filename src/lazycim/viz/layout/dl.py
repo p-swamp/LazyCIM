@@ -79,7 +79,8 @@ def _read(
         owner = _text(row.get("object"))
         if owner is None or row.get("x") is None or row.get("y") is None:
             continue
-        sequence = int(row["sequence"]) if row.get("sequence") is not None else 0
+        order = _text(row.get("sequence"))
+        sequence = int(float(order)) if order is not None else 0
         ordered[owner].append((sequence, (float(row["x"]), float(row["y"]))))
 
     drawn: dict[str, dict[str, list[Point]]] = defaultdict(dict)

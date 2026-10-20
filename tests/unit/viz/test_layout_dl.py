@@ -76,6 +76,33 @@ def test_text_on_a_diagram_does_not_move_what_it_labels(make_store):
     )
 
 
+def test_a_point_without_a_sequence_number_is_still_read(make_store):
+    """sequenceNumber is optional in CIM; a lone point needs no order."""
+    from rdflib import URIRef
+
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import CIM, MINI, mini_grid_graph
+
+    full = mini_grid_graph(diagrams=True)
+    stripped = mini_grid_graph(diagrams=True)
+    stripped.remove(
+        (
+            URIRef(f"{MINI}DOP-OVERVIEW-S1-1"),
+            URIRef(f"{CIM}DiagramObjectPoint.sequenceNumber"),
+            None,
+        )
+    )
+    with_order = CIMRepository(make_store(full))
+    without = CIMRepository(make_store(stripped))
+    graph = GridGraph.from_repository(with_order, level="substation")
+
+    assert (
+        dl_layout(without, graph, "Overview")["S1"]
+        == dl_layout(with_order, graph, "Overview")["S1"]
+    )
+
+
 def test_a_model_without_diagrams_lists_none(mini_repository):
     assert list_diagrams(mini_repository) == []
 
