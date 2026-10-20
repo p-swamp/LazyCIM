@@ -233,6 +233,34 @@ def test_an_unknown_class_with_no_matching_ancestor_is_left_out():
     assert "MYS" not in graph.attachments
 
 
+def test_equipment_keeps_its_own_class_when_its_parent_class_is_also_used():
+    """A query for EnergyConsumer also finds ConformLoads; each keeps its class."""
+    from rdflib import Literal, URIRef
+
+    from ...fixtures.graphs import CIM, MINI, RDF_TYPE
+
+    graph = mini_grid_graph(ontology=True)
+    consumer = URIRef(f"{MINI}EC2")
+    terminal = URIRef(f"{MINI}EC2.T1")
+    for triple in (
+        (consumer, URIRef(RDF_TYPE), URIRef(f"{CIM}EnergyConsumer")),
+        (consumer, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal("EC2")),
+        (terminal, URIRef(RDF_TYPE), URIRef(f"{CIM}Terminal")),
+        (terminal, URIRef(f"{CIM}IdentifiedObject.mRID"), Literal("EC2.T1")),
+        (terminal, URIRef(f"{CIM}Terminal.ConductingEquipment"), consumer),
+        (terminal, URIRef(f"{CIM}Terminal.ConnectivityNode"), URIRef(f"{MINI}CN2")),
+        (terminal, URIRef(f"{CIM}Terminal.TopologicalNode"), URIRef(f"{MINI}TN2")),
+    ):
+        graph.add(triple)
+    repo = CIMRepository(RecordingRDFStore(graph), default_namespace=CIM)
+
+    drawn = GridGraph.from_repository(repo)
+
+    assert drawn.attachments["LD4"].class_name == "ConformLoad"
+    assert drawn.attachments["EC2"].class_name == "EnergyConsumer"
+    assert len(drawn.attachments) == 4
+
+
 def test_without_an_ontology_unlisted_classes_are_left_out():
     """A repository loaded without RDFS still draws everything the table covers."""
     graph = extract()

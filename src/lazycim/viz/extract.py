@@ -6,8 +6,9 @@ and not on how many objects there are. A Svedala-sized model costs the same as
 a toy.
 
 The equipment classes to read are discovered from the terminals rather than
-enumerated from the ontology: a root query matches the exact ``rdf:type`` only,
-so each concrete class needs its own projection, and only the classes the model
+enumerated from the ontology. Each is read with ``polymorphic=False``, so a
+projection matches its exact ``rdf:type`` only -- a parent class read later would
+otherwise claim its subclasses' objects -- and only the classes the model
 actually uses are worth one. A class is classified from a table of well-known
 CIM names; one the table does not know is placed through its ``rdfs:subClassOf``
 chain, so a profile extension that subclasses ``Switch`` still draws as a switch.
@@ -114,7 +115,9 @@ def _project(
     repo: CIMRepository, class_name: str, namespace: str | None, **columns: Any
 ) -> pd.DataFrame:
     """One bulk projection, with every requested column present even if empty."""
-    query = repo.query(CIMClass(class_name, class_name), namespace=namespace)
+    query = repo.query(
+        CIMClass(class_name, class_name), namespace=namespace, polymorphic=False
+    )
     return query.to_dataframe(**columns).reindex(columns=list(columns))
 
 
@@ -156,7 +159,7 @@ def _resolve_level(repo: CIMRepository, level: str) -> str:
         ("topological_node", "TopologicalNode"),
         ("connectivity_node", "ConnectivityNode"),
     ):
-        if repo.query(CIMClass(class_name, class_name)).exists():
+        if repo.query(CIMClass(class_name, class_name), polymorphic=False).exists():
             return candidate
     return "substation"
 
