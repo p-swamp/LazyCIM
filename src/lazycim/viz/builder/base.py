@@ -295,6 +295,44 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         """Keep labels off a square of the given side, centred on a point."""
         self.obstacles.append(square(centre, size))
 
+    def _symbol(
+        self,
+        name: str,
+        at: Point,
+        size: float,
+        *,
+        rotation: float = 0.0,
+        color: str = EDGE,
+        fill: str | None = "#ffffff",
+        width: float = 0.8,
+        alpha: float = 1.0,
+        z: float = Z_SYMBOL,
+        id: str | None = None,
+        kind: str,
+        reserve: bool = True,
+    ) -> None:
+        """Place a symbol; ``width`` is its stroke as a share of the style's line width.
+
+        Unless told otherwise, labels are then kept off it.
+        """
+        self.primitives.append(
+            SymbolRef(
+                name,
+                at,
+                size,
+                rotation,
+                color,
+                fill,
+                self.style.line_width * width,
+                alpha,
+                z,
+                id,
+                kind,
+            )
+        )
+        if reserve:
+            self._reserve(at, size)
+
     # ------------------------------------------------------
     # Nodes
     # ------------------------------------------------------
@@ -418,22 +456,15 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         size = min(self.style.node_size * 1.8, 0.55 * length)
         if size < 0.6 * self.style.node_size:
             return
-        self.primitives.append(
-            SymbolRef(
-                name,
-                middle,
-                size,
-                angle,
-                EDGE,
-                "#ffffff",
-                self.style.line_width * 0.8,
-                alpha,
-                Z_SYMBOL,
-                branch.id,
-                "branch_symbol",
-            )
+        self._symbol(
+            name,
+            middle,
+            size,
+            rotation=angle,
+            alpha=alpha,
+            id=branch.id,
+            kind="branch_symbol",
         )
-        self._reserve(middle, size)
 
     def _star(self, branch: GridBranch, alpha: float) -> None:
         """A transformer with three or more windings, meeting at a junction."""
@@ -448,23 +479,20 @@ class SceneBuilder(OverlayLayer, LegendLayer):
             self.segments.append((leg[0], leg[1]))
             kv = self.graph.nodes[node_id].nominal_kv
             self.primitives.append(self._line(branch, leg, kv, alpha))
-        size = self.style.node_size * 1.8
-        self.primitives.append(
-            SymbolRef(
-                "transformer",
-                junction,
-                size,
-                0.0,
-                EDGE,
-                "#ffffff",
-                self.style.line_width * 0.8,
-                alpha,
-                Z_SYMBOL,
-                branch.id,
-                "branch_symbol",
-            )
+        self._junction_symbol(branch, junction, alpha)
+
+    def _junction_symbol(
+        self, branch: GridBranch, junction: Point, alpha: float
+    ) -> None:
+        """The transformer symbol where the legs of a three-winding transformer meet."""
+        self._symbol(
+            "transformer",
+            junction,
+            self.style.node_size * 1.8,
+            alpha=alpha,
+            id=branch.id,
+            kind="branch_symbol",
         )
-        self._reserve(junction, size)
 
     # ------------------------------------------------------
     # Attachments
@@ -551,13 +579,31 @@ class SceneBuilder(OverlayLayer, LegendLayer):
             origin[0] + direction[0] * style.node_size / 2,
             origin[1] + direction[1] * style.node_size / 2,
         )
+        count_at = (
+            centre[0] + direction[0] * (size / 2 + 4),
+            centre[1] + direction[1] * (size / 2 + 4),
+        )
+        self._hang(
+            (start, lead), centre, size, math.degrees(angle) + 90.0, members, count_at
+        )
+
+    def _hang(
+        self,
+        stub: tuple[Point, Point],
+        centre: Point,
+        size: float,
+        rotation: float,
+        members: list[Attachment],
+        count_at: Point,
+    ) -> None:
+        """An attachment's stub and symbol, and how many there are if more than one."""
         alpha = 1.0 if any(m.in_service for m in members) else FADED
         first = members[0]
         self.primitives.append(
             Polyline(
-                (start, lead),
+                stub,
                 ATTACHMENT_COLOR,
-                style.line_width * 0.8,
+                self.style.line_width * 0.8,
                 None,
                 alpha,
                 Z_STUB,
@@ -565,32 +611,22 @@ class SceneBuilder(OverlayLayer, LegendLayer):
                 "stub",
             )
         )
-        self.segments.append((start, lead))
-        self.primitives.append(
-            SymbolRef(
-                self._attachment_symbol(first.kind),
-                centre,
-                size,
-                math.degrees(angle) + 90.0,
-                ATTACHMENT_COLOR,
-                "#ffffff",
-                style.line_width * 0.8,
-                alpha,
-                Z_SYMBOL,
-                first.id,
-                "attachment",
-            )
+        self.segments.append(stub)
+        self._symbol(
+            self._attachment_symbol(first.kind),
+            centre,
+            size,
+            rotation=rotation,
+            color=ATTACHMENT_COLOR,
+            alpha=alpha,
+            id=first.id,
+            kind="attachment",
         )
-        self._reserve(centre, size)
-
         if len(members) > 1:
             text = Text(
-                (
-                    centre[0] + direction[0] * (size / 2 + 4),
-                    centre[1] + direction[1] * (size / 2 + 4),
-                ),
+                count_at,
                 f"×{len(members)}",  # noqa: RUF001 - a multiplication sign, on purpose
-                style.font_size * 0.8,
+                self.style.font_size * 0.8,
                 halo=False,
                 id=first.id,
                 kind="count",
@@ -736,17 +772,15 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         if callout.arrow:
             size = self.style.node_size * 1.2
             angle = math.degrees(math.atan2(target[1] - start[1], target[0] - start[0]))
-            self.primitives.append(
-                SymbolRef(
-                    "arrow",
-                    target,
-                    size,
-                    angle,
-                    "#444444",
-                    "#444444",
-                    self.style.line_width * 0.6,
-                    z=Z_SYMBOL,
-                    id=box.id,
-                    kind="callout_arrow",
-                )
+            self._symbol(
+                "arrow",
+                target,
+                size,
+                rotation=angle,
+                color="#444444",
+                fill="#444444",
+                width=0.6,
+                id=box.id,
+                kind="callout_arrow",
+                reserve=False,
             )

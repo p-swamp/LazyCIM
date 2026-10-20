@@ -18,7 +18,7 @@ from lazycim.viz.builder.ink import (
     Z_SYMBOL,
 )
 from lazycim.viz.geometry import along, centroid, hull_around, square
-from lazycim.viz.scene import Marker, Point, Polyline, Region, SymbolRef, Text
+from lazycim.viz.scene import Marker, Point, Polyline, Region, Text
 from lazycim.viz.style import OKABE_ITO
 
 
@@ -63,22 +63,17 @@ class OverlayLayer:
             fraction = 0.5 if branch.kind in ("line", "series_compensator") else 0.28
             point, angle, _ = along(path, fraction)
             alpha = 1.0 if branch.in_service else FADED
-            self.primitives.append(
-                SymbolRef(
-                    "arrow",
-                    point,
-                    size,
-                    angle if flow > 0 else angle + 180.0,
-                    EDGE,
-                    EDGE,
-                    self.style.line_width * 0.6,
-                    alpha,
-                    Z_SYMBOL,
-                    branch_id,
-                    "flow_arrow",
-                )
+            self._symbol(
+                "arrow",
+                point,
+                size,
+                rotation=angle if flow > 0 else angle + 180.0,
+                fill=EDGE,
+                width=0.6,
+                alpha=alpha,
+                id=branch_id,
+                kind="flow_arrow",
             )
-            self._reserve(point, size)
 
     def _highlights(self) -> None:
         default = "#8c8c8c" if self.style.grayscale else OKABE_ITO["yellow"]
@@ -134,21 +129,17 @@ class OverlayLayer:
             if point is None:
                 continue
             size = self.style.node_size * 2.6
-            self.primitives.append(
-                SymbolRef(
-                    mark.kind,
-                    point,
-                    size,
-                    0.0,
-                    color,
-                    None,
-                    self.style.line_width * 1.2,
-                    z=Z_MARK,
-                    id=mark.id,
-                    kind="mark",
-                )
+            self._symbol(
+                mark.kind,
+                point,
+                size,
+                color=color,
+                fill=None,
+                width=1.2,
+                z=Z_MARK,
+                id=mark.id,
+                kind="mark",
             )
-            self._reserve(point, size)
 
     def _node_extent(self, node_id: str) -> tuple[float, float, float, float]:
         """The box a node covers on the page."""

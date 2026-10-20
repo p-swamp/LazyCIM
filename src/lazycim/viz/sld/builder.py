@@ -25,20 +25,16 @@ from loguru import logger
 
 from lazycim.viz.builder.base import SceneBuilder, prepare
 from lazycim.viz.builder.ink import (
-    ATTACHMENT_COLOR,
-    EDGE,
     FADED,
     Z_HALO,
     Z_NODE,
-    Z_STUB,
-    Z_SYMBOL,
 )
 from lazycim.viz.declutter import LabelRequest
 from lazycim.viz.geometry import box, centroid, overlaps
 from lazycim.viz.graph import Attachment, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import Overlay
-from lazycim.viz.scene import Point, Polyline, Scene, SymbolRef, Text
+from lazycim.viz.scene import Point, Polyline, Scene
 from lazycim.viz.sld.ports import SIDE_VECTORS, BarPlan, plan_bar
 from lazycim.viz.sld.router import LinkRequest, route_links, route_to_point
 from lazycim.viz.style import Style
@@ -310,23 +306,7 @@ class _SldBuilder(SceneBuilder):
             self.segments.extend(pairwise(leg))
             kv = self.graph.nodes[node_id].nominal_kv
             self.primitives.append(self._line(branch, leg, kv, alpha))
-        size = self.style.node_size * 1.8
-        self.primitives.append(
-            SymbolRef(
-                "transformer",
-                junction,
-                size,
-                0.0,
-                EDGE,
-                "#ffffff",
-                self.style.line_width * 0.8,
-                alpha,
-                Z_SYMBOL,
-                branch.id,
-                "branch_symbol",
-            )
-        )
-        self._reserve(junction, size)
+        self._junction_symbol(branch, junction, alpha)
 
     # ------------------------------------------------------
     # Attachments
@@ -344,59 +324,24 @@ class _SldBuilder(SceneBuilder):
             for kind in ("generator", "load", "shunt"):
                 members = by_node[node_id].get(kind)
                 if members:
-                    self._hang(plan.ports[f"att:{kind}"], members)
+                    self._hang_at(plan.ports[f"att:{kind}"], members)
 
-    def _hang(self, port, members: list[Attachment]) -> None:
+    def _hang_at(self, port, members: list[Attachment]) -> None:
         style = self.style
         out = SIDE_VECTORS[port.side]
         size = style.node_size * 1.9
         length = style.node_size * 1.6
         end = (port.point[0] + out[0] * length, port.point[1] + out[1] * length)
         centre = (end[0] + out[0] * size / 2, end[1] + out[1] * size / 2)
-        alpha = 1.0 if any(m.in_service for m in members) else FADED
-        first = members[0]
-
-        self.primitives.append(
-            Polyline(
-                (port.point, end),
-                ATTACHMENT_COLOR,
-                style.line_width * 0.8,
-                None,
-                alpha,
-                Z_STUB,
-                first.id,
-                "stub",
-            )
+        count_at = (
+            centre[0] + out[0] * (size / 2 + style.font_size * 0.5),
+            centre[1] + out[1] * (size / 2 + style.font_size * 0.5),
         )
-        self.segments.append((port.point, end))
-        self.primitives.append(
-            SymbolRef(
-                self._attachment_symbol(first.kind),
-                centre,
-                size,
-                math.degrees(math.atan2(out[1], out[0])) + 90.0,
-                ATTACHMENT_COLOR,
-                "#ffffff",
-                style.line_width * 0.8,
-                alpha,
-                Z_SYMBOL,
-                first.id,
-                "attachment",
-            )
+        self._hang(
+            (port.point, end),
+            centre,
+            size,
+            math.degrees(math.atan2(out[1], out[0])) + 90.0,
+            members,
+            count_at,
         )
-        self._reserve(centre, size)
-
-        if len(members) > 1:
-            text = Text(
-                (
-                    centre[0] + out[0] * (size / 2 + style.font_size * 0.5),
-                    centre[1] + out[1] * (size / 2 + style.font_size * 0.5),
-                ),
-                f"×{len(members)}",  # noqa: RUF001 - a multiplication sign, on purpose
-                style.font_size * 0.8,
-                halo=False,
-                id=first.id,
-                kind="count",
-            )
-            self.primitives.append(text)
-            self.obstacles.append(text.bbox())

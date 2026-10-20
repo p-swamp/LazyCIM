@@ -8,8 +8,8 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
-from lazycim.viz.builder.ink import BAR_HEIGHT, EDGE, SWATCH, Z_LINE, Z_NODE, Z_SYMBOL
-from lazycim.viz.scene import Colorbar, Marker, Polyline, SymbolRef, Text, text_extent
+from lazycim.viz.builder.ink import BAR_HEIGHT, EDGE, SWATCH, Z_LINE, Z_NODE
+from lazycim.viz.scene import Colorbar, Marker, Polyline, Text, text_extent
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,8 @@ class LegendItem:
     marker: str = "o"
     symbol: str = ""
     width: float = 1.0
+    #: An attachment's symbol, turned upright as it hangs below a node.
+    upright: bool = False
 
 
 class LegendLayer:
@@ -92,7 +94,12 @@ class LegendLayer:
         ):
             if kind in present:
                 items.append(
-                    LegendItem(label, "symbol", symbol=self._attachment_symbol(kind))
+                    LegendItem(
+                        label,
+                        "symbol",
+                        symbol=self._attachment_symbol(kind),
+                        upright=True,
+                    )
                 )
         return items
 
@@ -151,20 +158,13 @@ class LegendLayer:
             )
         else:
             size = style.legend_size * 1.5
-            self.primitives.append(
-                SymbolRef(
-                    item.symbol,
-                    (centre, y),
-                    size,
-                    90.0
-                    if item.symbol in ("load", "generator", "generator_ac", "shunt")
-                    else 0.0,
-                    EDGE,
-                    "#ffffff",
-                    style.line_width * 0.8,
-                    z=Z_SYMBOL,
-                    kind="legend",
-                )
+            self._symbol(
+                item.symbol,
+                (centre, y),
+                size,
+                rotation=90.0 if item.upright else 0.0,
+                kind="legend",
+                reserve=False,
             )
         self.primitives.append(
             Text(
