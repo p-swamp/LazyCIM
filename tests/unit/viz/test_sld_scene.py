@@ -60,12 +60,9 @@ def is_orthogonal(points):
 
 
 def small(graph_nodes, branches=(), attachments=()):
-    nodes = {
-        n: GridNode(n, n.upper(), "topological_node", kv)
-        for n, kv in graph_nodes.items()
-    }
+    nodes = {n: GridNode(n, n.upper(), "bus", kv) for n, kv in graph_nodes.items()}
     return GridGraph(
-        "topological_node",
+        "bus",
         nodes,
         {b.id: b for b in branches},
         {a.id: a for a in attachments},
@@ -478,8 +475,8 @@ def test_flow_arrows_sit_on_the_links(small_grid, layout):
 
 
 def test_a_connectivity_node_graph_is_refused():
-    node = GridNode("x", "X", "connectivity_node", 420.0)
-    graph = GridGraph("connectivity_node", {"x": node}, {}, {})
+    node = GridNode("x", "X", "node", 420.0)
+    graph = GridGraph("node", {"x": node}, {}, {})
 
     with pytest.raises(ValueError, match="bus level"):
         build(graph, Layout({"x": (0, 0)}))

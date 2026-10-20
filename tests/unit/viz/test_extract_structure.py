@@ -45,14 +45,14 @@ def bus(node_id, level, kv, vl, station, island=True):
 
 
 def test_the_topological_graph_field_by_field():
-    graph = extract("topological_node")
+    graph = extract("bus")
 
-    assert graph.level == "topological_node"
+    assert graph.level == "bus"
     assert graph.nodes == {
-        "TN1": bus("TN1", "topological_node", 400.0, "VL1", "S1"),
-        "TN2": bus("TN2", "topological_node", 400.0, "VL2", "S2"),
-        "TN3": bus("TN3", "topological_node", 400.0, "VL3", "S3"),
-        "TN4": bus("TN4", "topological_node", 132.0, "VL3b", "S3", island=False),
+        "TN1": bus("TN1", "bus", 400.0, "VL1", "S1"),
+        "TN2": bus("TN2", "bus", 400.0, "VL2", "S2"),
+        "TN3": bus("TN3", "bus", 400.0, "VL3", "S3"),
+        "TN4": bus("TN4", "bus", 132.0, "VL3b", "S3", island=False),
     }
     assert graph.branches == {
         "L12": GridBranch(
@@ -85,16 +85,16 @@ def test_the_topological_graph_field_by_field():
 
 
 def test_the_connectivity_graph_field_by_field():
-    graph = extract("connectivity_node")
+    graph = extract("node")
 
-    assert graph.level == "connectivity_node"
+    assert graph.level == "node"
     assert graph.nodes == {
-        "CN1a": bus("CN1a", "connectivity_node", 400.0, "VL1", "S1"),
-        "CN1b": bus("CN1b", "connectivity_node", 400.0, "VL1", "S1"),
-        "CN2": bus("CN2", "connectivity_node", 400.0, "VL2", "S2"),
-        "CN2x": bus("CN2x", "connectivity_node", 400.0, "VL2", "S2"),
-        "CN3": bus("CN3", "connectivity_node", 400.0, "VL3", "S3"),
-        "CN4": bus("CN4", "connectivity_node", 132.0, "VL3b", "S3", island=False),
+        "CN1a": bus("CN1a", "node", 400.0, "VL1", "S1"),
+        "CN1b": bus("CN1b", "node", 400.0, "VL1", "S1"),
+        "CN2": bus("CN2", "node", 400.0, "VL2", "S2"),
+        "CN2x": bus("CN2x", "node", 400.0, "VL2", "S2"),
+        "CN3": bus("CN3", "node", 400.0, "VL3", "S3"),
+        "CN4": bus("CN4", "node", 132.0, "VL3b", "S3", island=False),
     }
     assert graph.branches == {
         "L12": GridBranch(
@@ -201,7 +201,7 @@ def test_equipment_with_no_in_service_flag_is_in_service(make_store):
     repo = tiny_repository(make_store, two_nodes_and_a_breaker("false"))
     from lazycim.viz import GridGraph
 
-    graph = GridGraph.from_repository(repo, level="connectivity_node")
+    graph = GridGraph.from_repository(repo, level="node")
 
     assert graph.branches["SW"].in_service is True
 
@@ -211,7 +211,7 @@ def test_equipment_marked_out_of_service_is_out_of_service(make_store):
     repo = tiny_repository(make_store, rows)
     from lazycim.viz import GridGraph
 
-    graph = GridGraph.from_repository(repo, level="connectivity_node")
+    graph = GridGraph.from_repository(repo, level="node")
 
     assert graph.branches["SW"].in_service is False
 

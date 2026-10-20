@@ -32,20 +32,19 @@ from lazycim.lazy import CIMClass
 from lazycim.viz._read import number, scalar, table
 from lazycim.viz.graph import (
     ATTACHMENT_KINDS,
+    LEVEL_CLASSES,
     Attachment,
     Container,
     GridBranch,
     GridGraph,
     GridNode,
+    level_name,
 )
 
 if TYPE_CHECKING:
     from lazycim.repository import CIMRepository
 
-__all__ = ["KIND_BY_CLASS", "LEVELS", "classify", "extract_graph"]
-
-#: The node levels a graph can be extracted at.
-LEVELS: tuple[str, ...] = ("topological_node", "connectivity_node", "substation")
+__all__ = ["KIND_BY_CLASS", "classify", "extract_graph"]
 
 #: How well-known CIM classes are drawn. Abstract parents are listed too, so the
 #: same table answers for a subclass found through the ontology.
@@ -126,16 +125,12 @@ def _rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
     ]
 
 
-def _resolve_level(repo: CIMRepository, level: str) -> str:
-    if level != "auto":
-        if level not in LEVELS:
-            raise ValueError(f"Unknown level {level!r}; use 'auto' or one of {LEVELS}.")
-        return level
+def _resolve_level(repo: CIMRepository, level: Any) -> str:
+    if not (isinstance(level, str) and level == "auto"):
+        return level_name(level)
 
-    for candidate, class_name in (
-        ("topological_node", "TopologicalNode"),
-        ("connectivity_node", "ConnectivityNode"),
-    ):
+    for candidate in ("bus", "node"):
+        class_name = LEVEL_CLASSES[candidate]
         if repo.query(CIMClass(class_name, class_name), polymorphic=False).exists():
             return candidate
     return "substation"
@@ -217,7 +212,7 @@ class _Containers:
         return max(known) if known else None
 
 
-def extract_graph(repo: CIMRepository, level: str = "auto") -> GridGraph:
+def extract_graph(repo: CIMRepository, level: Any = "auto") -> GridGraph:
     """Extract the grid from a repository. See :meth:`GridGraph.from_repository`."""
     level = _resolve_level(repo, level)
     logger.debug("Extracting a {} graph", level)
@@ -409,7 +404,7 @@ class _NodeTable:
         self.topological: dict[str, dict[str, Any]] = {}
         self.connectivity: dict[str, dict[str, Any]] = {}
 
-        if level == "topological_node" or any(t["tn"] for t in terminals):
+        if level == "bus" or any(t["tn"] for t in terminals):
             frame = table(
                 repo,
                 "TopologicalNode",
@@ -425,7 +420,7 @@ class _NodeTable:
         if level != "substation":
             self.islands = _islands(repo)
 
-        needs_connectivity = level != "topological_node" or any(
+        needs_connectivity = level != "bus" or any(
             t["cn"] and not t["tn"] for t in terminals
         )
         if needs_connectivity:
@@ -450,9 +445,9 @@ class _NodeTable:
 
     def node_of(self, terminal: dict[str, Any]) -> str | None:
         """The node id a terminal sits on at this level, if it resolves."""
-        if self.level == "connectivity_node":
+        if self.level == "node":
             return terminal["cn"]
-        if self.level == "topological_node":
+        if self.level == "bus":
             if terminal["tn"]:
                 return terminal["tn"]
             row = self.connectivity.get(terminal["cn"])
@@ -471,9 +466,9 @@ class _NodeTable:
                 containers=self.containers.chain(node_id),
             )
 
-        row = (
-            self.topological if self.level == "topological_node" else self.connectivity
-        ).get(node_id, {})
+        row = (self.topological if self.level == "bus" else self.connectivity).get(
+            node_id, {}
+        )
         container_id = row.get("container")
         level = self.containers.voltage_levels.get(container_id)
         kv = (
@@ -481,7 +476,7 @@ class _NodeTable:
             or (number(level["kv"]) if level else None)
             or incident_kv
         )
-        topological_id = node_id if self.level == "topological_node" else row.get("tn")
+        topological_id = node_id if self.level == "bus" else row.get("tn")
         island = self.islands.get(topological_id)
         return GridNode(
             id=node_id,

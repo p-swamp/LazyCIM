@@ -220,8 +220,8 @@ def test_the_root_reaches_a_radial_layout(small_grid):
 
 def test_the_layout_method_reaches_a_given_layout_for_its_missing_islands(small_grid):
     islands = GridGraph(
-        "topological_node",
-        {n: GridNode(n, n, "topological_node", 100.0) for n in "abxy"},
+        "bus",
+        {n: GridNode(n, n, "bus", 100.0) for n in "abxy"},
         {
             "ab": GridBranch("ab", "ab", "line", "ACLineSegment", ("a", "b")),
             "xy": GridBranch("xy", "xy", "line", "ACLineSegment", ("x", "y")),
@@ -302,35 +302,35 @@ def test_an_object_with_only_an_mrid_is_identified_by_it(small_grid):
 
 
 def test_a_connection_can_pass_through_several_nodes():
-    nodes = {n: GridNode(n, n, "topological_node") for n in "abcd"}
+    nodes = {n: GridNode(n, n, "bus") for n in "abcd"}
     chain = {
         f"{x}{y}": GridBranch(f"{x}{y}", "", "line", "ACLineSegment", (x, y))
         for x, y in ("ab", "bc", "cd")
     }
-    graph = GridGraph("topological_node", nodes, chain, {})
+    graph = GridGraph("bus", nodes, chain, {})
 
     assert select.from_objects("a", "d").nodes(graph) == {"a", "b", "c", "d"}
 
 
 def test_three_pieces_two_joinable_and_one_stranded():
-    nodes = {n: GridNode(n, n, "topological_node") for n in "abcxyz"}
+    nodes = {n: GridNode(n, n, "bus") for n in "abcxyz"}
     branches = {
         "ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b")),
         "bc": GridBranch("bc", "", "line", "ACLineSegment", ("b", "c")),
         "xy": GridBranch("xy", "", "line", "ACLineSegment", ("x", "y")),
     }
-    graph = GridGraph("topological_node", nodes, branches, {})
+    graph = GridGraph("bus", nodes, branches, {})
 
     assert select.from_objects("a", "c", "z").nodes(graph) == {"a", "b", "c", "z"}
 
 
 def test_a_cycle_does_not_send_the_search_round_in_circles():
-    nodes = {n: GridNode(n, n, "topological_node") for n in "abcd"}
+    nodes = {n: GridNode(n, n, "bus") for n in "abcd"}
     ring = {
         f"{x}{y}": GridBranch(f"{x}{y}", "", "line", "ACLineSegment", (x, y))
         for x, y in ("ab", "bc", "cd", "da")
     }
-    graph = GridGraph("topological_node", nodes, ring, {})
+    graph = GridGraph("bus", nodes, ring, {})
 
     assert select.from_objects("a", "c").nodes(graph) in (
         {"a", "b", "c"},
@@ -345,12 +345,12 @@ def test_a_cycle_does_not_send_the_search_round_in_circles():
 
 def test_selecting_keeps_the_level_and_the_attributes_networkx_sees(small_grid):
     sub = small_grid.subgraph({"A", "B", "C"})
-    assert sub.level == "topological_node"
-    assert small_grid.without_switches().level == "topological_node"
+    assert sub.level == "bus"
+    assert small_grid.without_switches().level == "bus"
 
     nx_graph = small_grid.to_networkx()
 
-    assert nx_graph.nodes["A"]["level"] == "topological_node"
+    assert nx_graph.nodes["A"]["level"] == "bus"
     edge = nx_graph.edges["B", "F", "BF"]
     assert (edge["kind"], edge["kv"], edge["closed"], edge["name"]) == (
         "switch",
@@ -366,8 +366,8 @@ def test_a_star_keeps_its_attributes_and_edge_keys():
         "T", "Tname", "transformer", "PowerTransformer", ("A", "B", "C"), 420.0
     )
     graph = GridGraph(
-        "topological_node",
-        {n: GridNode(n, n, "topological_node", 100.0) for n in "ABC"},
+        "bus",
+        {n: GridNode(n, n, "bus", 100.0) for n in "ABC"},
         {"T": winding},
         {},
     )
@@ -387,7 +387,7 @@ def test_a_star_keeps_its_attributes_and_edge_keys():
 
 
 def test_dropped_attachments_are_lifted_from_the_nearer_kept_node():
-    nodes = {n: GridNode(n, n, "topological_node") for n in "abcd"}
+    nodes = {n: GridNode(n, n, "bus") for n in "abcd"}
     branches = {
         f"{x}{y}": GridBranch(f"{x}{y}", "", "line", "ACLineSegment", (x, y))
         for x, y in ("ab", "bc", "cd")
@@ -395,7 +395,7 @@ def test_dropped_attachments_are_lifted_from_the_nearer_kept_node():
     from lazycim.viz.graph import Attachment
 
     load = Attachment("l", "l", "load", "ConformLoad", "c")
-    graph = GridGraph("topological_node", nodes, branches, {"l": load})
+    graph = GridGraph("bus", nodes, branches, {"l": load})
 
     kept = graph.subgraph({"a", "d"}, lift_attachments=True)
 

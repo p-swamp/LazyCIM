@@ -39,9 +39,10 @@ from lazycim.viz.sld.ports import SIDE_VECTORS, BarPlan, plan_bar
 from lazycim.viz.sld.router import LinkRequest, route_links, route_to_point
 from lazycim.viz.style import Style
 
-__all__ = ["build_sld_scene"]
+__all__ = ["SLD_LEVELS", "build_sld_scene"]
 
-_LEVELS = ("topological_node", "substation")
+#: The levels a single-line diagram is drawn at: a bar per bus or per substation.
+SLD_LEVELS: tuple[str, ...] = ("bus", "substation")
 
 
 def build_sld_scene(
@@ -73,14 +74,14 @@ def build_sld_scene(
     Raises
     ------
     ValueError
-        For a connectivity-node graph, which needs the substation detail view
-        and not a bus diagram; for a layout with a node missing; for an unknown
-        label mode.
+        For a graph of connectivity nodes: a one-line diagram has one bar per
+        bus, not the breakers and disconnectors between them. Also for a
+        layout with a node missing, or an unknown label mode.
     """
-    if graph.level not in _LEVELS:
+    if graph.level not in SLD_LEVELS:
         raise ValueError(
             f"A single-line diagram is drawn at bus level, not from a "
-            f"{graph.level} graph; use level='topological_node'."
+            f"{graph.level!r} graph; use level='bus' or 'substation'."
         )
     resolved, chosen, attachments = prepare(
         graph,

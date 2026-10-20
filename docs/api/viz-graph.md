@@ -16,4 +16,3 @@ The grid as plain data: what every drawing starts from.
         - extract_graph
         - classify
         - KIND_BY_CLASS
-        - LEVELS

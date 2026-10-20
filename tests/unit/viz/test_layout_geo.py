@@ -71,7 +71,7 @@ def test_the_scale_is_the_same_in_both_directions(located_repository):
 
 
 def test_nodes_in_one_substation_are_spread_around_it(located_repository):
-    graph = GridGraph.from_repository(located_repository, level="topological_node")
+    graph = GridGraph.from_repository(located_repository, level="bus")
 
     layout = geo_layout(located_repository, graph)
 

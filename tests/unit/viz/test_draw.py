@@ -22,7 +22,7 @@ def test_a_repository_is_drawn_end_to_end(mini_repository):
 
     assert isinstance(figure, Figure)
     assert len(figure.scene.of_kind("node")) == 4
-    assert figure.graph.level == "topological_node"
+    assert figure.graph.level == "bus"
 
 
 def test_a_ready_graph_can_be_drawn_without_a_repository(small_grid):
@@ -205,13 +205,13 @@ def test_switches_can_be_shown(small_grid):
 
 
 def test_switches_are_shown_by_default_at_the_connectivity_level(mini_repository):
-    figure = draw_topology(mini_repository, level="connectivity_node")
+    figure = draw_topology(mini_repository, level="node")
 
     assert "BRK1" in figure.graph.branches
 
 
 def test_switches_can_be_hidden_at_the_connectivity_level(mini_repository):
-    figure = draw_topology(mini_repository, level="connectivity_node", switches=False)
+    figure = draw_topology(mini_repository, level="node", switches=False)
 
     assert "BRK1" not in figure.graph.branches
     assert "DIS2" not in figure.graph.branches
@@ -328,9 +328,7 @@ def test_a_diagram_layout_follows_the_models_own_drawing(diagram_repository):
 
 
 def test_the_diagram_is_chosen_automatically(diagram_repository):
-    figure = draw_topology(
-        diagram_repository, layout_method="diagram", level="connectivity_node"
-    )
+    figure = draw_topology(diagram_repository, layout_method="diagram", level="node")
 
     assert figure.layout["CN1b"] == (20.0, -10.0)
     assert set(figure.layout.positions) == set(figure.graph.nodes)  # rest filled in

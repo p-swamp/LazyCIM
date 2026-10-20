@@ -40,10 +40,10 @@ def test_containers_accept_repository_objects():
     inside = GridNode(
         "n1",
         "n1",
-        "topological_node",
+        "bus",
         containers=(Container("Substation", "SUB-NORTH", "NORTH"),),
     )
-    graph = GridGraph("topological_node", {"n1": inside}, {}, {})
+    graph = GridGraph("bus", {"n1": inside}, {}, {})
 
     assert select.containers(north).nodes(graph) == {"n1"}
 
@@ -54,12 +54,12 @@ def test_containers_accept_a_query_and_take_every_result():
         key: GridNode(
             key,
             key,
-            "topological_node",
+            "bus",
             containers=(Container("Substation", f"SUB-{key}", key),),
         )
         for key in ("NORTH", "SOUTH", "EAST")
     }
-    graph = GridGraph("topological_node", nodes, {}, {})
+    graph = GridGraph("bus", nodes, {}, {})
 
     assert select.containers(repo.query(L.Substations)).nodes(graph) == {
         "NORTH",
@@ -125,9 +125,7 @@ def test_a_maximum_voltage_keeps_the_lower_nodes(small_grid):
 
 
 def test_nodes_of_unknown_voltage_are_not_selected():
-    graph = GridGraph(
-        "topological_node", {"x": GridNode("x", "x", "topological_node")}, {}, {}
-    )
+    graph = GridGraph("bus", {"x": GridNode("x", "x", "bus")}, {}, {})
 
     assert select.voltage(min_kv=1).nodes(graph) == set()
 
@@ -174,21 +172,21 @@ def test_three_scattered_objects_end_up_in_one_piece(small_grid):
 
 
 def test_an_object_in_another_island_is_kept_but_not_joined():
-    nodes = {n: GridNode(n, n, "topological_node") for n in "ABCD"}
+    nodes = {n: GridNode(n, n, "bus") for n in "ABCD"}
     branches = {
         "AB": GridBranch("AB", "AB", "line", "ACLineSegment", ("A", "B")),
         "CD": GridBranch("CD", "CD", "line", "ACLineSegment", ("C", "D")),
     }
-    graph = GridGraph("topological_node", nodes, branches, {})
+    graph = GridGraph("bus", nodes, branches, {})
 
     assert select.from_objects("A", "C").nodes(graph) == {"A", "C"}
 
 
 def test_from_query_joins_what_a_query_matches():
     repo = load_toy()
-    nodes = {n: GridNode(n, n, "topological_node") for n in ("LINE-1", "LINE-3", "mid")}
+    nodes = {n: GridNode(n, n, "bus") for n in ("LINE-1", "LINE-3", "mid")}
     graph = GridGraph(
-        "topological_node",
+        "bus",
         nodes,
         {
             "x": GridBranch("x", "x", "line", "ACLineSegment", ("LINE-1", "mid")),
@@ -253,9 +251,9 @@ def test_an_island_selects_its_buses():
 
     island = (Container("TopologicalIsland", "ISL", "Main"),)
     nodes = {
-        "a": GridNode("a", "a", "topological_node", containers=island),
-        "b": GridNode("b", "b", "topological_node"),
+        "a": GridNode("a", "a", "bus", containers=island),
+        "b": GridNode("b", "b", "bus"),
     }
-    graph = GridGraph("topological_node", nodes, {}, {})
+    graph = GridGraph("bus", nodes, {}, {})
 
     assert select.containers("ISL").nodes(graph) == {"a"}

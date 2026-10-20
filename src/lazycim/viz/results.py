@@ -66,7 +66,7 @@ def _node_results(
     if not solved:
         raise ValueError("The model has no SvVoltage results.")
 
-    if graph.level == "topological_node":
+    if graph.level == "bus":
         return {n: solved[n] for n in graph.nodes if n in solved}
 
     nodes = table(repo, "ConnectivityNode", id=F._root, tn=F.TopologicalNode)

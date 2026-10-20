@@ -149,7 +149,7 @@ def test_an_unknown_diagram_lists_the_known_ones(diagram_repository):
 
 
 def test_a_node_drawn_as_a_busbar_sits_at_its_middle(diagram_repository):
-    graph = GridGraph.from_repository(diagram_repository, level="connectivity_node")
+    graph = GridGraph.from_repository(diagram_repository, level="node")
 
     layout = dl_layout(diagram_repository, graph, "Station 1")
 
@@ -158,7 +158,7 @@ def test_a_node_drawn_as_a_busbar_sits_at_its_middle(diagram_repository):
 
 
 def test_nodes_the_diagram_does_not_show_are_left_out(diagram_repository):
-    graph = GridGraph.from_repository(diagram_repository, level="connectivity_node")
+    graph = GridGraph.from_repository(diagram_repository, level="node")
 
     layout = dl_layout(diagram_repository, graph, "Station 1")
 
@@ -166,7 +166,7 @@ def test_nodes_the_diagram_does_not_show_are_left_out(diagram_repository):
 
 
 def test_a_line_keeps_the_bends_the_diagram_gives_it(diagram_repository):
-    for level in ("substation", "topological_node"):
+    for level in ("substation", "bus"):
         graph = GridGraph.from_repository(diagram_repository, level=level)
 
         layout = dl_layout(diagram_repository, graph, "Overview")
@@ -181,7 +181,7 @@ def test_a_line_keeps_the_bends_the_diagram_gives_it(diagram_repository):
 
 def test_the_diagram_that_shows_most_of_the_graph_is_chosen(diagram_repository):
     stations = GridGraph.from_repository(diagram_repository, level="substation")
-    nodes = GridGraph.from_repository(diagram_repository, level="connectivity_node")
+    nodes = GridGraph.from_repository(diagram_repository, level="node")
 
     assert set(dl_layout(diagram_repository, stations).positions) == {"S1", "S2", "S3"}
     assert set(dl_layout(diagram_repository, nodes).positions) == {"CN1a", "CN1b"}
@@ -216,8 +216,8 @@ def test_the_diagram_that_shows_the_substations_is_chosen_for_buses(diagram_repo
 
 
 def test_a_graph_no_diagram_shows_gets_an_empty_layout(diagram_repository):
-    nodes = {"x": GridNode("x", "x", "topological_node")}
-    graph = GridGraph("topological_node", nodes, {}, {})
+    nodes = {"x": GridNode("x", "x", "bus")}
+    graph = GridGraph("bus", nodes, {}, {})
 
     assert len(dl_layout(diagram_repository, graph)) == 0
 
@@ -234,7 +234,7 @@ def test_a_model_without_diagrams_gives_an_empty_layout(mini_repository):
 
 
 def test_a_node_drawn_as_a_line_keeps_its_orientation_and_length(diagram_repository):
-    graph = GridGraph.from_repository(diagram_repository, level="connectivity_node")
+    graph = GridGraph.from_repository(diagram_repository, level="node")
 
     layout = dl_layout(diagram_repository, graph, "Station 1")
 

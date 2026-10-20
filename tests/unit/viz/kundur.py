@@ -41,8 +41,7 @@ LINKS = [
 
 def kundur_graph() -> GridGraph:
     nodes = {
-        str(b): GridNode(str(b), str(b), "topological_node", float(kv))
-        for b, kv in VOLTAGES.items()
+        str(b): GridNode(str(b), str(b), "bus", float(kv)) for b, kv in VOLTAGES.items()
     }
     branches = {
         key: GridBranch(key, key, kind, "ACLineSegment", (str(a), str(b)), 230.0)
@@ -58,7 +57,7 @@ def kundur_graph() -> GridGraph:
         "C7": Attachment("C7", "C7", "shunt", "LinearShuntCompensator", "7"),
         "C9": Attachment("C9", "C9", "shunt", "LinearShuntCompensator", "9"),
     }
-    return GridGraph("topological_node", nodes, branches, attachments)
+    return GridGraph("bus", nodes, branches, attachments)
 
 
 def kundur_layout() -> Layout:

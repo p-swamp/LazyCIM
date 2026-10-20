@@ -19,7 +19,7 @@ def topology(nordic44_repository) -> GridGraph:
 
 
 def test_the_default_level_is_the_topological_node(topology):
-    assert topology.level == "topological_node"
+    assert topology.level == "bus"
     assert len(topology.nodes) == 60
 
 
@@ -181,7 +181,7 @@ def test_a_substation_diagram_gives_the_bus_bars_their_lengths(nordic44_reposito
     from lazycim.viz.layout.dl import dl_layout
 
     repo, _ = nordic44_repository
-    graph = GridGraph.from_repository(repo, level="connectivity_node")
+    graph = GridGraph.from_repository(repo, level="node")
 
     layout = dl_layout(repo, graph, "Arendal Substation")
 

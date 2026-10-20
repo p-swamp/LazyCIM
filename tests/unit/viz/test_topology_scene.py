@@ -93,9 +93,7 @@ def test_a_layout_with_missing_nodes_is_refused(small_grid):
 def test_a_single_node_can_be_drawn():
     from lazycim.viz.graph import GridGraph, GridNode
 
-    graph = GridGraph(
-        "topological_node", {"x": GridNode("x", "X", "topological_node", 420)}, {}, {}
-    )
+    graph = GridGraph("bus", {"x": GridNode("x", "X", "bus", 420)}, {}, {})
 
     scene = build(graph, Layout({"x": (5, 5)}))
 
@@ -207,9 +205,9 @@ def test_an_open_switch_has_the_open_symbol_and_a_closed_one_the_closed(
 def test_a_closed_switch_is_drawn_closed():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ab"}
     switch = GridBranch("s", "s", "switch", "Breaker", ("a", "b"), 100.0, closed=True)
-    graph = GridGraph("topological_node", nodes, {"s": switch}, {})
+    graph = GridGraph("bus", nodes, {"s": switch}, {})
 
     scene = build(graph, Layout({"a": (0, 0), "b": (5, 0)}))
 
@@ -219,9 +217,9 @@ def test_a_closed_switch_is_drawn_closed():
 def test_a_switch_of_unknown_state_is_drawn_closed():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ab"}
     switch = GridBranch("s", "s", "switch", "Breaker", ("a", "b"), 100.0)
-    graph = GridGraph("topological_node", nodes, {"s": switch}, {})
+    graph = GridGraph("bus", nodes, {"s": switch}, {})
 
     scene = build(graph, Layout({"a": (0, 0), "b": (5, 0)}))
 
@@ -235,11 +233,11 @@ def test_a_line_carries_no_symbol(small_grid, layout):
 def test_an_out_of_service_branch_is_faded():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ab"}
     line = GridBranch(
         "l", "l", "line", "ACLineSegment", ("a", "b"), 100.0, in_service=False
     )
-    graph = GridGraph("topological_node", nodes, {"l": line}, {})
+    graph = GridGraph("bus", nodes, {"l": line}, {})
 
     scene = build(graph, Layout({"a": (0, 0), "b": (5, 0)}))
 
@@ -249,12 +247,12 @@ def test_an_out_of_service_branch_is_faded():
 def test_parallel_circuits_are_drawn_side_by_side():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ab"}
     branches = {
         k: GridBranch(k, k, "line", "ACLineSegment", ("a", "b"), 100.0)
         for k in ("l1", "l2")
     }
-    graph = GridGraph("topological_node", nodes, branches, {})
+    graph = GridGraph("bus", nodes, branches, {})
 
     scene = build(graph, Layout({"a": (0, 0), "b": (5, 0)}))
     lines = by_id(scene, "branch", Polyline)
@@ -265,9 +263,9 @@ def test_parallel_circuits_are_drawn_side_by_side():
 def test_waypoints_bend_a_branch():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ab"}
     line = GridBranch("l", "l", "line", "ACLineSegment", ("a", "b"), 100.0)
-    graph = GridGraph("topological_node", nodes, {"l": line}, {})
+    graph = GridGraph("bus", nodes, {"l": line}, {})
     layout = Layout({"a": (0, 0), "b": (4, 0)}, waypoints={"l": [(2, 3)]})
 
     scene = build(graph, layout)
@@ -279,14 +277,14 @@ def test_a_three_winding_transformer_meets_at_a_junction():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
     nodes = {
-        "a": GridNode("a", "a", "topological_node", 420),
-        "b": GridNode("b", "b", "topological_node", 132),
-        "c": GridNode("c", "c", "topological_node", 22),
+        "a": GridNode("a", "a", "bus", 420),
+        "b": GridNode("b", "b", "bus", 132),
+        "c": GridNode("c", "c", "bus", 22),
     }
     winding = GridBranch(
         "T", "T", "transformer", "PowerTransformer", ("a", "b", "c"), 420
     )
-    graph = GridGraph("topological_node", nodes, {"T": winding}, {})
+    graph = GridGraph("bus", nodes, {"T": winding}, {})
     layout = Layout({"a": (0, 0), "b": (4, 0), "c": (2, 3), "T": (2, 1)})
 
     scene = build(graph, layout)
@@ -320,12 +318,12 @@ def test_an_attachment_is_tied_to_its_node_by_a_stub(small_grid, layout):
 def test_several_attachments_of_a_kind_become_one_symbol_with_a_count():
     from lazycim.viz.graph import Attachment, GridGraph, GridNode
 
-    nodes = {"a": GridNode("a", "A", "topological_node", 100.0)}
+    nodes = {"a": GridNode("a", "A", "bus", 100.0)}
     attachments = {
         f"g{i}": Attachment(f"g{i}", f"G{i}", "generator", "SynchronousMachine", "a")
         for i in range(3)
     }
-    graph = GridGraph("topological_node", nodes, {}, attachments)
+    graph = GridGraph("bus", nodes, {}, attachments)
 
     scene = build(graph, Layout({"a": (0, 0)}))
 
@@ -444,12 +442,10 @@ def test_labels_that_did_not_fit_are_reported():
     from lazycim.viz.graph import GridGraph, GridNode
 
     nodes = {
-        f"n{i}": GridNode(
-            f"n{i}", "A VERY LONG STATION NAME", "topological_node", 100.0
-        )
+        f"n{i}": GridNode(f"n{i}", "A VERY LONG STATION NAME", "bus", 100.0)
         for i in range(30)
     }
-    graph = GridGraph("topological_node", nodes, {}, {})
+    graph = GridGraph("bus", nodes, {}, {})
     positions = {f"n{i}": (i % 6 * 0.1, i // 6 * 0.1) for i in range(30)}
 
     scene = build(graph, Layout(positions))
@@ -461,11 +457,8 @@ def test_labels_that_did_not_fit_are_reported():
 def test_keeping_overlapping_labels_drops_none():
     from lazycim.viz.graph import GridGraph, GridNode
 
-    nodes = {
-        f"n{i}": GridNode(f"n{i}", f"NODE {i}", "topological_node", 100.0)
-        for i in range(30)
-    }
-    graph = GridGraph("topological_node", nodes, {}, {})
+    nodes = {f"n{i}": GridNode(f"n{i}", f"NODE {i}", "bus", 100.0) for i in range(30)}
+    graph = GridGraph("bus", nodes, {}, {})
     positions = {f"n{i}": (i % 6 * 0.1, i // 6 * 0.1) for i in range(30)}
 
     scene = build(graph, Layout(positions), overlap="keep")
@@ -519,10 +512,10 @@ def test_voltages_sharing_a_band_share_a_legend_entry():
     from lazycim.viz.graph import GridGraph, GridNode
 
     nodes = {
-        "a": GridNode("a", "a", "topological_node", 300),
-        "b": GridNode("b", "b", "topological_node", 330),
+        "a": GridNode("a", "a", "bus", 300),
+        "b": GridNode("b", "b", "bus", 330),
     }
-    graph = GridGraph("topological_node", nodes, {}, {})
+    graph = GridGraph("bus", nodes, {}, {})
 
     scene = build(graph, Layout({"a": (0, 0), "b": (1, 0)}))
 
@@ -702,9 +695,7 @@ def test_an_unrecognised_overlay_is_refused(small_grid, layout):
 def crowded_graph(n: int):
     from lazycim.viz.graph import Attachment, GridGraph, GridNode
 
-    nodes = {
-        f"n{i}": GridNode(f"n{i}", f"N{i}", "topological_node", 100.0) for i in range(n)
-    }
+    nodes = {f"n{i}": GridNode(f"n{i}", f"N{i}", "bus", 100.0) for i in range(n)}
     attachments = {
         f"g{i}": Attachment(
             f"g{i}", f"G{i}", "generator", "SynchronousMachine", f"n{i}"
@@ -712,7 +703,7 @@ def crowded_graph(n: int):
         for i in range(n)
     }
     positions = {f"n{i}": (i % 8, i // 8) for i in range(n)}
-    return GridGraph("topological_node", nodes, {}, attachments), Layout(positions)
+    return GridGraph("bus", nodes, {}, attachments), Layout(positions)
 
 
 def test_attachments_can_be_left_out(small_grid, layout):
@@ -754,15 +745,15 @@ def three_winding():
     from lazycim.viz.graph import Attachment, GridBranch, GridGraph, GridNode
 
     nodes = {
-        "a": GridNode("a", "a", "topological_node", 420),
-        "b": GridNode("b", "b", "topological_node", 132),
-        "c": GridNode("c", "c", "topological_node", 22),
+        "a": GridNode("a", "a", "bus", 420),
+        "b": GridNode("b", "b", "bus", 132),
+        "c": GridNode("c", "c", "bus", 22),
     }
     winding = GridBranch(
         "T", "T", "transformer", "PowerTransformer", ("a", "b", "c"), 420
     )
     load = Attachment("L", "L", "load", "ConformLoad", "c")
-    return GridGraph("topological_node", nodes, {"T": winding}, {"L": load})
+    return GridGraph("bus", nodes, {"T": winding}, {"L": load})
 
 
 def test_a_junction_without_a_position_goes_to_the_middle_of_its_windings():
@@ -844,9 +835,9 @@ def test_a_region_label_that_would_leave_the_page_goes_below_the_region(
 def test_a_branch_too_short_for_a_symbol_has_none():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ab"}
     switch = GridBranch("s", "s", "switch", "Breaker", ("a", "b"), 100.0, closed=True)
-    graph = GridGraph("topological_node", nodes, {"s": switch}, {})
+    graph = GridGraph("bus", nodes, {"s": switch}, {})
     layout = Layout({"a": (0, 0), "b": (0.001, 0)})
 
     scene = build(graph, layout)
@@ -857,11 +848,11 @@ def test_a_branch_too_short_for_a_symbol_has_none():
 def test_the_legend_names_a_series_compensator():
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 420.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 420.0) for n in "ab"}
     branch = GridBranch(
         "c", "c", "series_compensator", "SeriesCompensator", ("a", "b"), 420.0
     )
-    graph = GridGraph("topological_node", nodes, {"c": branch}, {})
+    graph = GridGraph("bus", nodes, {"c": branch}, {})
 
     scene = build(graph, Layout({"a": (0, 0), "b": (5, 0)}))
 
@@ -879,9 +870,9 @@ def test_a_symbol_on_a_bent_line_sits_halfway_along_its_length():
     """Segments of 1 and 9 units: the middle is 5 units along, on the long one."""
     from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ab"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ab"}
     switch = GridBranch("s", "s", "switch", "Breaker", ("a", "b"), 100.0, closed=True)
-    graph = GridGraph("topological_node", nodes, {"s": switch}, {})
+    graph = GridGraph("bus", nodes, {"s": switch}, {})
     layout = Layout({"a": (0, 0), "b": (10, 0)}, waypoints={"s": [(1, 0)]})
 
     scene = build(graph, layout)

@@ -6,7 +6,7 @@ from functools import cache
 
 import pytest
 
-from lazycim import CIMRepository
+from lazycim import CIMRepository, L
 from lazycim.demo import load_toy
 from lazycim.viz.graph import GridGraph
 
@@ -29,7 +29,7 @@ def extract(level: str = "auto", *, ontology: bool = False) -> GridGraph:
 def test_auto_picks_topological_nodes_when_the_model_has_them():
     graph = extract()
 
-    assert graph.level == "topological_node"
+    assert graph.level == "bus"
     assert set(graph.nodes) == {"TN1", "TN2", "TN3", "TN4"}
 
 
@@ -38,17 +38,44 @@ def test_auto_falls_back_to_connectivity_nodes(make_store):
 
     graph = GridGraph.from_repository(repo)
 
-    assert graph.level == "connectivity_node"
+    assert graph.level == "node"
     assert set(graph.nodes) == {"CN-ARENDAL", "CN-OSLO"}
 
 
-def test_an_unknown_level_is_refused():
+def test_an_unknown_level_lists_the_known_ones():
+    with pytest.raises(ValueError, match=r"'feeder'.*bus.*node.*substation"):
+        extract("feeder")
+
+
+@pytest.mark.parametrize("old", ["topological_node", "connectivity_node"])
+def test_the_long_level_names_are_gone(old):
     with pytest.raises(ValueError, match="level"):
-        extract("bus")
+        extract(old)
+
+
+@pytest.mark.parametrize(
+    ("name", "cls"),
+    [
+        ("bus", L.TopologicalNode),
+        ("node", L.ConnectivityNode),
+        ("substation", L.Substation),
+    ],
+)
+def test_a_level_can_be_named_by_its_cim_class(mini_repository, name, cls):
+    by_name = GridGraph.from_repository(mini_repository, level=name)
+    by_class = GridGraph.from_repository(mini_repository, level=cls)
+
+    assert by_class.level == name
+    assert set(by_class.nodes) == set(by_name.nodes)
+
+
+def test_a_class_that_is_no_level_lists_the_ones_that_are(mini_repository):
+    with pytest.raises(ValueError, match=r"TopologicalNode.*ConnectivityNode"):
+        GridGraph.from_repository(mini_repository, level=L.VoltageLevel)
 
 
 def test_connectivity_node_level_keeps_every_node_with_equipment():
-    graph = extract("connectivity_node")
+    graph = extract("node")
 
     assert set(graph.nodes) == {"CN1a", "CN1b", "CN2", "CN2x", "CN3", "CN4"}
 
@@ -94,7 +121,7 @@ def test_a_switch_inside_one_topological_node_disappears():
 
 
 def test_a_switch_between_two_connectivity_nodes_is_kept_at_that_level():
-    graph = extract("connectivity_node")
+    graph = extract("node")
 
     breaker = graph.branches["BRK1"]
     assert breaker.kind == "switch"
@@ -103,7 +130,7 @@ def test_a_switch_between_two_connectivity_nodes_is_kept_at_that_level():
 
 
 def test_the_open_state_of_a_switch_is_read():
-    graph = extract("connectivity_node")
+    graph = extract("node")
 
     assert graph.branches["DIS2"].closed is False
 
@@ -128,9 +155,7 @@ def test_a_switch_with_no_present_state_falls_back_to_its_normal_state(
     if normal is not None:
         graph.add((switch, URIRef(f"{CIM}Switch.normalOpen"), Literal(normal)))
 
-    drawn = GridGraph.from_repository(
-        CIMRepository(make_store(graph)), level="connectivity_node"
-    )
+    drawn = GridGraph.from_repository(CIMRepository(make_store(graph)), level="node")
 
     assert drawn.branches["DIS2"].closed is closed
 
@@ -143,7 +168,7 @@ def test_switches_without_a_topological_node_still_resolve_through_their_connect
 
 
 def test_equipment_that_is_not_drawn_is_left_out():
-    graph = extract("connectivity_node")
+    graph = extract("node")
 
     assert "BAR1" not in graph.branches
     assert "BAR1" not in graph.attachments
@@ -196,7 +221,7 @@ def test_a_topological_node_takes_the_voltage_of_its_base_voltage():
 
 
 def test_a_connectivity_node_takes_its_voltage_from_its_voltage_level():
-    graph = extract("connectivity_node")
+    graph = extract("node")
 
     assert graph.nodes["CN4"].nominal_kv == 132.0
     assert graph.nodes["CN1a"].nominal_kv == 400.0
@@ -234,7 +259,7 @@ def test_a_substation_node_carries_its_regions():
 def test_node_names_fall_back_to_the_id_when_the_model_gives_none(make_store):
     repo = CIMRepository(make_store(sample_cim_graph()))
 
-    graph = GridGraph.from_repository(repo, level="connectivity_node")
+    graph = GridGraph.from_repository(repo, level="node")
 
     # CN_1 and CN_2 have no mRID, so the URI identifies them.
     assert set(graph.nodes) == {"http://grid/CN_1", "http://grid/CN_2"}
@@ -247,7 +272,7 @@ def test_node_names_fall_back_to_the_id_when_the_model_gives_none(make_store):
 
 
 def test_an_unlisted_switch_class_is_found_through_the_ontology():
-    graph = extract("connectivity_node", ontology=True)
+    graph = extract("node", ontology=True)
 
     assert graph.branches["CB9"].kind == "switch"
     assert graph.branches["CB9"].class_name == "CustomBreaker"
@@ -303,7 +328,7 @@ def test_without_an_ontology_unlisted_classes_are_left_out():
 def test_the_toy_model_extracts_to_four_nodes_and_three_lines():
     graph = GridGraph.from_repository(load_toy())
 
-    assert graph.level == "connectivity_node"
+    assert graph.level == "node"
     assert len(graph) == 4
     assert {b.name for b in graph.branches.values()} == {
         "NORTH-SOUTH-1",
@@ -384,7 +409,7 @@ def test_a_switch_state_written_as_text_is_understood(make_store, text, closed):
     """CIM/XML without an ontology gives every value as a string."""
     repo = tiny_repository(make_store, two_nodes_and_a_breaker(text))
 
-    graph = GridGraph.from_repository(repo, level="connectivity_node")
+    graph = GridGraph.from_repository(repo, level="node")
 
     assert graph.branches["SW"].closed is closed
 
@@ -440,7 +465,7 @@ def test_the_island_comes_after_the_geographic_containers():
 
 
 def test_a_connectivity_node_takes_the_island_of_its_topological_node():
-    graph = extract("connectivity_node")
+    graph = extract("node")
 
     assert graph.nodes["CN1a"].container("TopologicalIsland").id == "ISL"
     assert graph.nodes["CN4"].container("TopologicalIsland") is None

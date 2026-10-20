@@ -20,7 +20,7 @@ def test_a_repository_is_drawn_as_a_single_line_diagram(mini_repository):
 
     assert isinstance(figure, Figure)
     assert set(bars(figure)) == {"TN1", "TN2", "TN3", "TN4"}
-    assert figure.graph.level == "topological_node"
+    assert figure.graph.level == "bus"
 
 
 def test_a_ready_graph_can_be_drawn(small_grid):
@@ -57,7 +57,7 @@ def test_a_selection_restricts_the_diagram(small_grid):
 
 def test_a_connectivity_level_diagram_is_refused(mini_repository):
     with pytest.raises(ValueError, match="bus level"):
-        draw_sld(mini_repository, level="connectivity_node")
+        draw_sld(mini_repository, level="node")
 
 
 def test_the_substation_level_is_drawn_with_a_bar_per_substation(mini_repository):
@@ -76,7 +76,7 @@ def test_overlays_and_names_work_as_in_a_topology(solved_repository):
 def test_a_diagram_layout_gives_bars_from_busbars(diagram_repository):
     figure = draw_sld(
         diagram_repository,
-        level="topological_node",
+        level="bus",
         layout_method="diagram",
         diagram="Station 1",
     )

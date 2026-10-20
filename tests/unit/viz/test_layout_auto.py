@@ -13,12 +13,12 @@ from lazycim.viz.layout.auto import METHODS, auto_layout, choose_method, complet
 
 
 def chain(*ids: str, kv: float | None = None) -> GridGraph:
-    nodes = {n: GridNode(n, n, "topological_node", kv) for n in ids}
+    nodes = {n: GridNode(n, n, "bus", kv) for n in ids}
     branches = {
         f"{a}{b}": GridBranch(f"{a}{b}", f"{a}{b}", "line", "ACLineSegment", (a, b))
         for a, b in pairwise(ids)
     }
-    return GridGraph("topological_node", nodes, branches, {})
+    return GridGraph("bus", nodes, branches, {})
 
 
 def distance(layout: Layout, a: str, b: str) -> float:
@@ -28,13 +28,13 @@ def distance(layout: Layout, a: str, b: str) -> float:
 
 def star(centre: str, *leaves: str, deeper: dict[str, str] | None = None) -> GridGraph:
     ids = [centre, *leaves, *(deeper or {}).values()]
-    nodes = {n: GridNode(n, n, "topological_node", 20.0) for n in ids}
+    nodes = {n: GridNode(n, n, "bus", 20.0) for n in ids}
     pairs = [(centre, leaf) for leaf in leaves] + list((deeper or {}).items())
     branches = {
         f"{a}-{b}": GridBranch(f"{a}-{b}", "", "line", "ACLineSegment", (a, b))
         for a, b in pairs
     }
-    return GridGraph("topological_node", nodes, branches, {})
+    return GridGraph("bus", nodes, branches, {})
 
 
 # ======================================================
@@ -70,16 +70,14 @@ def test_no_two_nodes_share_a_position(small_grid, method):
 
 @pytest.mark.parametrize("method", [m for m in METHODS if m != "auto"])
 def test_an_empty_graph_gives_an_empty_layout(method):
-    graph = GridGraph("topological_node", {}, {}, {})
+    graph = GridGraph("bus", {}, {}, {})
 
     assert len(auto_layout(graph, method)) == 0
 
 
 @pytest.mark.parametrize("method", [m for m in METHODS if m != "auto"])
 def test_a_single_node_sits_at_the_origin(method):
-    graph = GridGraph(
-        "topological_node", {"a": GridNode("a", "a", "topological_node")}, {}, {}
-    )
+    graph = GridGraph("bus", {"a": GridNode("a", "a", "bus")}, {}, {})
 
     assert auto_layout(graph, method)["a"] == (0.0, 0.0)
 
@@ -95,8 +93,8 @@ def test_the_layout_is_abstract(small_grid):
 
 def test_a_three_winding_transformer_gets_a_position_for_its_junction():
     winding = GridBranch("T", "T", "transformer", "PowerTransformer", ("A", "B", "C"))
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "ABC"}
-    graph = GridGraph("topological_node", nodes, {"T": winding}, {})
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ABC"}
+    graph = GridGraph("bus", nodes, {"T": winding}, {})
 
     assert set(auto_layout(graph, "stress").positions) == {"A", "B", "C", "T"}
 
@@ -124,7 +122,7 @@ def test_separate_islands_do_not_overlap():
     left = chain("a", "b", "c")
     right = chain("x", "y", "z")
     graph = GridGraph(
-        "topological_node",
+        "bus",
         {**left.nodes, **right.nodes},
         {**left.branches, **right.branches},
         {},
@@ -208,8 +206,8 @@ def test_nodes_in_one_layer_do_not_collide(small_grid):
 def test_a_node_of_unknown_voltage_joins_its_neighbours_layer():
     graph = chain("a", "b", "c", kv=100.0)
     nodes = dict(graph.nodes)
-    nodes["b"] = GridNode("b", "b", "topological_node", None)
-    graph = GridGraph("topological_node", nodes, graph.branches, {})
+    nodes["b"] = GridNode("b", "b", "bus", None)
+    graph = GridGraph("bus", nodes, graph.branches, {})
 
     layout = auto_layout(graph, "layered")
 
@@ -316,7 +314,7 @@ def test_an_island_with_nothing_placed_goes_beside_the_placed_part():
     left = chain("a", "b", "c")
     right = chain("x", "y", "z")
     graph = GridGraph(
-        "topological_node",
+        "bus",
         {**left.nodes, **right.nodes},
         {**left.branches, **right.branches},
         {},
@@ -334,7 +332,7 @@ def test_a_radial_root_in_one_island_leaves_the_others_to_choose():
     left = star("hub", "a", "b", "c")
     other = star("core", "p", "q", "r")
     graph = GridGraph(
-        "topological_node",
+        "bus",
         {**left.nodes, **other.nodes},
         {**left.branches, **other.branches},
         {},
@@ -349,11 +347,11 @@ def test_a_radial_root_in_one_island_leaves_the_others_to_choose():
 def test_a_three_winding_junction_sits_among_its_windings_when_layered():
     winding = GridBranch("T", "T", "transformer", "PowerTransformer", ("A", "B", "C"))
     nodes = {
-        "A": GridNode("A", "A", "topological_node", 420),
-        "B": GridNode("B", "B", "topological_node", 132),
-        "C": GridNode("C", "C", "topological_node", 22),
+        "A": GridNode("A", "A", "bus", 420),
+        "B": GridNode("B", "B", "bus", 132),
+        "C": GridNode("C", "C", "bus", 22),
     }
-    graph = GridGraph("topological_node", nodes, {"T": winding}, {})
+    graph = GridGraph("bus", nodes, {"T": winding}, {})
 
     layout = auto_layout(graph, "layered")
 
@@ -417,9 +415,9 @@ def test_joined_nodes_stay_close_on_the_grid(small_grid):
 
 
 def test_nodes_that_land_on_the_same_cell_are_moved_to_a_free_one():
-    nodes = {n: GridNode(n, n, "topological_node", 100.0) for n in "abcd"}
+    nodes = {n: GridNode(n, n, "bus", 100.0) for n in "abcd"}
     star = GridGraph(
-        "topological_node",
+        "bus",
         nodes,
         {
             f"a{n}": GridBranch(f"a{n}", "", "line", "ACLineSegment", ("a", n))
@@ -434,9 +432,7 @@ def test_nodes_that_land_on_the_same_cell_are_moved_to_a_free_one():
 
 
 def test_a_single_node_sits_at_the_origin_on_the_grid():
-    graph = GridGraph(
-        "topological_node", {"a": GridNode("a", "a", "topological_node")}, {}, {}
-    )
+    graph = GridGraph("bus", {"a": GridNode("a", "a", "bus")}, {}, {})
 
     assert auto_layout(graph, "grid")["a"] == (0.0, 0.0)
 
@@ -465,10 +461,10 @@ def test_the_leaves_of_a_star_share_the_circle_equally():
 def test_a_subtree_with_more_leaves_gets_a_wider_sector():
     graph = star("hub", "a", "b", deeper={"a": "a1"})
     nodes = dict(graph.nodes)
-    nodes["a2"] = GridNode("a2", "a2", "topological_node", 20.0)
+    nodes["a2"] = GridNode("a2", "a2", "bus", 20.0)
     branches = dict(graph.branches)
     branches["a-a2"] = GridBranch("a-a2", "", "line", "ACLineSegment", ("a", "a2"))
-    graph = GridGraph("topological_node", nodes, branches, {})
+    graph = GridGraph("bus", nodes, branches, {})
 
     layout = auto_layout(graph, "radial", root="hub")
 
@@ -485,28 +481,28 @@ def test_a_subtree_with_more_leaves_gets_a_wider_sector():
 
 def test_the_default_root_is_the_node_at_the_higher_voltage():
     nodes = {
-        "a": GridNode("a", "a", "topological_node", 100.0),
-        "b": GridNode("b", "b", "topological_node", 400.0),
-        "c": GridNode("c", "c", "topological_node", None),
-        "d": GridNode("d", "d", "topological_node", None),
+        "a": GridNode("a", "a", "bus", 100.0),
+        "b": GridNode("b", "b", "bus", 400.0),
+        "c": GridNode("c", "c", "bus", None),
+        "d": GridNode("d", "d", "bus", None),
     }
     branches = {
         "ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b")),
         "bc": GridBranch("bc", "", "line", "ACLineSegment", ("b", "c")),
         "bd": GridBranch("bd", "", "line", "ACLineSegment", ("b", "d")),
     }
-    graph = GridGraph("topological_node", nodes, branches, {})
+    graph = GridGraph("bus", nodes, branches, {})
 
     assert auto_layout(graph, "radial")["b"] == (0.0, 0.0)
 
 
 def test_a_node_of_unknown_voltage_is_the_lowest_choice_for_the_root():
     nodes = {
-        "a": GridNode("a", "a", "topological_node", None),
-        "b": GridNode("b", "b", "topological_node", 1.0),
+        "a": GridNode("a", "a", "bus", None),
+        "b": GridNode("b", "b", "bus", 1.0),
     }
     graph = GridGraph(
-        "topological_node",
+        "bus",
         nodes,
         {"ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b"))},
         {},
@@ -517,15 +513,15 @@ def test_a_node_of_unknown_voltage_is_the_lowest_choice_for_the_root():
 
 def test_layered_rows_spread_over_the_width_of_the_busiest_row():
     nodes = {
-        **{n: GridNode(n, n, "topological_node", 420.0) for n in ("t1", "t2", "t3")},
-        **{n: GridNode(n, n, "topological_node", 132.0) for n in ("b1", "b2")},
+        **{n: GridNode(n, n, "bus", 420.0) for n in ("t1", "t2", "t3")},
+        **{n: GridNode(n, n, "bus", 132.0) for n in ("b1", "b2")},
     }
     pairs = [("t1", "t2"), ("t2", "t3"), ("t1", "b1"), ("t3", "b2")]
     branches = {
         f"{a}{b}": GridBranch(f"{a}{b}", "", "line", "ACLineSegment", (a, b))
         for a, b in pairs
     }
-    graph = GridGraph("topological_node", nodes, branches, {})
+    graph = GridGraph("bus", nodes, branches, {})
 
     layout = auto_layout(graph, "layered")
 
@@ -537,8 +533,8 @@ def test_layered_rows_spread_over_the_width_of_the_busiest_row():
 
 def test_a_lone_node_in_a_layered_row_sits_in_the_middle():
     nodes = {
-        **{n: GridNode(n, n, "topological_node", 420.0) for n in ("t1", "t2", "t3")},
-        "b": GridNode("b", "b", "topological_node", 132.0),
+        **{n: GridNode(n, n, "bus", 420.0) for n in ("t1", "t2", "t3")},
+        "b": GridNode("b", "b", "bus", 132.0),
     }
     pairs = [("t1", "t2"), ("t2", "t3"), ("t2", "b")]
     branches = {
@@ -546,23 +542,23 @@ def test_a_lone_node_in_a_layered_row_sits_in_the_middle():
         for a, c in pairs
     }
 
-    layout = auto_layout(GridGraph("topological_node", nodes, branches, {}), "layered")
+    layout = auto_layout(GridGraph("bus", nodes, branches, {}), "layered")
 
     assert layout["b"][0] == 1.0
 
 
 def test_a_node_of_unknown_voltage_joins_the_first_of_its_neighbours_rows():
     nodes = {
-        "a": GridNode("a", "a", "topological_node", 420.0),
-        "b": GridNode("b", "b", "topological_node", None),
-        "c": GridNode("c", "c", "topological_node", 132.0),
+        "a": GridNode("a", "a", "bus", 420.0),
+        "b": GridNode("b", "b", "bus", None),
+        "c": GridNode("c", "c", "bus", 132.0),
     }
     branches = {
         "ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b")),
         "bc": GridBranch("bc", "", "line", "ACLineSegment", ("b", "c")),
     }
 
-    layout = auto_layout(GridGraph("topological_node", nodes, branches, {}), "layered")
+    layout = auto_layout(GridGraph("bus", nodes, branches, {}), "layered")
 
     assert layout["b"][1] == layout["a"][1] != layout["c"][1]
 
@@ -571,7 +567,7 @@ def test_islands_are_set_side_by_side_with_a_gap_and_a_common_middle():
     left = chain("a", "b", "c")
     right = chain("x", "y")
     graph = GridGraph(
-        "topological_node",
+        "bus",
         {**left.nodes, **right.nodes},
         {**left.branches, **right.branches},
         {},
@@ -592,7 +588,7 @@ def test_an_island_nothing_is_placed_in_is_scaled_to_the_given_layouts_unit():
     left = chain("a", "b")
     right = chain("x", "y", "z")
     graph = GridGraph(
-        "topological_node",
+        "bus",
         {**left.nodes, **right.nodes},
         {**left.branches, **right.branches},
         {},

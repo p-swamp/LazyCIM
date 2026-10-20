@@ -64,7 +64,7 @@ def draw_topology(
         Restrict the drawing: by container, neighbourhood or voltage, see
         :mod:`lazycim.viz.select`. Combined with ``subset`` by intersection.
     level : str
-        What a node stands for: ``"topological_node"``, ``"connectivity_node"``,
+        What a node stands for: ``"bus"``, ``"node"``,
         ``"substation"`` or ``"auto"`` (the finest the model has).
     layout : Layout | path, optional
         Positions to use, or a JSON sidecar written by :meth:`Layout.save`. Nodes
@@ -267,7 +267,7 @@ def _draw(
         )
 
     if switches is None:
-        switches = graph.level == "connectivity_node"
+        switches = graph.level == "node"
     if not switches:
         graph = graph.without_switches()
 

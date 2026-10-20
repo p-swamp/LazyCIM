@@ -48,7 +48,7 @@ def test_node_angles_come_from_sv_voltage_too(solved_repository, graph):
 
 
 def test_connectivity_nodes_take_the_value_of_their_topological_node(solved_repository):
-    graph = GridGraph.from_repository(solved_repository, level="connectivity_node")
+    graph = GridGraph.from_repository(solved_repository, level="node")
 
     result = sv_voltage(solved_repository, graph)
 

@@ -68,7 +68,7 @@ from lazycim.viz import GridGraph
 
 graph = GridGraph.from_repository(repo)
 
-assert graph.level == "connectivity_node"
+assert graph.level == "node"
 assert sorted(b.name for b in graph.branches.values()) == [
     "NORTH-SOUTH-1",
     "NORTH-SOUTH-2",
@@ -87,8 +87,8 @@ is:
 
 | `level` | A node is | Use it for |
 | --- | --- | --- |
-| `"topological_node"` | an electrical bus | the usual bus-branch picture |
-| `"connectivity_node"` | a CIM connectivity node | node-breaker detail, switches included |
+| `"bus"` | an electrical bus | the usual bus-branch picture |
+| `"node"` | a CIM connectivity node | node-breaker detail, switches included |
 | `"substation"` | a whole substation | a transmission overview |
 | `"auto"` (default) | the finest the model has | topological nodes, then connectivity nodes |
 
@@ -342,7 +342,7 @@ from lazycim.viz import GridBranch, GridGraph, GridNode, Layout, draw_sld, overl
 from lazycim.viz.graph import Attachment
 
 kv = {1: 20, 2: 20, 3: 20, 4: 20, 5: 230, 6: 230, 7: 230, 8: 230, 9: 230, 10: 230, 11: 230}
-nodes = {str(b): GridNode(str(b), str(b), "topological_node", float(v)) for b, v in kv.items()}
+nodes = {str(b): GridNode(str(b), str(b), "bus", float(v)) for b, v in kv.items()}
 
 links = [("T1", "transformer", 1, 5), ("T2", "transformer", 2, 6),
          ("T3", "transformer", 3, 11), ("T4", "transformer", 4, 10),
@@ -365,7 +365,7 @@ attachments |= {
     "C7": Attachment("C7", "C7", "shunt", "LinearShuntCompensator", "7"),
     "C9": Attachment("C9", "C9", "shunt", "LinearShuntCompensator", "9"),
 }
-grid = GridGraph("topological_node", nodes, branches, attachments)
+grid = GridGraph("bus", nodes, branches, attachments)
 
 layout = Layout(
     {"1": (0, 4), "5": (2.5, 4), "6": (5, 4), "7": (8, 4), "8": (11, 4), "9": (14, 4),
@@ -485,7 +485,7 @@ def show(figure, caption):
 
 figure = draw_topology(nordic44, style="ieee_2col", title="Nordic44")
 
-assert figure.graph.level == "topological_node"
+assert figure.graph.level == "bus"
 assert len(figure.graph.nodes) == 45
 
 show(figure, "<b>The whole grid</b>, one node per bus, in the IEEE two-column preset.")
@@ -499,14 +499,14 @@ filled and open ones hollow. This is the topology graph of the substation, not
 yet a single-line diagram with busbars and bays.
 
 ```python exec="on" source="above" html="1" session="drawing"
-detail = GridGraph.from_repository(nordic44, level="connectivity_node")
+detail = GridGraph.from_repository(nordic44, level="node")
 arendal = next(
     n.substation for n in detail.nodes.values() if n.substation.name == "ARENDAL"
 )
 
 inside = draw_topology(
     nordic44,
-    level="connectivity_node",
+    level="node",
     select=select.containers(arendal.id),
     labels="nodes",
     style="ieee_2col",

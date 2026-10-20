@@ -20,7 +20,7 @@ def node(
     substation: str | None = None,
     voltage_level: str | None = None,
     region: str | None = None,
-    level: str = "topological_node",
+    level: str = "bus",
 ) -> GridNode:
     """A node, with the container chain a CGMES model would give it."""
     chain: list[Container] = []
@@ -68,7 +68,7 @@ def small_grid() -> GridGraph:
         Attachment("L2", "Load 2", "load", "ConformLoad", "E"),
     ]
     return GridGraph(
-        level="topological_node",
+        level="bus",
         nodes={n.id: n for n in nodes},
         branches={b.id: b for b in branches},
         attachments={a.id: a for a in attachments},

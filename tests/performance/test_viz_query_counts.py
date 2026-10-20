@@ -21,8 +21,8 @@ def extraction_cost(synthetic_repository, n_lines: int, level: str) -> int:
 
 
 def test_extraction_costs_the_same_at_any_size(synthetic_repository):
-    small = extraction_cost(synthetic_repository, SMALL, "connectivity_node")
-    large = extraction_cost(synthetic_repository, LARGE, "connectivity_node")
+    small = extraction_cost(synthetic_repository, SMALL, "node")
+    large = extraction_cost(synthetic_repository, LARGE, "node")
 
     assert small == large
 
@@ -34,6 +34,6 @@ def test_extraction_reads_objects_in_batches(synthetic_repository):
     """
     repo, _ = synthetic_repository(LARGE, default_namespace=CIM)
 
-    GridGraph.from_repository(repo, level="connectivity_node")
+    GridGraph.from_repository(repo, level="node")
 
     assert repo.stats.by_kind["instance"] + repo.stats.by_kind["plan"] <= 12

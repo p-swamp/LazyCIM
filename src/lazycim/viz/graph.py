@@ -7,9 +7,9 @@ touching one. :meth:`GridGraph.from_repository` extracts it from a model.
 Examples
 --------
 >>> from lazycim.viz.graph import GridBranch, GridGraph, GridNode
->>> nodes = {n: GridNode(n, n, "topological_node", 420.0) for n in ("a", "b")}
+>>> nodes = {n: GridNode(n, n, "bus", 420.0) for n in ("a", "b")}
 >>> line = GridBranch("ab", "A-B", "line", "ACLineSegment", ("a", "b"), 420.0)
->>> graph = GridGraph("topological_node", nodes, {"ab": line}, {})
+>>> graph = GridGraph("bus", nodes, {"ab": line}, {})
 >>> graph.neighbors("a")
 {'b'}
 """
@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import networkx as nx
@@ -32,22 +32,44 @@ if TYPE_CHECKING:
 __all__ = [
     "ATTACHMENT_KINDS",
     "BRANCH_KINDS",
+    "LEVEL_CLASSES",
+    "LEVEL_NAMES",
     "Attachment",
-    "AttachmentKind",
-    "BranchKind",
     "Container",
     "GridBranch",
     "GridGraph",
     "GridNode",
-    "NodeLevel",
+    "level_name",
 ]
 
-#: What a node stands for: the electrical bus, the CIM connectivity node, or a
-#: whole substation.
-NodeLevel = Literal["topological_node", "connectivity_node", "substation"]
+#: What a node can stand for, and the CIM class that is: the electrical bus
+#: (``TopologicalNode``), the connectivity node of node-breaker detail
+#: (``ConnectivityNode``), or a whole substation.
+LEVEL_CLASSES: dict[str, str] = {
+    "bus": "TopologicalNode",
+    "node": "ConnectivityNode",
+    "substation": "Substation",
+}
+LEVEL_NAMES: tuple[str, ...] = tuple(LEVEL_CLASSES)
 
-BranchKind = Literal["line", "transformer", "switch", "series_compensator"]
-AttachmentKind = Literal["load", "generator", "shunt"]
+
+def level_name(level: Any) -> str:
+    """The name of a level given by name or by its CIM class, such as ``L.Substation``.
+
+    Raises
+    ------
+    ValueError
+        For anything that is not a level; the message lists the levels.
+    """
+    if isinstance(level, str) and level in LEVEL_CLASSES:
+        return level
+    by_class = {cls: name for name, cls in LEVEL_CLASSES.items()}
+    name = by_class.get(getattr(level, "class_name", None))
+    if name is not None:
+        return name
+    choices = ", ".join(f"{name!r} (L.{cls})" for name, cls in LEVEL_CLASSES.items())
+    raise ValueError(f"Unknown level {level!r}; use 'auto' or one of {choices}.")
+
 
 BRANCH_KINDS: tuple[str, ...] = (
     "line",
@@ -78,7 +100,7 @@ class GridNode:
     name : str
         Display name; the id when the model gives none.
     level : str
-        The :data:`NodeLevel` this node was extracted at.
+        The level this node was extracted at; one of :data:`LEVEL_NAMES`.
     nominal_kv : float | None
         Nominal voltage in kV, when the model gives one.
     containers : tuple[Container, ...]
@@ -197,17 +219,18 @@ class GridGraph:
     # ------------------------------------------------------
 
     @classmethod
-    def from_repository(cls, repo: CIMRepository, level: str = "auto") -> GridGraph:
+    def from_repository(cls, repo: CIMRepository, level: Any = "auto") -> GridGraph:
         """Extract the grid from a repository.
 
         Parameters
         ----------
         repo : CIMRepository
             The model to read.
-        level : str
-            ``"topological_node"``, ``"connectivity_node"``, ``"substation"``,
-            or ``"auto"``: topological nodes when the model has them, else
-            connectivity nodes.
+        level : str | CIMClass
+            What a node stands for: ``"bus"`` (``L.TopologicalNode``), ``"node"``
+            (``L.ConnectivityNode``) or ``"substation"`` (``L.Substation``),
+            by name or by class. ``"auto"`` takes buses when the model has
+            them, else connectivity nodes.
         """
         from lazycim.viz.extract import extract_graph
 

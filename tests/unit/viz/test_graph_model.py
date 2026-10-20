@@ -8,7 +8,7 @@ from lazycim.viz.graph import Attachment, GridBranch, GridGraph, GridNode
 
 
 def _nodes(*ids: str, kv: float | None = None) -> dict[str, GridNode]:
-    return {n: GridNode(n, n, "topological_node", kv) for n in ids}
+    return {n: GridNode(n, n, "bus", kv) for n in ids}
 
 
 # ======================================================
@@ -24,7 +24,7 @@ def test_a_node_reports_its_substation_and_voltage_level(small_grid):
 
 
 def test_a_node_without_containers_has_no_substation():
-    node = GridNode("x", "X", "connectivity_node")
+    node = GridNode("x", "X", "node")
 
     assert node.substation is None
     assert node.voltage_level is None
@@ -40,7 +40,7 @@ def test_the_distinct_voltages_are_listed_highest_first(small_grid):
 
 
 def test_unknown_voltages_are_left_out_of_the_list():
-    graph = GridGraph("connectivity_node", _nodes("a"), {}, {})
+    graph = GridGraph("node", _nodes("a"), {}, {})
 
     assert graph.voltages() == []
 
@@ -124,7 +124,7 @@ def test_a_subgraph_ignores_ids_that_are_not_nodes(small_grid):
 
 def test_a_branch_losing_a_winding_keeps_the_rest():
     winding = GridBranch("T", "T", "transformer", "PowerTransformer", ("A", "B", "C"))
-    graph = GridGraph("topological_node", _nodes("A", "B", "C"), {"T": winding}, {})
+    graph = GridGraph("bus", _nodes("A", "B", "C"), {"T": winding}, {})
 
     sub = graph.subgraph({"A", "B"})
 
@@ -146,7 +146,7 @@ def test_dropped_attachments_can_be_lifted_to_the_kept_neighbour(small_grid):
 
 def test_attachments_with_no_kept_neighbour_are_dropped():
     load = Attachment("L", "L", "load", "ConformLoad", "B")
-    graph = GridGraph("topological_node", _nodes("A", "B"), {}, {"L": load})
+    graph = GridGraph("bus", _nodes("A", "B"), {}, {"L": load})
 
     assert graph.subgraph({"A"}, lift_attachments=True).attachments == {}
 
@@ -169,14 +169,14 @@ def test_to_networkx_keeps_parallel_circuits_apart():
         "L1": GridBranch("L1", "L1", "line", "ACLineSegment", ("A", "B")),
         "L2": GridBranch("L2", "L2", "line", "ACLineSegment", ("A", "B")),
     }
-    graph = GridGraph("topological_node", _nodes("A", "B"), branches, {})
+    graph = GridGraph("bus", _nodes("A", "B"), branches, {})
 
     assert graph.to_networkx().number_of_edges() == 2
 
 
 def test_a_three_winding_transformer_becomes_a_star_around_a_virtual_node():
     winding = GridBranch("T", "T", "transformer", "PowerTransformer", ("A", "B", "C"))
-    graph = GridGraph("topological_node", _nodes("A", "B", "C"), {"T": winding}, {})
+    graph = GridGraph("bus", _nodes("A", "B", "C"), {"T": winding}, {})
 
     nx_graph = graph.to_networkx()
 
@@ -234,7 +234,7 @@ def test_without_switches_keeps_the_rest_untouched(small_grid):
 
 
 def test_a_node_that_was_isolated_all_along_is_kept():
-    graph = GridGraph("topological_node", _nodes("a", "b"), {}, {})
+    graph = GridGraph("bus", _nodes("a", "b"), {}, {})
 
     assert set(graph.without_switches().nodes) == {"a", "b"}
 
@@ -246,7 +246,7 @@ def test_the_attachments_of_a_node_left_behind_go_with_it():
         "bc": GridBranch("bc", "bc", "switch", "Breaker", ("b", "c"), closed=False),
     }
     load = Attachment("l", "l", "load", "ConformLoad", "c")
-    graph = GridGraph("topological_node", nodes, branches, {"l": load})
+    graph = GridGraph("bus", nodes, branches, {"l": load})
 
     assert graph.without_switches().attachments == {}
 

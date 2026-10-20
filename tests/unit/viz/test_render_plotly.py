@@ -106,9 +106,7 @@ def test_each_branch_shows_its_name_kind_and_voltage_on_hover(plotly_figure):
 
 def test_hover_text_cannot_inject_markup(small_grid):
     scene = build_topology_scene(small_grid, Layout(POSITIONS))
-    named = small_grid.nodes["A"].__class__(
-        "A", "<b>X</b> & Y", "topological_node", 420
-    )
+    named = small_grid.nodes["A"].__class__("A", "<b>X</b> & Y", "bus", 420)
     nodes = dict(small_grid.nodes, A=named)
     graph = small_grid.__class__(
         small_grid.level, nodes, small_grid.branches, small_grid.attachments
