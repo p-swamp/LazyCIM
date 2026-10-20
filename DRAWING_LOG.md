@@ -144,3 +144,64 @@ then Phase 2/3 modules). Survivors were triaged by diffing each mutated function
   the survivors still to be triaged, mainly in `render.plotly`, `sld.builder`,
   `sld.router`, `render.tikz` and `layout.dl`. Not yet triaged: next step if
   desired.
+
+## Rework (2026-10-20): rebase, slim, API, docs
+
+Plan: `~/.claude/plans/i-would-like-you-indexed-tulip.md`, on branch
+`experiment/drawing_api_rework`. `experimentation/drawing_features` is left as it
+was. Only `lazycim.viz` changes; core LazyCIM stays as on main. Each phase ends
+with a local tag `drawing-rework/phaseX`.
+
+Baseline before the rework: `src/lazycim/viz` 7,854 lines, viz tests 8,552 lines.
+
+### Phase A: rebase on main
+
+The 62 commits replayed onto main (`eb0b3da`, 0.2.2). Every conflict was
+resolved by keeping both sides:
+
+- `query.py`: `draw()` sits before main's `to_dataframe(..., *, fresh=False)`.
+- `mkdocs.yml`, `docs/start/install.md`, `README.md` and
+  `docs/project/contributing.md`: main's entries plus the drawing ones.
+- `docs/guide/profiles.md`: main's wording and keyword check, with DL added
+  (eight profiles).
+
+On main a class query also returns instances of its subclasses. That broke two
+assumptions in viz, each fixed test-first:
+
+- `extract._project` and level detection now read the exact `rdf:type`. A
+  parent class read after its subclass would otherwise relabel the subclass's
+  objects; for example, every ConformLoad became an EnergyConsumer.
+- The DL reader asks for `DiagramObject` without `TextDiagramObject`, so a text
+  label can no longer replace an element's position.
+
+Also fixed:
+
+- A `DiagramObjectPoint` without a `sequenceNumber` (optional in CIM) crashed
+  the diagram layout on NaN.
+- A switch with only `normalOpen` was drawn with an unknown state. It now
+  follows `lazycim.sim.topology.switch_states`: `open` wins, then `normalOpen`.
+
+Decisions taken overnight:
+
+- `switch_states` itself is not reused. It costs eight queries per drawing,
+  keys switches by mRID where viz uses URIs, and loses viz's reading of
+  `"true"` strings in CIM/XML without RDFS. viz applies the same rule inside the
+  projection it already makes.
+- `GroundDisconnector` stays in the switch table. With one terminal it never
+  forms a branch, so nothing is drawn differently from `sim.topology`.
+
+The DL file the branch adds to the demo corpus left stale counts in tests and
+pages that came from main: the export and Oxigraph integration tests, and the
+backends and named-graphs guides. Each now lists DL, folded into the commits
+that pinned and counted the DL file, so every commit stays green. DL
+round-trips byte for byte, like the other five files.
+
+Checkpoint (`drawing-rework/phaseA`):
+
+| Layer | Result |
+| --- | --- |
+| Unit (`tests/unit`) | 3,449 passed, plus the 7 new viz tests |
+| Integration (`-m integration`) | 141 passed, 3 skipped, 1 xfailed, once the DL counts were fixed |
+| Performance and default integration | 31 passed |
+| Docs (`-m docs`) | 57 passed, 25 skipped, once the DL counts were fixed |
+| `mkdocs build --strict` | built |
