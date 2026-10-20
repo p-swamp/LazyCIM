@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lazycim.viz.extract import _flag, _scalar, classify
+from lazycim.viz.extract import _flag, classify
 from lazycim.viz.graph import Attachment, Container, GridBranch, GridNode
 
 from .test_extract import extract, tiny_repository, two_nodes_and_a_breaker
@@ -195,15 +195,6 @@ def test_classes_the_table_does_not_know_are_skipped_without_stopping_the_rest()
 )
 def test_a_flag_is_read_whatever_it_is_written_as(raw, expected):
     assert _flag(raw) is expected
-
-
-def test_an_empty_relationship_has_no_value_and_a_full_one_its_first():
-    assert _scalar([]) is None
-    assert _scalar(["a", "b"]) == "a"
-    assert _scalar([7]) == 7
-    assert _scalar(None) is None
-    assert _scalar(float("nan")) is None
-    assert _scalar("x") == "x"
 
 
 def test_equipment_with_no_in_service_flag_is_in_service(make_store):

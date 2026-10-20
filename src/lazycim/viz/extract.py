@@ -29,6 +29,7 @@ from loguru import logger
 from lazycim._names import local_name
 from lazycim.expressions import F
 from lazycim.lazy import CIMClass
+from lazycim.viz._read import number, scalar, table
 from lazycim.viz.graph import (
     ATTACHMENT_KINDS,
     Attachment,
@@ -111,32 +112,8 @@ def classify(repo: CIMRepository, class_uri: str) -> str | None:
 # ======================================================
 
 
-def _project(
-    repo: CIMRepository, class_name: str, namespace: str | None, **columns: Any
-) -> pd.DataFrame:
-    """One bulk projection, with every requested column present even if empty."""
-    query = repo.query(
-        CIMClass(class_name, class_name), namespace=namespace, polymorphic=False
-    )
-    return query.to_dataframe(**columns).reindex(columns=list(columns))
-
-
-def _scalar(value: Any) -> Any:
-    """A cell as one value: an unset or empty relationship becomes ``None``."""
-    if isinstance(value, list):
-        return value[0] if value else None
-    if value is None or pd.isna(value):
-        return None
-    return value
-
-
-def _kilovolts(value: Any) -> float | None:
-    value = _scalar(value)
-    return None if value is None else float(value)
-
-
 def _flag(value: Any) -> bool | None:
-    value = _scalar(value)
+    value = scalar(value)
     if value is None or isinstance(value, bool):
         return value
     return str(value).strip().lower() in {"true", "1"}
@@ -144,7 +121,7 @@ def _flag(value: Any) -> bool | None:
 
 def _rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
     return [
-        {key: _scalar(value) for key, value in row.items()}
+        {key: scalar(value) for key, value in row.items()}
         for row in frame.to_dict("records")
     ]
 
@@ -168,10 +145,9 @@ class _Containers:
     """Voltage levels, substations and regions, and how they nest."""
 
     def __init__(self, repo: CIMRepository) -> None:
-        levels = _project(
+        levels = table(
             repo,
             "VoltageLevel",
-            None,
             id=F._root,
             name=F.name,
             kv=F.BaseVoltage.nominalVoltage,
@@ -179,10 +155,9 @@ class _Containers:
         )
         self.voltage_levels = {r["id"]: r for r in _rows(levels)}
 
-        substations = _project(
+        substations = table(
             repo,
             "Substation",
-            None,
             id=F._root,
             name=F.name,
             region=F.Region,
@@ -234,7 +209,7 @@ class _Containers:
 
     def substation_kv(self, substation_id: str) -> float | None:
         found = [
-            _kilovolts(level["kv"])
+            number(level["kv"])
             for level in self.voltage_levels.values()
             if level["substation"] == substation_id
         ]
@@ -248,10 +223,9 @@ def extract_graph(repo: CIMRepository, level: str = "auto") -> GridGraph:
     logger.debug("Extracting a {} graph", level)
 
     terminals = _rows(
-        _project(
+        table(
             repo,
             "Terminal",
-            None,
             id=F._root,
             equipment=F.ConductingEquipment,
             cls=F.ConductingEquipment.cim_class_uri,
@@ -366,7 +340,7 @@ def _equipment(
         if kind == "switch":
             columns["open"] = F.open
             columns["normal_open"] = F.normalOpen
-        for row in _rows(_project(repo, class_name, namespace, **columns)):
+        for row in _rows(table(repo, class_name, namespace, **columns)):
             kinds[row["id"]] = kind
             flag = _flag(row["in_service"])
             # As lazycim.sim.topology.switch_states: the present state wins.
@@ -376,7 +350,7 @@ def _equipment(
                 "kind": kind,
                 "class_name": class_name,
                 "name": row["name"] or row["id"],
-                "kv": _kilovolts(row["kv"]),
+                "kv": number(row["kv"]),
                 "open": is_open,
                 "in_service": True if flag is None else flag,
             }
@@ -385,16 +359,15 @@ def _equipment(
 
 def _winding_voltages(repo: CIMRepository) -> dict[str, float | None]:
     """Voltage at each transformer terminal: the end's base voltage, else its rating."""
-    ends = _project(
+    ends = table(
         repo,
         "PowerTransformerEnd",
-        None,
         terminal=F.Terminal,
         kv=F.BaseVoltage.nominalVoltage,
         rated=F.ratedU,
     )
     return {
-        row["terminal"]: _kilovolts(row["kv"]) or _kilovolts(row["rated"])
+        row["terminal"]: number(row["kv"]) or number(row["rated"])
         for row in _rows(ends)
         if row["terminal"]
     }
@@ -402,10 +375,9 @@ def _winding_voltages(repo: CIMRepository) -> dict[str, float | None]:
 
 def _islands(repo: CIMRepository) -> dict[str, Container]:
     """For each topological node in an island, the island it belongs to."""
-    frame = _project(
+    frame = table(
         repo,
         "TopologicalIsland",
-        None,
         id=F._root,
         name=F.name,
         nodes=F.TopologicalNodes,
@@ -438,10 +410,9 @@ class _NodeTable:
         self.connectivity: dict[str, dict[str, Any]] = {}
 
         if level == "topological_node" or any(t["tn"] for t in terminals):
-            frame = _project(
+            frame = table(
                 repo,
                 "TopologicalNode",
-                None,
                 id=F._root,
                 name=F.name,
                 kv=F.BaseVoltage.nominalVoltage,
@@ -458,10 +429,9 @@ class _NodeTable:
             t["cn"] and not t["tn"] for t in terminals
         )
         if needs_connectivity:
-            frame = _project(
+            frame = table(
                 repo,
                 "ConnectivityNode",
-                None,
                 id=F._root,
                 name=F.name,
                 container=F.ConnectivityNodeContainer,
@@ -507,8 +477,8 @@ class _NodeTable:
         container_id = row.get("container")
         level = self.containers.voltage_levels.get(container_id)
         kv = (
-            _kilovolts(row.get("kv"))
-            or (_kilovolts(level["kv"]) if level else None)
+            number(row.get("kv"))
+            or (number(level["kv"]) if level else None)
             or incident_kv
         )
         topological_id = node_id if self.level == "topological_node" else row.get("tn")

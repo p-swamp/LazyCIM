@@ -18,12 +18,10 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
-
-import pandas as pd
+from typing import TYPE_CHECKING
 
 from lazycim.expressions import F
-from lazycim.lazy import CIMClass
+from lazycim.viz._read import scalar, table
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.overlay import FlowArrows, Overlay, ValueOverlay, values
 
@@ -44,24 +42,6 @@ __all__ = [
 BUILTINS: tuple[str, ...] = ("sv.voltage", "sv.angle", "loading", "flow_arrows")
 
 
-def _frame(repo: CIMRepository, name: str, **columns: Any) -> pd.DataFrame:
-    return (
-        repo.query(CIMClass(name, name))
-        .to_dataframe(**columns)
-        .reindex(columns=list(columns))
-    )
-
-
-def _one(value: Any) -> Any:
-    if isinstance(value, list):
-        value = value[0] if value else None
-    return (
-        None
-        if value is None or (isinstance(value, float) and math.isnan(value))
-        else value
-    )
-
-
 # ======================================================
 # State variables
 # ======================================================
@@ -77,11 +57,11 @@ def _node_results(
             "node level, not the substation level."
         )
 
-    frame = _frame(repo, "SvVoltage", node=F.TopologicalNode, v=F.v, angle=F.angle)
+    frame = table(repo, "SvVoltage", node=F.TopologicalNode, v=F.v, angle=F.angle)
     solved = {
-        _one(row["node"]): (float(row["v"]), float(row["angle"]))
+        scalar(row["node"]): (float(row["v"]), float(row["angle"]))
         for row in frame.to_dict("records")
-        if _one(row["node"]) is not None and _one(row["v"]) is not None
+        if scalar(row["node"]) is not None and scalar(row["v"]) is not None
     }
     if not solved:
         raise ValueError("The model has no SvVoltage results.")
@@ -89,8 +69,8 @@ def _node_results(
     if graph.level == "topological_node":
         return {n: solved[n] for n in graph.nodes if n in solved}
 
-    nodes = _frame(repo, "ConnectivityNode", id=F._root, tn=F.TopologicalNode)
-    owner = {row["id"]: _one(row["tn"]) for row in nodes.to_dict("records")}
+    nodes = table(repo, "ConnectivityNode", id=F._root, tn=F.TopologicalNode)
+    owner = {row["id"]: scalar(row["tn"]) for row in nodes.to_dict("records")}
     return {n: solved[owner[n]] for n in graph.nodes if owner.get(n) in solved}
 
 
@@ -113,7 +93,7 @@ def sv_angle(repo: CIMRepository, graph: GridGraph) -> ValueOverlay:
 
 def _terminals(repo: CIMRepository, graph: GridGraph) -> dict[str, list[str]]:
     """Terminal ids of each branch, in sequence order."""
-    frame = _frame(
+    frame = table(
         repo,
         "Terminal",
         id=F._root,
@@ -122,18 +102,18 @@ def _terminals(repo: CIMRepository, graph: GridGraph) -> dict[str, list[str]]:
     )
     found: dict[str, list[tuple[int, str]]] = defaultdict(list)
     for row in frame.to_dict("records"):
-        equipment = _one(row["equipment"])
+        equipment = scalar(row["equipment"])
         if equipment in graph.branches:
-            found[equipment].append((int(_one(row["sequence"]) or 0), row["id"]))
+            found[equipment].append((int(scalar(row["sequence"]) or 0), row["id"]))
     return {k: [t for _, t in sorted(v)] for k, v in found.items()}
 
 
 def _terminal_flows(repo: CIMRepository) -> dict[str, tuple[float, float]]:
-    frame = _frame(repo, "SvPowerFlow", terminal=F.Terminal, p=F.p, q=F.q)
+    frame = table(repo, "SvPowerFlow", terminal=F.Terminal, p=F.p, q=F.q)
     return {
-        _one(row["terminal"]): (float(row["p"]), float(row["q"]))
+        scalar(row["terminal"]): (float(row["p"]), float(row["q"]))
         for row in frame.to_dict("records")
-        if _one(row["terminal"]) is not None and _one(row["p"]) is not None
+        if scalar(row["terminal"]) is not None and scalar(row["p"]) is not None
     }
 
 
@@ -163,12 +143,12 @@ def flow_arrows(repo: CIMRepository, graph: GridGraph) -> FlowArrows:
 
 def _ratings(repo: CIMRepository) -> dict[str, float]:
     """The lowest current limit in amperes on each terminal."""
-    frame = _frame(
+    frame = table(
         repo, "CurrentLimit", value=F.value, terminal=F.OperationalLimitSet.Terminal
     )
     lowest: dict[str, float] = {}
     for row in frame.to_dict("records"):
-        terminal, amps = _one(row["terminal"]), _one(row["value"])
+        terminal, amps = scalar(row["terminal"]), scalar(row["value"])
         if terminal is not None and amps is not None:
             lowest[terminal] = min(float(amps), lowest.get(terminal, math.inf))
     return lowest
