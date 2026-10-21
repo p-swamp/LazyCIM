@@ -250,6 +250,12 @@ profile to its vocabulary. The example notebook
 [`examples/Svedala Grid.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Svedala%20Grid.ipynb)
 walks through it.
 
+To see the demo models drawn, Network Code data included, open the notebooks
+[`examples/Drawing Nordic44.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Drawing%20Nordic44.ipynb)
+and
+[`examples/Drawing Svedala.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Drawing%20Svedala.ipynb),
+or start with [Drawing in five minutes](../guide/drawing/index.md).
+
 ## Licensing
 
 !!! warning "Nordic44 is non-commercial"

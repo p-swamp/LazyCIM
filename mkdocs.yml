@@ -138,7 +138,15 @@ nav:
       - Transactions: guide/transactions.md
       - Exporting: guide/exporting.md
       - Simulator models: guide/simulation.md
-      - Drawing: guide/drawing.md
+      - Drawing:
+          - Drawing in five minutes: guide/drawing/index.md
+          - Choosing what to draw: guide/drawing/select.md
+          - Placing it: guide/drawing/layout.md
+          - Single-line diagrams: guide/drawing/sld.md
+          - Results and notes: guide/drawing/results.md
+          - Styles for papers: guide/drawing/style.md
+          - Output formats: guide/drawing/output.md
+          - A kind of your own: guide/drawing/kinds.md
       - Performance: guide/performance.md
       - Live data and cache expiry: guide/caching.md
       - Troubleshooting: guide/troubleshooting.md
