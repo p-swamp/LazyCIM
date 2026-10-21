@@ -215,8 +215,8 @@ class OverlayLayer:
 
     def _regions(self) -> None:
         self._outlines()
-        pad = self.style.node_size * 2.4
         for index, region in enumerate(self.regions):
+            pad = self.style.node_size * 2.4 if region.margin is None else region.margin
             found = self._group(region.ids)
             if not found:
                 continue

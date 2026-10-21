@@ -38,7 +38,6 @@ from lazycim.viz.geometry import along, centroid, square, unit
 from lazycim.viz.graph import Attachment, GridBranch, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import (
-    Annotation,
     Brace,
     Callout,
     FlowArrows,
@@ -148,7 +147,6 @@ class SceneBuilder(OverlayLayer, LegendLayer):
 
         self.values = [o for o in overlays if isinstance(o, ValueOverlay)]
         self.highlights = [o for o in overlays if isinstance(o, Highlight)]
-        self.annotations = [o for o in overlays if isinstance(o, Annotation)]
         self.regions = [o for o in overlays if isinstance(o, RegionOverlay)]
         self.marks = [o for o in overlays if isinstance(o, Mark)]
         self.outlines = [o for o in overlays if isinstance(o, Outline)]
@@ -686,24 +684,6 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         if self.label_mode != "none":
             requests = self._label_requests()
 
-        for note in self.annotations:
-            point = self._element_point(note.id)
-            if point is None:
-                continue
-            requests.append(
-                LabelRequest(
-                    f"note:{note.id}",
-                    note.text,
-                    point,
-                    self.style.node_size * 0.9,
-                    self.style.font_size * 0.95,
-                    1000.0,
-                    "annotation",
-                    "#000000",
-                    False,
-                    True,
-                )
-            )
         callouts = []
         for index, callout in enumerate(self.callouts):
             point = self._element_point(callout.near)
@@ -721,7 +701,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
                     "annotation",
                     "#000000",
                     False,
-                    True,
+                    callout.box,
                     SIDE_DIRECTIONS.get(callout.side or ""),
                 )
             )

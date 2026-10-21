@@ -617,19 +617,19 @@ def test_highlighting_an_attachment_highlights_its_node(small_grid, layout):
     assert "A" in by_id(scene, "highlight", Marker)
 
 
-def test_an_annotation_is_a_boxed_note_by_its_element(small_grid, layout):
-    scene = build(small_grid, layout, overlays=[overlay.annotate("D", "N-1")])
+def test_a_callout_is_a_boxed_note_by_its_element(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.callout("N-1", near="D")])
 
-    (note,) = scene.of_kind("annotation")
+    (note,) = scene.of_kind("callout")
     assert note.text == "N-1"
     assert note.boxed is True
 
 
-def test_an_annotation_on_a_branch_sits_by_its_middle(small_grid, layout):
-    scene = build(small_grid, layout, overlays=[overlay.annotate("AB", "overload")])
+def test_a_callout_on_a_branch_sits_by_its_middle(small_grid, layout):
+    scene = build(small_grid, layout, overlays=[overlay.callout("overload", near="AB")])
     nodes = by_id(scene, "node", Marker)
 
-    (note,) = scene.of_kind("annotation")
+    (note,) = scene.of_kind("callout")
     middle = (
         (nodes["A"].position[0] + nodes["B"].position[0]) / 2,
         (nodes["A"].position[1] + nodes["B"].position[1]) / 2,
@@ -773,12 +773,14 @@ def test_an_attachment_on_a_winding_node_keeps_clear_of_the_junction_leg():
     assert len(scene.of_kind("attachment")) == 1
 
 
-def test_annotating_a_three_winding_transformer_finds_its_junction():
+def test_a_callout_on_a_three_winding_transformer_finds_its_junction():
     layout = Layout({"a": (0, 0), "b": (6, 0), "c": (3, 6), "T": (3, 2)})
 
-    scene = build(three_winding(), layout, overlays=[overlay.annotate("T", "tap 3")])
+    scene = build(
+        three_winding(), layout, overlays=[overlay.callout("tap 3", near="T")]
+    )
 
-    assert [t.text for t in scene.of_kind("annotation")] == ["tap 3"]
+    assert [t.text for t in scene.of_kind("callout")] == ["tap 3"]
 
 
 def test_highlighting_a_three_winding_transformer_covers_all_its_legs():
@@ -795,7 +797,7 @@ def test_overlays_for_things_that_are_not_drawn_are_ignored(small_grid, layout):
         layout,
         overlays=[
             overlay.highlight("elsewhere"),
-            overlay.annotate("elsewhere", "?"),
+            overlay.callout("?", near="elsewhere"),
             overlay.mark("elsewhere", "fault"),
             overlay.region("elsewhere", label="Nowhere"),
         ],

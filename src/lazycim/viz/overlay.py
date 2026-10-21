@@ -1,9 +1,9 @@
-"""What to show on top of the grid: values, highlights, notes, areas and marks.
+"""What can be shown on top of the grid: values, halos, notes, areas and marks.
 
-Every constructor identifies objects by mRID, or accepts repository objects,
-queries and lists of them. Overlays are plain frozen data, resolved against a
-graph only when it is drawn, so one overlay works on any selection of the grid
-and ids the drawing does not contain are ignored.
+These are what the :class:`~lazycim.viz.figure.Figure` methods record; add them
+with those methods (``figure.highlight(...)``) rather than from here. Each is
+plain frozen data naming elements by mRID, resolved against the graph only when
+the figure is drawn, so ids the drawing does not contain are ignored.
 
 Examples
 --------
@@ -11,8 +11,6 @@ Examples
 >>> loading = overlay.values({"LINE-1": 0.62, "LINE-2": 0.97}, label="Loading")
 >>> loading.limits()
 (0.62, 0.97)
->>> overlay.highlight("LINE-2").ids
-('LINE-2',)
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -31,7 +29,6 @@ from lazycim.viz.style import colormap_color, gray_shade
 __all__ = [
     "CALLOUT_SIDES",
     "MARK_KINDS",
-    "Annotation",
     "Brace",
     "Callout",
     "FlowArrows",
@@ -41,9 +38,9 @@ __all__ = [
     "Overlay",
     "RegionOverlay",
     "ValueOverlay",
-    "annotate",
     "brace",
     "callout",
+    "flows",
     "highlight",
     "mark",
     "outline",
@@ -118,21 +115,13 @@ class Highlight(Overlay):
 
 
 @dataclass(frozen=True)
-class Annotation(Overlay):
-    """A short note attached to one element."""
-
-    id: str
-    text: str
-
-
-@dataclass(frozen=True)
 class Callout(Overlay):
-    """A boxed label next to one element, optionally with a dotted link to another.
+    """A note next to one element, optionally with a dotted link to another.
 
-    The box sits beside ``near``. With ``to``, a dotted line runs from the box
-    to that element, ending in an arrowhead unless ``arrow`` is false: a note
-    such as "PSS off" beside a generator, or a control signal drawn from a box
-    to a measurement point.
+    The note sits beside ``near``, in a box unless ``box`` is false. With
+    ``to``, a dotted line runs from it to that element, ending in an arrowhead
+    unless ``arrow`` is false: "PSS off" beside a generator, or a control
+    signal drawn from a box to a measurement point.
     """
 
     text: str
@@ -140,6 +129,7 @@ class Callout(Overlay):
     to: str | None = None
     arrow: bool = True
     side: str | None = None
+    box: bool = True
 
 
 @dataclass(frozen=True)
@@ -157,10 +147,15 @@ class Brace(Overlay):
 
 @dataclass(frozen=True)
 class RegionOverlay(Overlay):
-    """An outline drawn around a group of elements, with a label."""
+    """An outline drawn around a group of elements, with a label.
+
+    ``margin`` is how far it stands off the elements, in points; a little over
+    two node widths when ``None``.
+    """
 
     ids: tuple[str, ...]
     label: str | None = None
+    margin: float | None = None
 
 
 @dataclass(frozen=True)
@@ -277,17 +272,36 @@ def highlight(*objects: Any, color: str | None = None) -> Highlight:
     return Highlight(tuple(_identifiers(objects)), color)
 
 
-def annotate(obj: Any, text: str) -> Annotation:
-    """Attach a short note to an element."""
-    if not text:
-        raise ValueError("An annotation needs text.")
-    (identifier,) = _identifiers([obj])
-    return Annotation(identifier, text)
+def region(
+    *objects: Any, label: str | None = None, margin: float | None = None
+) -> RegionOverlay:
+    """Outline a group of elements and name the group.
+
+    Raises
+    ------
+    ValueError
+        For a negative margin.
+    """
+    if margin is not None and margin < 0:
+        raise ValueError(f"margin must not be negative, got {margin}.")
+    return RegionOverlay(tuple(_identifiers(objects)), label, margin)
 
 
-def region(*objects: Any, label: str | None = None) -> RegionOverlay:
-    """Outline a group of elements and name the group."""
-    return RegionOverlay(tuple(_identifiers(objects)), label)
+def flows(data: Any) -> FlowArrows:
+    """Arrows along branches from a signed number each, keyed by mRID or object.
+
+    Raises
+    ------
+    TypeError
+        For a value that is not a number.
+    """
+    found: dict[str, float] = {}
+    for key, value in _pairs(data):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise TypeError(f"Flow for {key!r} must be a number, got {value!r}.")
+        (identifier,) = _identifiers([key])
+        found[identifier] = float(value)
+    return FlowArrows(found)
 
 
 def mark(obj: Any, kind: str) -> Mark:
@@ -318,8 +332,9 @@ def callout(
     to: Any = None,
     arrow: bool = True,
     side: str | None = None,
+    box: bool = True,
 ) -> Callout:
-    """A boxed label beside ``near``, optionally linked by a dotted line to ``to``.
+    """A note beside ``near``, optionally linked by a dotted line to ``to``.
 
     Parameters
     ----------
@@ -338,7 +353,7 @@ def callout(
         raise ValueError("A callout needs text.")
     (place,) = _identifiers([near])
     target = None if to is None else _identifiers([to])[0]
-    return Callout(text, place, target, arrow, side)
+    return Callout(text, place, target, arrow, side, box)
 
 
 def brace(*objects: Any, label: str | None = None, side: str = "below") -> Brace:

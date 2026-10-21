@@ -54,6 +54,10 @@ class DrawingKind:
         Whether switches are drawn when ``switches=`` is not given; ``None``
         draws them only at connectivity-node level. ``False`` means the kind
         never draws them.
+    check : Callable | None
+        Takes what ``build`` takes and raises if it cannot be drawn, without
+        drawing it. :func:`~lazycim.viz.draw` calls it at once, so a mistake is
+        reported where it was made, not when the figure is first shown.
     """
 
     name: str
@@ -62,6 +66,7 @@ class DrawingKind:
     method: str = "auto"
     snap_to_grid: bool = False
     switches: bool | None = None
+    check: Callable[..., None] | None = None
 
 
 _KINDS: dict[str, DrawingKind] = {}

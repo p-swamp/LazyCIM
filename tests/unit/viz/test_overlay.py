@@ -10,7 +10,7 @@ import pytest
 from lazycim import L
 from lazycim.demo import load_toy
 from lazycim.viz import overlay
-from lazycim.viz.overlay import Annotation, Highlight, Mark, RegionOverlay, ValueOverlay
+from lazycim.viz.overlay import Highlight, Mark, RegionOverlay, ValueOverlay
 
 # ======================================================
 # Values
@@ -136,24 +136,22 @@ def test_highlight_accepts_a_list():
     assert overlay.highlight(["A", "B"]).ids == ("A", "B")
 
 
-def test_annotate_pairs_an_object_with_text():
-    result = overlay.annotate("A", "N-1 violated")
-
-    assert isinstance(result, Annotation)
-    assert (result.id, result.text) == ("A", "N-1 violated")
-
-
-def test_an_annotation_needs_text():
-    with pytest.raises(ValueError, match="text"):
-        overlay.annotate("A", "")
-
-
 def test_region_groups_objects_under_a_label():
     result = overlay.region("A", "B", label="Area 1")
 
     assert isinstance(result, RegionOverlay)
     assert result.ids == ("A", "B")
     assert result.label == "Area 1"
+    assert result.margin is None
+
+
+def test_a_region_may_stand_further_off():
+    assert overlay.region("A", margin=12.0).margin == 12.0
+
+
+def test_a_region_refuses_a_negative_margin():
+    with pytest.raises(ValueError, match="margin"):
+        overlay.region("A", margin=-1.0)
 
 
 @pytest.mark.parametrize("kind", ["fault", "outage"])
@@ -221,6 +219,20 @@ def test_a_callout_need_not_point_at_anything():
 
 def test_a_callout_can_do_without_the_arrowhead():
     assert overlay.callout("P-POD", near="A", to="B", arrow=False).arrow is False
+
+
+def test_a_callout_is_boxed_unless_told_otherwise():
+    assert overlay.callout("N-1", near="A").box is True
+    assert overlay.callout("N-1", near="A", box=False).box is False
+
+
+def test_flows_are_a_signed_number_per_branch():
+    assert overlay.flows({"AB": 5, "BC": -2.5}).flows == {"AB": 5.0, "BC": -2.5}
+
+
+def test_a_flow_must_be_a_number():
+    with pytest.raises(TypeError, match="AB"):
+        overlay.flows({"AB": "lots"})
 
 
 def test_a_callout_needs_text():

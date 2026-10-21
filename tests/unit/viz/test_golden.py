@@ -17,12 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from lazycim.viz import overlay
+from lazycim.viz import draw
 from lazycim.viz.layout import Layout
-from lazycim.viz.overlay import FlowArrows
 from lazycim.viz.scene import Scene
 from lazycim.viz.sld.builder import build_sld_scene
-from lazycim.viz.topology import build_topology_scene
 
 from .kundur import kundur_graph, kundur_layout
 
@@ -62,28 +60,33 @@ def check(name: str, scene: Scene) -> None:
 
 
 def test_the_two_area_diagram_is_unchanged():
-    scene = build_sld_scene(
-        kundur_graph(),
-        kundur_layout(),
-        style="ieee_2col",
-        title="Two-area system",
-        overlays=[
-            overlay.callout("TCSC", near="L8-9a"),
-            overlay.callout("P-POD", near="9", to="L9-10"),
-            overlay.brace("1", "2", "5", "6", label="Area 1"),
-            overlay.brace("3", "4", "10", "11", label="Area 2"),
-        ],
+    figure = (
+        draw(
+            kundur_graph(),
+            kind="sld",
+            layout=kundur_layout(),
+            style="ieee_2col",
+            title="Two-area system",
+        )
+        .callout("TCSC", "L8-9a")
+        .callout("P-POD", "9", to="L9-10")
+        .brace("1", "2", "5", "6", label="Area 1")
+        .brace("3", "4", "10", "11", label="Area 2")
     )
 
-    check("kundur_two_area", scene)
+    check("kundur_two_area", figure.scene)
 
 
 def test_the_two_area_diagram_in_grayscale_is_unchanged():
-    scene = build_sld_scene(
-        kundur_graph(), kundur_layout(), style="ieee_1col", grayscale=True
+    figure = draw(
+        kundur_graph(),
+        kind="sld",
+        layout=kundur_layout(),
+        style="ieee_1col",
+        grayscale=True,
     )
 
-    check("kundur_two_area_gray_1col", scene)
+    check("kundur_two_area_gray_1col", figure.scene)
 
 
 def test_a_dump_is_stable_text():
@@ -110,48 +113,48 @@ TOPOLOGY_POSITIONS = {
 def test_the_plain_topology_drawing_is_unchanged(small_grid):
     graph = small_grid.subgraph(set(TOPOLOGY_POSITIONS))
 
-    scene = build_topology_scene(
-        graph, Layout(TOPOLOGY_POSITIONS), style="ieee_1col", title="Plain"
+    figure = draw(
+        graph, layout=Layout(TOPOLOGY_POSITIONS), style="ieee_1col", title="Plain"
     )
 
-    check("topology_plain_1col", scene)
+    check("topology_plain_1col", figure.scene)
 
 
 def test_the_topology_drawing_with_every_overlay_is_unchanged(small_grid):
     graph = small_grid.subgraph(set(TOPOLOGY_POSITIONS))
 
-    scene = build_topology_scene(
-        graph,
-        Layout(TOPOLOGY_POSITIONS, waypoints={"DE": [(3.0, 0.75)]}),
-        style="ieee_2col",
-        overlays=[
-            overlay.values({"A": 1.0, "B": 3.0}, label="Angle"),
-            overlay.values({"AB": 0.4, "BC": 0.9}, label="Loading"),
-            overlay.highlight("CA", "D"),
-            overlay.annotate("D", "N-1"),
-            overlay.region("D", "E", label="Feeder"),
-            overlay.outline("Grid"),
-            overlay.mark("AB", "fault"),
-            overlay.mark("E", "outage"),
-            overlay.callout("Check", near="C", to="T1", side="above"),
-            overlay.brace("A", "B", label="Area", side="above"),
-            FlowArrows({"AB": 5.0, "BC": -2.0, "T1": 1.0, "DE": 3.0}),
-        ],
+    figure = (
+        draw(
+            graph,
+            layout=Layout(TOPOLOGY_POSITIONS, waypoints={"DE": [(3.0, 0.75)]}),
+            style="ieee_2col",
+        )
+        .values({"A": 1.0, "B": 3.0}, label="Angle")
+        .values({"AB": 0.4, "BC": 0.9}, label="Loading")
+        .highlight("CA", "D")
+        .callout("N-1", "D")
+        .region("D", "E", label="Feeder")
+        .region(label="Grid")
+        .mark("AB", kind="fault")
+        .mark("E", kind="outage")
+        .callout("Check", "C", to="T1", side="above")
+        .brace("A", "B", label="Area", side="above")
+        .flows({"AB": 5.0, "BC": -2.0, "T1": 1.0, "DE": 3.0})
     )
 
-    check("topology_overlays_2col", scene)
+    check("topology_overlays_2col", figure.scene)
 
 
 def test_the_topology_drawing_in_grayscale_without_attachments_is_unchanged(small_grid):
     graph = small_grid.subgraph(set(TOPOLOGY_POSITIONS))
 
-    scene = build_topology_scene(
+    figure = draw(
         graph,
-        Layout(TOPOLOGY_POSITIONS),
+        layout=Layout(TOPOLOGY_POSITIONS),
         style="ieee_2col",
         grayscale=True,
         labels="nodes",
         attachments=False,
     )
 
-    check("topology_gray_nodes_2col", scene)
+    check("topology_gray_nodes_2col", figure.scene)

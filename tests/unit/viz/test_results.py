@@ -6,15 +6,16 @@ import math
 
 import pytest
 
-from lazycim.viz import draw_topology, overlay
+from lazycim.viz import draw_topology
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.overlay import FlowArrows, ValueOverlay
 from lazycim.viz.results import (
-    BUILTINS,
+    RESULTS,
     branch_flows,
     flow_arrows,
     loading,
-    resolve_overlays,
+    read_flows,
+    read_values,
     sv_angle,
     sv_voltage,
 )
@@ -126,33 +127,32 @@ def test_loading_without_any_rating_is_an_error(mini_repository):
 # ======================================================
 
 
-def test_the_built_in_names_are_listed():
-    assert BUILTINS == ("sv.voltage", "sv.angle", "loading", "flow_arrows")
+def test_the_results_are_named_plainly():
+    assert tuple(RESULTS) == ("voltage", "angle", "loading")
 
 
-def test_names_resolve_to_overlays_and_objects_pass_through(solved_repository, graph):
-    highlight = overlay.highlight("L12")
-
-    resolved = resolve_overlays(solved_repository, graph, ["sv.voltage", highlight])
-
-    assert isinstance(resolved[0], ValueOverlay)
-    assert resolved[1] is highlight
+@pytest.mark.parametrize("name", ["voltage", "angle", "loading"])
+def test_a_result_is_read_by_name(solved_repository, graph, name):
+    assert isinstance(read_values(solved_repository, graph, name), ValueOverlay)
 
 
-def test_an_unknown_name_lists_the_built_ins(solved_repository, graph):
-    with pytest.raises(ValueError, match=r"sv\.voltage.*flow_arrows"):
-        resolve_overlays(solved_repository, graph, ["sv.current"])
+def test_an_unknown_name_lists_the_results(solved_repository, graph):
+    with pytest.raises(ValueError, match=r"'sv\.voltage'.*voltage.*angle.*loading"):
+        read_values(solved_repository, graph, "sv.voltage")
 
 
-def test_names_need_the_repository(graph):
+def test_a_result_needs_the_repository(graph):
     with pytest.raises(ValueError, match="repository"):
-        resolve_overlays(None, graph, ["sv.voltage"])
+        read_values(None, graph, "voltage")
 
 
-def test_without_names_no_repository_is_needed(graph):
-    highlight = overlay.highlight("L12")
+def test_flows_are_read_as_arrows(solved_repository, graph):
+    assert isinstance(read_flows(solved_repository, graph), FlowArrows)
 
-    assert resolve_overlays(None, graph, [highlight]) == [highlight]
+
+def test_flows_need_the_repository(graph):
+    with pytest.raises(ValueError, match="repository"):
+        read_flows(None, graph)
 
 
 # ======================================================
@@ -161,8 +161,8 @@ def test_without_names_no_repository_is_needed(graph):
 
 
 def test_named_overlays_are_drawn(solved_repository):
-    figure = draw_topology(
-        solved_repository, overlays=["sv.voltage", "loading", "flow_arrows"]
+    figure = (
+        draw_topology(solved_repository).values("voltage").values("loading").flows()
     )
 
     assert len(figure.scene.of_type(Colorbar)) == 2
@@ -171,7 +171,7 @@ def test_named_overlays_are_drawn(solved_repository):
 
 
 def test_an_arrow_points_along_the_line_the_way_power_flows(solved_repository):
-    figure = draw_topology(solved_repository, overlays=["flow_arrows"])
+    figure = draw_topology(solved_repository).flows()
     nodes = {m.id: m.position for m in figure.scene.of_kind("node")}
     arrows = {a.id: a for a in figure.scene.of_kind("flow_arrow")}
 

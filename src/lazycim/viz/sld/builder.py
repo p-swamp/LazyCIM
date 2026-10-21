@@ -20,6 +20,7 @@ import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from itertools import pairwise
+from typing import Any
 
 from loguru import logger
 
@@ -39,6 +40,7 @@ from lazycim.viz.scene import Point, Polyline, Scene
 from lazycim.viz.sld.ports import SIDE_VECTORS, BarPlan, plan_bar
 from lazycim.viz.sld.router import LinkRequest, route_links, route_to_point
 from lazycim.viz.style import Style
+from lazycim.viz.topology import check_topology
 
 __all__ = ["SLD_LEVELS", "build_sld_scene"]
 
@@ -46,8 +48,27 @@ __all__ = ["SLD_LEVELS", "build_sld_scene"]
 SLD_LEVELS: tuple[str, ...] = ("bus", "substation")
 
 
+def check_sld(graph: GridGraph, layout: Layout, **options: Any) -> None:
+    """Raise what :func:`build_sld_scene` would, without building."""
+    _check_level(graph)
+    check_topology(graph, layout, **{"labels": "nodes", **options})
+
+
+def _check_level(graph: GridGraph) -> None:
+    if graph.level not in SLD_LEVELS:
+        raise ValueError(
+            f"A single-line diagram is drawn at bus level, not from a "
+            f"{graph.level!r} graph; use level='bus' or 'substation'."
+        )
+
+
 @register_kind(
-    "sld", labels="nodes", method="stress", snap_to_grid=True, switches=False
+    "sld",
+    labels="nodes",
+    method="stress",
+    snap_to_grid=True,
+    switches=False,
+    check=check_sld,
 )
 def build_sld_scene(
     graph: GridGraph,
@@ -82,11 +103,7 @@ def build_sld_scene(
         bus, not the breakers and disconnectors between them. Also for a
         layout with a node missing, or an unknown label mode.
     """
-    if graph.level not in SLD_LEVELS:
-        raise ValueError(
-            f"A single-line diagram is drawn at bus level, not from a "
-            f"{graph.level!r} graph; use level='bus' or 'substation'."
-        )
+    _check_level(graph)
     resolved, chosen, attachments = prepare(
         graph,
         layout,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from lazycim import F, L
-from lazycim.viz import draw_sld, layout, overlay, select
+from lazycim.viz import draw_sld, layout, select
 from lazycim.viz.figure import Figure
 from lazycim.viz.layout import Layout
 from lazycim.viz.scene import Polyline
@@ -66,8 +66,8 @@ def test_the_substation_level_is_drawn_with_a_bar_per_substation(mini_repository
     assert set(bars(figure)) == {"S1", "S2", "S3"}
 
 
-def test_overlays_and_names_work_as_in_a_topology(solved_repository):
-    figure = draw_sld(solved_repository, overlays=["sv.voltage", "flow_arrows"])
+def test_results_are_drawn_as_in_a_topology(solved_repository):
+    figure = draw_sld(solved_repository).values("voltage").flows()
 
     assert figure.scene.of_kind("flow_arrow")
     assert figure.scene.meta["values"]
@@ -103,7 +103,7 @@ def test_the_query_shortcut_still_lists_the_kinds(mini_repository):
         mini_repository.query(L.ACLineSegments).draw("hologram")
 
 
-def test_an_overlay_object_passes_through(small_grid):
-    figure = draw_sld(small_grid, overlays=[overlay.highlight("A")])
+def test_a_highlight_is_drawn_on_a_bar(small_grid):
+    figure = draw_sld(small_grid).highlight("A")
 
     assert figure.scene.of_kind("highlight")

@@ -6,8 +6,8 @@ come from ``CurrentLimit``s on ``OperationalLimitSet``s. These functions read
 them with a few bulk projections and return ordinary overlays, so everything
 downstream treats them like any other values you supply.
 
-They are also available by name, for ``draw_topology(overlays=[...])``:
-``"sv.voltage"``, ``"sv.angle"``, ``"loading"`` and ``"flow_arrows"``.
+A figure reads them by name: ``figure.values("voltage")``, ``"angle"`` or
+``"loading"``, and ``figure.flows()``.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -17,29 +17,27 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from lazycim.expressions import F
 from lazycim.viz._read import scalar, table
 from lazycim.viz.graph import GridGraph
-from lazycim.viz.overlay import FlowArrows, Overlay, ValueOverlay, values
+from lazycim.viz.overlay import FlowArrows, ValueOverlay, values
 
 if TYPE_CHECKING:
     from lazycim.repository import CIMRepository
 
 __all__ = [
-    "BUILTINS",
+    "RESULTS",
     "branch_flows",
     "flow_arrows",
     "loading",
-    "resolve_overlays",
+    "read_flows",
+    "read_values",
     "sv_angle",
     "sv_voltage",
 ]
-
-#: The overlays that can be asked for by name.
-BUILTINS: tuple[str, ...] = ("sv.voltage", "sv.angle", "loading", "flow_arrows")
 
 
 # ======================================================
@@ -197,35 +195,44 @@ def loading(repo: CIMRepository, graph: GridGraph) -> ValueOverlay:
 # By name
 # ======================================================
 
+#: The results ``Figure.values`` reads by name.
+RESULTS: dict[str, Callable[[CIMRepository, GridGraph], ValueOverlay]] = {
+    "voltage": sv_voltage,
+    "angle": sv_angle,
+    "loading": loading,
+}
 
-def resolve_overlays(
-    repo: CIMRepository | None, graph: GridGraph, overlays: Iterable[Overlay | str]
-) -> list[Overlay]:
-    """Turn built-in names into overlays; pass real overlays through.
+
+def _needs(repo: CIMRepository | None, what: str) -> CIMRepository:
+    if repo is None:
+        raise ValueError(
+            f"{what} is read from the model, which needs the repository, not a "
+            "bare graph."
+        )
+    return repo
+
+
+def read_values(
+    repo: CIMRepository | None, graph: GridGraph, name: str
+) -> ValueOverlay:
+    """One of :data:`RESULTS`, read from the model.
 
     Raises
     ------
     ValueError
-        For an unknown name, or a name given without a repository to read.
+        For an unknown name, or when there is no repository to read.
     """
-    builders = {
-        "sv.voltage": sv_voltage,
-        "sv.angle": sv_angle,
-        "loading": loading,
-        "flow_arrows": flow_arrows,
-    }
-    resolved: list[Overlay] = []
-    for item in overlays:
-        if not isinstance(item, str):
-            resolved.append(item)
-            continue
-        if item not in builders:
-            raise ValueError(
-                f"Unknown overlay {item!r}; the built-in ones are {BUILTINS}."
-            )
-        if repo is None:
-            raise ValueError(
-                f"Overlay {item!r} reads results, which needs the repository."
-            )
-        resolved.append(builders[item](repo, graph))
-    return resolved
+    if name not in RESULTS:
+        raise ValueError(f"Unknown result {name!r}; use one of {tuple(RESULTS)}.")
+    return RESULTS[name](_needs(repo, f"The {name!r} result"), graph)
+
+
+def read_flows(repo: CIMRepository | None, graph: GridGraph) -> FlowArrows:
+    """The flow arrows of the solved case in the model.
+
+    Raises
+    ------
+    ValueError
+        When there is no repository to read.
+    """
+    return flow_arrows(_needs(repo, "Power flow"), graph)

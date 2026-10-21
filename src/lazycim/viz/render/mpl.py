@@ -65,13 +65,16 @@ _UNDATED: dict[str, dict[str, Any]] = {
 }
 
 
-def render_scene(scene: Scene) -> MplFigure:
+def render_scene(scene: Scene, into: MplFigure | None = None) -> MplFigure:
     """Draw a scene as a matplotlib figure.
 
     Parameters
     ----------
     scene : Scene
         The drawing, in page coordinates (points).
+    into : matplotlib.figure.Figure, optional
+        A figure to draw on, such as one ``pyplot`` manages for a window. A new
+        one, of exactly the page's size, by default.
 
     Returns
     -------
@@ -80,7 +83,7 @@ def render_scene(scene: Scene) -> MplFigure:
         write it through :func:`write_scene`, or ``Figure.savefig``.
     """
     with matplotlib.rc_context(_RC):
-        figure = MplFigure(figsize=(scene.width / 72.0, scene.height / 72.0))
+        figure = into or MplFigure(figsize=(scene.width / 72.0, scene.height / 72.0))
         axes = figure.add_axes((0.0, 0.0, 1.0, 1.0))
         axes.set_xlim(0.0, scene.width)
         axes.set_ylim(0.0, scene.height)

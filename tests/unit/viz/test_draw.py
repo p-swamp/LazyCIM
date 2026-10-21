@@ -6,7 +6,7 @@ import pytest
 
 from lazycim import F, L
 from lazycim.demo import load_toy
-from lazycim.viz import draw_topology, layout, overlay, select
+from lazycim.viz import draw_topology, layout, select
 from lazycim.viz.figure import Figure
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout import Layout
@@ -127,8 +127,7 @@ def test_style_title_labels_and_overlays_are_applied(small_grid):
         grayscale=True,
         title="Hello",
         labels="none",
-        overlays=[overlay.highlight("AB")],
-    )
+    ).highlight("AB")
 
     assert figure.scene.width == pytest.approx(181.9 / 25.4 * 72)
     assert figure.scene.style.grayscale is True

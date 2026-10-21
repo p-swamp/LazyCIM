@@ -1,34 +1,47 @@
-"""The finished drawing: a scene plus the graph and layout it came from."""
+"""The finished drawing: what was drawn, where, and what was added on top.
+
+A :class:`Figure` comes from :func:`lazycim.viz.draw`. Its methods add to it,
+like a matplotlib axes': each changes the figure in place and returns it, so
+calls can be made one by one or chained. The drawing itself is built when it
+is needed, by :meth:`Figure.draw`, which saving and showing call for you.
+"""
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
 # SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from lazycim.viz import overlay as overlays
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout import Layout
 from lazycim.viz.scene import Scene
+from lazycim.viz.select import Selection, _identifiers
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure as MplFigure
     from plotly.graph_objects import Figure as PlotlyFigure
+
+    from lazycim.repository import CIMRepository
 
 __all__ = ["Figure"]
 
 #: Every file extension :meth:`Figure.save` writes.
 FORMATS: tuple[str, ...] = (".html", ".pdf", ".png", ".svg", ".tex", ".tikz")
 
+#: Builds the scene from the overlays added so far.
+SceneBuilder = Callable[[tuple[overlays.Overlay, ...]], Scene]
+
 
 class Figure:
-    """A drawing, ready to save or show.
+    """A drawing, ready to add to, save or show.
 
     Attributes
     ----------
-    scene : Scene
-        Every primitive on the page, in page coordinates.
     graph : GridGraph
         What was drawn, after selection.
     layout : Layout
@@ -38,15 +51,233 @@ class Figure:
 
     Examples
     --------
-    >>> from lazycim.viz import draw_topology  # doctest: +SKIP
-    >>> figure = draw_topology(repo, style="ieee_1col")  # doctest: +SKIP
-    >>> figure.save("grid.pdf")  # doctest: +SKIP
+    >>> from lazycim.demo import load_toy
+    >>> from lazycim.viz import draw
+    >>> figure = draw(load_toy()).highlight("LINE-2").callout("Busy", "LINE-2")
+    >>> [p.id for p in figure.scene.of_kind("highlight")]
+    ['LINE-2']
     """
 
-    def __init__(self, scene: Scene, graph: GridGraph, layout: Layout) -> None:
-        self.scene = scene
+    def __init__(
+        self,
+        graph: GridGraph,
+        layout: Layout,
+        build: SceneBuilder,
+        *,
+        repository: CIMRepository | None = None,
+    ) -> None:
         self.graph = graph
         self.layout = layout
+        self._build = build
+        self._repository = repository
+        self._overlays: list[overlays.Overlay] = []
+        self._scene: Scene | None = None
+        self._matplotlib: MplFigure | None = None
+
+    # ------------------------------------------------------
+    # Building
+    # ------------------------------------------------------
+
+    def draw(self) -> Figure:
+        """Build the drawing now: the page, the labels, the legend.
+
+        Saving, showing and :attr:`scene` call it when something changed, so it
+        is never needed; call it to settle the drawing at a given moment, for
+        example to read ``scene.meta["dropped_labels"]`` before saving. Calling
+        it again with nothing added does nothing.
+        """
+        if self._scene is None:
+            self._scene = self._build(tuple(self._overlays))
+        return self
+
+    @property
+    def scene(self) -> Scene:
+        """Every primitive on the page, in page coordinates; drawn when needed."""
+        self.draw()
+        assert self._scene is not None
+        return self._scene
+
+    def _add(self, *items: overlays.Overlay) -> Figure:
+        self._overlays.extend(items)
+        self._scene = None
+        self._matplotlib = None
+        return self
+
+    def _ids(self, targets: Iterable[Any]) -> list[str]:
+        """The ids some targets stand for.
+
+        A target is an mRID, a CIM object, a query or a list of them, or a
+        :class:`~lazycim.viz.select.Selection`, which stands for its nodes and
+        the branches that run between them.
+        """
+        found: list[str] = []
+        for target in targets:
+            if isinstance(target, Selection):
+                nodes = target.nodes(self.graph)
+                found += sorted(nodes)
+                found += sorted(
+                    b.id for b in self.graph.branches.values() if set(b.nodes) <= nodes
+                )
+            else:
+                found += _identifiers([target])
+        return found
+
+    def _one(self, target: Any) -> str:
+        ids = self._ids([target])
+        if len(ids) != 1:
+            raise ValueError(f"Expected one element, got {len(ids)} from {target!r}.")
+        return ids[0]
+
+    # ------------------------------------------------------
+    # What to add
+    # ------------------------------------------------------
+
+    def values(
+        self,
+        data: Any,
+        *,
+        label: str | None = None,
+        cmap: str | None = None,
+        vmin: float | None = None,
+        vmax: float | None = None,
+        target: str = "auto",
+    ) -> Figure:
+        """Colour elements by a number each, with a colour bar.
+
+        Parameters
+        ----------
+        data : str | Mapping | pandas.Series | Iterable[tuple[object, float]]
+            One of the results the model holds: ``"voltage"`` (kV) or
+            ``"angle"`` (degrees) at each node, from ``SvVoltage``, or
+            ``"loading"``, each branch's current over its lowest current limit.
+            Or values of your own, keyed by mRID, or pairs of ``(object,
+            value)``. Missing values (``None``, NaN) are skipped.
+        label : str, optional
+            Names the quantity on the colour bar.
+        cmap : str, optional
+            A matplotlib colormap; ``"cividis"`` by default, which reads with
+            colour blindness. Grayscale styles use shades of gray.
+        vmin, vmax : float, optional
+            The ends of the colour scale; the range of the data when omitted.
+        target : str
+            ``"node"`` or ``"branch"`` to colour only those, or ``"auto"``.
+
+        Raises
+        ------
+        ValueError
+            For an unknown result name, a result read without a repository, or
+            values that are not numbers.
+        """
+        if isinstance(data, str):
+            from lazycim.viz.results import read_values
+
+            found = read_values(self._repository, self.graph, data)
+            changes = {
+                key: value
+                for key, value in (
+                    ("label", label),
+                    ("cmap", cmap),
+                    ("vmin", vmin),
+                    ("vmax", vmax),
+                )
+                if value is not None
+            }
+            return self._add(replace(found, **changes))
+        return self._add(
+            overlays.values(
+                data,
+                label=label or "",
+                cmap=cmap or "cividis",
+                vmin=vmin,
+                vmax=vmax,
+                target=target,
+            )
+        )
+
+    def flows(self, data: Any = None) -> Figure:
+        """An arrow along each branch, pointing the way power flows.
+
+        Parameters
+        ----------
+        data : Mapping | Iterable[tuple[object, float]] | None
+            A signed number per branch, positive from its first node towards its
+            last. ``None`` reads the active power of the solved case in the
+            model (``SvPowerFlow``).
+        """
+        if data is None:
+            from lazycim.viz.results import read_flows
+
+            return self._add(read_flows(self._repository, self.graph))
+        return self._add(overlays.flows(data))
+
+    def highlight(self, *targets: Any, color: str | None = None) -> Figure:
+        """Emphasise elements with a soft halo; yellow, or gray in grayscale."""
+        return self._add(overlays.highlight(self._ids(targets), color=color))
+
+    def mark(self, *targets: Any, kind: str = "fault") -> Figure:
+        """Flag elements as faulted (``"fault"``) or out of service (``"outage"``)."""
+        return self._add(*(overlays.mark(i, kind) for i in self._ids(targets)))
+
+    def callout(
+        self,
+        text: str,
+        near: Any,
+        *,
+        to: Any = None,
+        side: str | None = None,
+        arrow: bool = True,
+        box: bool = True,
+    ) -> Figure:
+        """A note beside an element, boxed unless ``box=False``.
+
+        Parameters
+        ----------
+        text : str
+            What it says: "PSS off", "N-1", "TCSC".
+        near : str | object
+            The element it sits beside.
+        to : str | object, optional
+            Another element a dotted line runs to from the note, ending in an
+            arrowhead unless ``arrow=False``.
+        side : str, optional
+            ``"above"``, ``"below"``, ``"left"`` or ``"right"`` to keep it on
+            that side; anywhere with room by default.
+        box : bool
+            Draw it in a box, or as plain text.
+        """
+        return self._add(
+            overlays.callout(
+                text,
+                self._one(near),
+                to=None if to is None else self._one(to),
+                arrow=arrow,
+                side=side,
+                box=box,
+            )
+        )
+
+    def region(
+        self, *targets: Any, label: str | None = None, margin: float | None = None
+    ) -> Figure:
+        """Outline a group of elements and name it; with no targets, the whole drawing.
+
+        ``margin`` is how far the outline stands off the elements, in points.
+        """
+        if not targets:
+            return self._add(overlays.outline(label, margin))
+        return self._add(
+            overlays.region(self._ids(targets), label=label, margin=margin)
+        )
+
+    def brace(
+        self, *targets: Any, label: str | None = None, side: str = "below"
+    ) -> Figure:
+        """A curly brace below (or ``side="above"``) a group, with a name: "Area 1"."""
+        return self._add(overlays.brace(self._ids(targets), label=label, side=side))
+
+    # ------------------------------------------------------
+    # Output
+    # ------------------------------------------------------
 
     def save(
         self,
@@ -97,6 +328,30 @@ class Figure:
         write_scene(self.scene, target, extension[1:], dpi=dpi, transparent=transparent)
         return target
 
+    def show(self) -> Figure:
+        """Show the figure: inline in a notebook, else in a matplotlib window."""
+        try:
+            from IPython import get_ipython
+
+            shell = get_ipython()
+        except ImportError:  # pragma: no cover - IPython comes with notebooks
+            shell = None
+        if shell is not None and getattr(shell, "kernel", None) is not None:
+            from IPython.display import display
+
+            display(self)
+            return self
+
+        import matplotlib.pyplot as plt
+
+        from lazycim.viz.render.mpl import render_scene
+
+        scene = self.scene
+        window = plt.figure(figsize=(scene.width / 72.0, scene.height / 72.0))
+        render_scene(scene, into=window)
+        plt.show()
+        return self
+
     def to_plotly(self) -> PlotlyFigure:
         """The drawing as an interactive Plotly figure.
 
@@ -122,10 +377,12 @@ class Figure:
         return scene_to_tikz(self.scene, standalone=standalone)
 
     def to_matplotlib(self) -> MplFigure:
-        """The drawing as a matplotlib figure, for further adjustment."""
-        from lazycim.viz.render.mpl import render_scene
+        """The drawing as a matplotlib figure, kept until something is added."""
+        if self._matplotlib is None:
+            from lazycim.viz.render.mpl import render_scene
 
-        return render_scene(self.scene)
+            self._matplotlib = render_scene(self.scene)
+        return self._matplotlib
 
     def to_svg(self) -> str:
         """The drawing as an ``<svg>`` element, ready to embed in a web page.
@@ -133,8 +390,8 @@ class Figure:
         Examples
         --------
         >>> from lazycim.demo import load_toy
-        >>> from lazycim.viz import draw_topology
-        >>> draw_topology(load_toy()).to_svg().startswith("<svg")
+        >>> from lazycim.viz import draw
+        >>> draw(load_toy()).to_svg().startswith("<svg")
         True
         """
         text = self._rendered("svg").decode("utf-8")

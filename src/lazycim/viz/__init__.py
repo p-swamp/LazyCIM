@@ -24,7 +24,6 @@ from typing import Any
 # extra that provides that module's dependencies; ``None`` marks a name that
 # needs no extra and so is always available.
 _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
-    "Annotation": ("lazycim.viz.overlay", None),
     "Attachment": ("lazycim.viz.graph", None),
     "Brace": ("lazycim.viz.overlay", None),
     "Callout": ("lazycim.viz.overlay", None),
@@ -85,7 +84,6 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
-    "Annotation",
     "Attachment",
     "Brace",
     "Callout",

@@ -32,7 +32,7 @@ def scene(small_grid):
         title="Small <grid> & co",
         overlays=[
             overlay.values({"A": 1.5, "AB": 0.4}, label="Quantity"),
-            overlay.annotate("D", "N-1"),
+            overlay.callout("N-1", near="D"),
             overlay.region("D", "E", label="Feeder"),
             overlay.mark("BC", "fault"),
         ],
@@ -218,7 +218,7 @@ def test_the_figure_serialises_to_json(plotly_figure):
 
 
 def test_a_figure_gives_plotly_and_saves_as_html(scene, small_grid, tmp_path):
-    figure = Figure(scene, small_grid, Layout(POSITIONS))
+    figure = Figure(small_grid, Layout(POSITIONS), lambda overlays: scene)
 
     assert figure.to_plotly().data
     path = figure.save(tmp_path / "grid.html")
@@ -229,7 +229,7 @@ def test_a_figure_gives_plotly_and_saves_as_html(scene, small_grid, tmp_path):
 
 
 def test_the_html_is_reproducible(scene, small_grid, tmp_path):
-    figure = Figure(scene, small_grid, Layout(POSITIONS))
+    figure = Figure(small_grid, Layout(POSITIONS), lambda overlays: scene)
     first = figure.save(tmp_path / "a.html").read_text(encoding="utf-8")
     second = figure.save(tmp_path / "b.html").read_text(encoding="utf-8")
 

@@ -11,6 +11,7 @@ itself is :class:`~lazycim.viz.builder.base.SceneBuilder`'s.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from lazycim.viz.builder.base import (
     CROWDED_NODES_PER_INCH,
@@ -27,8 +28,27 @@ from lazycim.viz.style import Style
 
 __all__ = ["CROWDED_NODES_PER_INCH", "LABEL_MODES", "build_topology_scene"]
 
+#: What prepare() checks, with the defaults of a build.
+_CHECKED = {
+    "style": None,
+    "grayscale": None,
+    "overlays": (),
+    "labels": "stations",
+    "overlap": "drop",
+    "attachments": None,
+}
 
-@register_kind("topology", labels="stations")
+
+def _pick(options: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in options.items() if key in _CHECKED}
+
+
+def check_topology(graph: GridGraph, layout: Layout, **options: Any) -> None:
+    """Raise what :func:`build_topology_scene` would, without building."""
+    prepare(graph, layout, **{**_CHECKED, **_pick(options)})
+
+
+@register_kind("topology", labels="stations", check=check_topology)
 def build_topology_scene(
     graph: GridGraph,
     layout: Layout,

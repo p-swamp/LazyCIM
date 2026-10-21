@@ -1,0 +1,295 @@
+"""Adding to a figure: overlay methods, in place, one by one or chained, and draw()."""
+
+from __future__ import annotations
+
+import pytest
+
+from lazycim import L
+from lazycim.viz import draw, select
+from lazycim.viz.figure import Figure
+from lazycim.viz.scene import Marker, Polyline, Region, SymbolRef, Text
+
+# ======================================================
+# Calling convention
+# ======================================================
+
+METHODS = [
+    ("values", ({"A": 1.0, "B": 2.0},), {}),
+    ("flows", ({"AB": 1.0},), {}),
+    ("highlight", ("A",), {}),
+    ("mark", ("A",), {}),
+    ("callout", ("Note", "A"), {}),
+    ("region", ("A", "B"), {}),
+    ("brace", ("A", "B"), {}),
+]
+
+
+@pytest.mark.parametrize(("name", "args", "kwargs"), METHODS)
+def test_every_method_returns_the_figure_itself(small_grid, name, args, kwargs):
+    figure = draw(small_grid)
+
+    assert getattr(figure, name)(*args, **kwargs) is figure
+
+
+def test_chained_calls_and_separate_calls_draw_the_same(small_grid):
+    def dump(figure: Figure):
+        return [(type(p).__name__, p.kind, p.id) for p in figure.scene.primitives]
+
+    chained = draw(small_grid).highlight("AB").callout("N-1", "D").mark("E")
+    separate = draw(small_grid)
+    separate.highlight("AB")
+    separate.callout("N-1", "D")
+    separate.mark("E")
+
+    assert dump(chained) == dump(separate)
+
+
+def test_overlays_are_drawn_whenever_they_are_added(small_grid):
+    figure = draw(small_grid)
+    before = figure.scene
+
+    figure.highlight("AB")
+
+    assert not before.of_kind("highlight")
+    assert figure.scene.of_kind("highlight")
+
+
+# ======================================================
+# draw()
+# ======================================================
+
+
+def test_draw_builds_the_scene_and_returns_the_figure(small_grid):
+    figure = draw(small_grid)
+
+    assert figure.draw() is figure
+
+
+def test_drawing_again_without_a_change_keeps_the_same_scene(small_grid):
+    figure = draw(small_grid).draw()
+    scene = figure.scene
+
+    assert figure.draw().scene is scene
+
+
+def test_a_new_overlay_makes_the_next_draw_build_afresh(small_grid):
+    figure = draw(small_grid).draw()
+    scene = figure.scene
+
+    figure.mark("A").draw()
+
+    assert figure.scene is not scene
+
+
+def test_saving_draws_what_was_added(small_grid, tmp_path):
+    figure = draw(small_grid).callout("Hello", "A")
+
+    figure.save(tmp_path / "grid.tikz")
+
+    assert "Hello" in (tmp_path / "grid.tikz").read_text(encoding="utf-8")
+
+
+def test_the_matplotlib_figure_is_kept_until_something_changes(small_grid):
+    pytest.importorskip("matplotlib")
+    figure = draw(small_grid)
+
+    first = figure.to_matplotlib()
+    assert figure.to_matplotlib() is first
+
+    figure.highlight("A")
+    assert figure.to_matplotlib() is not first
+
+
+def test_show_outside_a_notebook_opens_a_window(small_grid, monkeypatch):
+    shown = []
+    import matplotlib.pyplot as plt
+
+    monkeypatch.setattr(plt, "show", lambda *a, **k: shown.append(True))
+
+    figure = draw(small_grid)
+    assert figure.show() is figure
+    assert shown == [True]
+
+
+# ======================================================
+# Targets: mRIDs, objects, queries, selections
+# ======================================================
+
+
+def test_a_highlight_takes_mrids(small_grid):
+    figure = draw(small_grid).highlight("A", "AB")
+
+    assert {p.id for p in figure.scene.of_kind("highlight")} == {"A", "AB"}
+
+
+def test_a_highlight_takes_a_query(mini_repository):
+    lines = mini_repository.query(L.ACLineSegments)
+
+    figure = draw(mini_repository).highlight(lines)
+
+    assert {p.id for p in figure.scene.of_kind("highlight")} == {"L12", "L13", "L23"}
+
+
+def test_a_highlight_of_a_selection_covers_its_nodes_and_the_branches_between(
+    small_grid,
+):
+    figure = draw(small_grid).highlight(select.voltage(max_kv=200))
+
+    ids = {p.id for p in figure.scene.of_kind("highlight")}
+    assert ids == {"D", "E", "DE"}
+
+
+def test_a_highlight_colour_can_be_chosen(small_grid):
+    figure = draw(small_grid).highlight("A", color="#ff0000")
+
+    halo = next(p for p in figure.scene.of_kind("highlight") if p.id == "A")
+    assert isinstance(halo, Marker)
+    assert halo.face == "#ff0000"
+
+
+def test_a_target_that_is_not_drawn_is_ignored(small_grid):
+    figure = draw(small_grid).highlight("NOT-THERE")
+
+    assert figure.scene.of_kind("highlight") == []
+
+
+def test_a_target_that_cannot_be_identified_is_refused(small_grid):
+    with pytest.raises(TypeError, match="Cannot tell"):
+        draw(small_grid).highlight(object())
+
+
+# ======================================================
+# Values and flows
+# ======================================================
+
+
+def test_values_by_mrid_colour_their_elements(small_grid):
+    figure = draw(small_grid).values({"A": 1.0, "B": 3.0}, label="Angle")
+
+    assert [c.label for c in figure.scene.of_kind("colorbar")] == ["Angle"]
+
+
+@pytest.mark.parametrize("name", ["voltage", "angle"])
+def test_a_named_result_is_read_from_the_model(solved_repository, name):
+    figure = draw(solved_repository).values(name)
+
+    assert len(figure.scene.of_kind("colorbar")) == 1
+
+
+def test_loading_is_read_from_the_model(solved_repository):
+    figure = draw(solved_repository).values("loading")
+
+    assert figure.scene.meta["values"]["L12"]
+
+
+def test_an_unknown_result_name_lists_the_known_ones(solved_repository):
+    with pytest.raises(ValueError, match=r"voltage.*angle.*loading"):
+        draw(solved_repository).values("sv.voltage")
+
+
+def test_a_named_result_needs_the_repository(small_grid):
+    with pytest.raises(ValueError, match="repository"):
+        draw(small_grid).values("voltage")
+
+
+def test_flows_are_read_from_the_model_when_none_are_given(solved_repository):
+    figure = draw(solved_repository).flows()
+
+    assert {p.id for p in figure.scene.of_kind("flow_arrow")} == {"L12", "L23"}
+
+
+def test_flows_can_be_given_by_branch(small_grid):
+    figure = draw(small_grid).flows({"AB": 5.0, "BC": -1.0})
+
+    arrows = {p.id: p for p in figure.scene.of_kind("flow_arrow")}
+    assert set(arrows) == {"AB", "BC"}
+    assert isinstance(arrows["AB"], SymbolRef)
+
+
+# ======================================================
+# Notes, groups and marks
+# ======================================================
+
+
+def test_a_callout_is_a_boxed_note(small_grid):
+    figure = draw(small_grid).callout("PSS off", "A")
+
+    (note,) = figure.scene.of_kind("callout")
+    assert note.text == "PSS off"
+    assert note.boxed is True
+
+
+def test_a_callout_without_a_box_is_plain_text(small_grid):
+    figure = draw(small_grid).callout("N-1", "D", box=False)
+
+    (note,) = figure.scene.of_kind("callout")
+    assert isinstance(note, Text)
+    assert note.boxed is False
+
+
+def test_a_callout_can_point_at_another_element(small_grid):
+    figure = draw(small_grid).callout("P-POD", "C", to="T1")
+
+    assert figure.scene.of_kind("callout_link")
+    assert figure.scene.of_kind("callout_arrow")
+
+
+def test_a_callout_can_keep_to_one_side(small_grid):
+    figure = draw(small_grid).callout("Above", "C", side="above")
+
+    (note,) = figure.scene.of_kind("callout")
+    node = next(m for m in figure.scene.of_kind("node") if m.id == "C")
+    assert note.position[1] > node.position[1]
+
+
+def test_a_region_outlines_a_group(small_grid):
+    figure = draw(small_grid).region("D", "E", label="Feeder")
+
+    (region,) = figure.scene.of_type(Region)
+    assert region.id == "Feeder"
+
+
+def test_a_region_with_no_targets_outlines_the_whole_drawing(small_grid):
+    whole = draw(small_grid).region(label="Grid")
+    part = draw(small_grid).region("D", "E", label="Feeder")
+
+    (outline,) = whole.scene.of_type(Region)
+    (feeder,) = part.scene.of_type(Region)
+    assert outline.alpha < feeder.alpha  # the whole drawing is outlined softly
+    xs = [x for x, _ in outline.points]
+    assert max(xs) - min(xs) > max(x for x, _ in feeder.points) - min(
+        x for x, _ in feeder.points
+    )
+
+
+def test_a_brace_spans_its_group(small_grid):
+    figure = draw(small_grid).brace("A", "B", label="Area 1")
+
+    (brace,) = figure.scene.of_kind("brace")
+    assert isinstance(brace, Polyline)
+    assert [t.text for t in figure.scene.of_kind("brace_label")] == ["Area 1"]
+
+
+@pytest.mark.parametrize("kind", ["fault", "outage"])
+def test_marks_flag_every_target(small_grid, kind):
+    figure = draw(small_grid).mark("A", "AB", kind=kind)
+
+    marks = figure.scene.of_kind("mark")
+    assert {m.id for m in marks} == {"A", "AB"}
+    assert {m.symbol for m in marks} == {kind}
+
+
+def test_a_mark_defaults_to_a_fault(small_grid):
+    (mark,) = draw(small_grid).mark("A").scene.of_kind("mark")
+
+    assert mark.symbol == "fault"
+
+
+def test_an_unknown_mark_lists_the_known_ones(small_grid):
+    with pytest.raises(ValueError, match=r"fault.*outage"):
+        draw(small_grid).mark("A", kind="explosion")
+
+
+def test_the_overlays_argument_is_gone(small_grid):
+    with pytest.raises(TypeError, match="overlays"):
+        draw(small_grid, overlays=["voltage"])

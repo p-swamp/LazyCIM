@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 from loguru import logger
@@ -17,7 +16,7 @@ from lazycim.viz.graph import GridGraph
 from lazycim.viz.kinds import get_kind
 from lazycim.viz.layout.specs import resolve_layout
 from lazycim.viz.overlay import Overlay
-from lazycim.viz.results import resolve_overlays
+from lazycim.viz.scene import Scene
 from lazycim.viz.select import Selection
 from lazycim.viz.style import Style, resolve_style
 
@@ -33,7 +32,6 @@ def draw(
     layout: Any = "auto",
     style: Style | str | None = None,
     grayscale: bool | None = None,
-    overlays: Iterable[Overlay | str] = (),
     labels: str | None = None,
     overlap: str = "drop",
     title: str | None = None,
@@ -73,10 +71,6 @@ def draw(
         :class:`~lazycim.viz.style.Style`.
     grayscale : bool, optional
         Force grayscale on or off.
-    overlays : iterable of overlays or names
-        Values, highlights, notes, regions and marks; see
-        :mod:`lazycim.viz.overlay`. The names ``"sv.voltage"``, ``"sv.angle"``,
-        ``"loading"`` and ``"flow_arrows"`` read a solved case from the model.
     labels : str, optional
         What gets a label: ``"stations"``, ``"nodes"`` or ``"none"``. By default
         the kind's choice: one per station for a topology, one per bar for a
@@ -103,7 +97,9 @@ def draw(
     Returns
     -------
     Figure
-        Call ``.save("grid.pdf")``, or let a notebook show it.
+        Add values, highlights, notes, regions and marks with its methods
+        (``figure.values("voltage")``, ``figure.highlight(line)``, ...), then
+        call ``.save("grid.pdf")``, or let a notebook show it.
 
     Raises
     ------
@@ -155,18 +151,22 @@ def draw(
     )
     logger.debug("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
 
-    scene = chosen_kind.build(
-        graph,
-        positions,
-        style=resolve_style(style, grayscale),
-        overlays=resolve_overlays(repository, graph, overlays),
-        labels=chosen_kind.labels if labels is None else labels,
-        overlap=overlap,
-        title=title,
-        legend=legend,
-        attachments=attachments,
-    )
-    return Figure(scene, graph, positions)
+    options = {
+        "style": resolve_style(style, grayscale),
+        "labels": chosen_kind.labels if labels is None else labels,
+        "overlap": overlap,
+        "title": title,
+        "legend": legend,
+        "attachments": attachments,
+    }
+
+    if chosen_kind.check is not None:
+        chosen_kind.check(graph, positions, **options)
+
+    def build(overlays: tuple[Overlay, ...]) -> Scene:
+        return chosen_kind.build(graph, positions, overlays=overlays, **options)
+
+    return Figure(graph, positions, build, repository=repository)
 
 
 def draw_topology(source: CIMRepository | GridGraph, **options: Any) -> Figure:

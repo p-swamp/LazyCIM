@@ -250,29 +250,22 @@ assert figure.scene.width == 360.0
 
 ## On top of the grid
 
-Overlays are plain values you pass as `overlays=[...]`. They identify elements by
-mRID, or by repository object.
+A figure's methods add to it: values as colour, highlights, notes, regions,
+braces and marks. Each changes the figure and returns it, so they can be called
+one by one or chained, as on a matplotlib axes. They name elements by mRID, by
+repository object, by query, or by a selection.
 
 ```python exec="on" source="above" html="1" session="drawing"
-from lazycim.viz import overlay
-
-loading = overlay.values(
-    {"LINE-1": 0.45, "LINE-2": 0.92, "LINE-3": 0.60},
-    label="Loading (p.u.)",
+figure = (
+    draw_topology(repo)
+    .values({"LINE-1": 0.45, "LINE-2": 0.92, "LINE-3": 0.60}, label="Loading (p.u.)")
+    .highlight("LINE-2")
+    .callout("N-1 overload", "LINE-2")
+    .mark("LINE-3", kind="outage")
+    .region("CN-3", "CN-4", label="South")
 )
 
-figure = draw_topology(
-    repo,
-    overlays=[
-        loading,
-        overlay.highlight("LINE-2"),
-        overlay.annotate("LINE-2", "N-1 overload"),
-        overlay.mark("LINE-3", "outage"),
-        overlay.region("CN-3", "CN-4", label="South"),
-    ],
-)
-
-assert len(figure.scene.of_kind("annotation")) == 1
+assert len(figure.scene.of_kind("callout")) == 1
 assert len(figure.scene.of_kind("highlight")) == 1
 assert len(figure.scene.of_kind("mark")) == 1
 
@@ -290,8 +283,8 @@ pairs instead:
 ```python exec="on" source="above" html="1" session="drawing"
 line = repo.query(L.ACLineSegments).first()
 
-by_object = overlay.values([(line, 0.7)])
-assert by_object.data == {line.mRID: 0.7}
+by_object = draw_topology(repo).values([(line, 0.7)], label="Share")
+assert by_object.scene.meta["values"][line.mRID] == {"Share": 0.7}
 ```
 
 ## Labels
@@ -385,13 +378,10 @@ diagram = draw_sld(
     layout=positions,
     style="ieee_2col",
     title="Two-area system",
-    overlays=[
-        overlay.callout("TCSC", near="L8-9a"),
-        overlay.callout("P-POD", near="9", to="L9-10"),
-        overlay.brace("1", "2", "5", "6", label="Area 1"),
-        overlay.brace("3", "4", "10", "11", label="Area 2"),
-    ],
 )
+diagram.callout("TCSC", "L8-9a").callout("P-POD", "9", to="L9-10")
+diagram.brace("1", "2", "5", "6", label="Area 1")
+diagram.brace("3", "4", "10", "11", label="Area 2")
 
 assert diagram.scene.meta["bar_overlaps"] == 0
 assert len(diagram.scene.of_kind("bar")) == 11
@@ -558,7 +548,7 @@ show(overview, "<b>One node per substation</b>, 44 in all.")
 Nordic44 carries two kinds of position. Its **geographical** profile gives
 coordinates for each substation and the bends of each line;
 `layout="geographic"` projects them onto a plane, equirectangular by default or
-with `layout=layout.geographic(projection="mercator")`. `overlay.outline()` wraps the result in a
+with `layout=layout.geographic(projection="mercator")`. `figure.region()`, given nothing to outline, wraps the result in a
 soft outline of where the grid reaches, from the nodes alone, so no map data is
 needed.
 
@@ -568,10 +558,9 @@ on_a_map = draw_topology(
     level="substation",
     layout="geographic",
     attachments=False,
-    overlays=[overlay.outline("Nordic grid")],
     style="ieee_2col",
     title="Geographic layout",
-)
+).region(label="Nordic grid")
 
 assert on_a_map.layout.coordinate_system == "geographic"
 assert len(on_a_map.layout) == 44
@@ -603,16 +592,16 @@ and a model with none at all falls back to an automatic layout with a warning.
 
 ### A solved case
 
-A model with state variables can be drawn with its results. Name the overlay,
+A model with state variables can be drawn with its results. Name the result,
 and LazyCIM reads `SvVoltage`, `SvPowerFlow` and the current limits with a few
 bulk queries:
 
-| Name | Shows |
+| Call | Shows |
 | --- | --- |
-| `"sv.voltage"` | node voltage in kV, as colour |
-| `"sv.angle"` | node voltage angle in degrees, as colour |
-| `"loading"` | current over the lowest current limit, as colour on each branch |
-| `"flow_arrows"` | an arrow along each branch, pointing the way active power flows |
+| `figure.values("voltage")` | node voltage in kV, as colour |
+| `figure.values("angle")` | node voltage angle in degrees, as colour |
+| `figure.values("loading")` | current over the lowest current limit, as colour on each branch |
+| `figure.flows()` | an arrow along each branch, pointing the way active power flows |
 
 ```python exec="on" source="above" html="1" session="drawing"
 solved = draw_topology(
@@ -620,9 +609,9 @@ solved = draw_topology(
     style="ieee_2col",
     layout="diagram",
     attachments=False,
-    overlays=["sv.voltage", "loading", "flow_arrows"],
     title="A solved case",
 )
+solved.values("voltage").values("loading").flows()
 
 assert len(solved.scene.of_kind("flow_arrow")) > 50
 assert solved.scene.meta["values"]
@@ -630,7 +619,7 @@ assert solved.scene.meta["values"]
 show(solved, "<b>Voltage, loading and active power flow</b> from the model's state variables.")
 ```
 
-The same functions are in `lazycim.viz.results`, if you want the overlay itself.
+The functions behind them are in `lazycim.viz.results`.
 Loading is read at the first terminal of a branch that has a result, and a
 branch with no rating is left out of it.
 
@@ -644,9 +633,8 @@ for editing: nothing drags. `figure.save("grid.html")` writes it as a page.
 exploring = draw_topology(
     nordic44,
     select=select.around(arendal.id, hops=2),
-    overlays=["sv.voltage"],
     style="screen",
-)
+).values("voltage")
 
 print(exploring.to_plotly().to_html(full_html=False, include_plotlyjs="cdn"))
 print(f"<p><small>{CAPTION}</small></p>")

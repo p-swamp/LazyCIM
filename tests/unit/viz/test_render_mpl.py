@@ -34,7 +34,7 @@ def scene(small_grid):
         overlays=[
             overlay.values({"A": 1.0, "B": 3.0}, label="Value"),
             overlay.highlight("BC"),
-            overlay.annotate("D", "N-1"),
+            overlay.callout("N-1", near="D"),
             overlay.region("D", "E", label="Feeder"),
             overlay.mark("AB", "fault"),
         ],
@@ -43,7 +43,7 @@ def scene(small_grid):
 
 @pytest.fixture
 def figure(small_grid, scene):
-    return Figure(scene, small_grid, Layout(POSITIONS))
+    return Figure(small_grid, Layout(POSITIONS), lambda overlays: scene)
 
 
 # ======================================================
