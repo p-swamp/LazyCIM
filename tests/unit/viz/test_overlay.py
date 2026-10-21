@@ -270,3 +270,34 @@ def test_a_callout_goes_anywhere_by_default():
 def test_a_callout_cannot_sit_on_a_diagonal():
     with pytest.raises(ValueError, match="side"):
         overlay.callout("X", near="A", side="northeast")
+
+
+# ======================================================
+# Value edges
+# ======================================================
+
+
+def test_a_value_range_may_be_a_single_point():
+    result = overlay.values({"A": 1.0}, vmin=2.0, vmax=2.0)
+
+    assert result.limits() == (1.5, 2.5)
+
+
+def test_values_after_a_missing_one_are_kept():
+    assert overlay.values({"A": None, "B": 2.0, "C": 3.0}).data == {"B": 2.0, "C": 3.0}
+    assert overlay.values({"A": "nan", "B": 2.0}).data == {"B": 2.0}
+
+
+def test_the_default_label_is_empty():
+    assert overlay.values({"A": 1.0}).label == ""
+
+
+def test_a_constant_range_is_widened_by_half_a_unit_each_way():
+    assert overlay.values({"A": 5.0}).limits() == (4.5, 5.5)
+
+
+def test_the_lightest_gray_is_d9():
+    result = overlay.values({"A": 0.0, "B": 1.0})
+
+    assert result.color(0.0, grayscale=True) == "#d9d9d9"
+    assert result.color(1.0, grayscale=True) == "#0d0d0d"

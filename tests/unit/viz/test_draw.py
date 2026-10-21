@@ -8,8 +8,9 @@ from lazycim import F, L
 from lazycim.demo import load_toy
 from lazycim.viz import draw_topology, layout, select
 from lazycim.viz.figure import Figure
-from lazycim.viz.graph import GridGraph
+from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 from lazycim.viz.layout import Layout
+from lazycim.viz.layout.auto import auto_layout
 from lazycim.viz.scene import Marker, Polyline
 
 # ======================================================
@@ -343,3 +344,57 @@ def test_an_unknown_diagram_is_an_error(diagram_repository):
 def test_grayscale_is_chosen_with_the_style(small_grid):
     with pytest.raises(TypeError, match="grayscale"):
         draw_topology(small_grid, grayscale=True)
+
+
+# ======================================================
+# What the options reach
+# ======================================================
+
+
+def test_the_seed_reaches_the_automatic_layout(small_grid):
+    graph = small_grid.without_switches()
+
+    drawn = draw_topology(small_grid, seed=5).layout
+
+    assert drawn.positions == auto_layout(graph, "auto", seed=5).positions
+
+
+def test_the_root_reaches_a_radial_layout(small_grid):
+    figure = draw_topology(small_grid, layout=layout.radial(root="s3"))
+
+    assert figure.layout["C"] == (0.0, 0.0)
+
+
+def test_an_island_a_given_layout_misses_is_placed_beside_it():
+    islands = GridGraph(
+        "bus",
+        {n: GridNode(n, n, "bus", 100.0) for n in "abxy"},
+        {
+            "ab": GridBranch("ab", "ab", "line", "ACLineSegment", ("a", "b")),
+            "xy": GridBranch("xy", "xy", "line", "ACLineSegment", ("x", "y")),
+        },
+        {},
+    )
+    given = Layout({"a": (0, 0), "b": (2, 0)})
+
+    placed = draw_topology(islands, layout=given).layout
+
+    assert placed["a"] == (0.0, 0.0)
+    assert min(placed["x"][0], placed["y"][0]) > 2.0
+
+
+def test_the_legend_switch_reaches_the_scene(small_grid):
+    assert draw_topology(small_grid, legend=False).scene.of_kind("legend") == []
+    assert draw_topology(small_grid).scene.of_kind("legend")
+
+
+def test_the_attachments_switch_reaches_the_scene(small_grid):
+    assert (
+        draw_topology(small_grid, attachments=False).scene.of_kind("attachment") == []
+    )
+    assert draw_topology(small_grid).scene.of_kind("attachment")
+
+
+def test_the_error_for_the_wrong_kind_of_source_names_what_was_given():
+    with pytest.raises(TypeError, match="str"):
+        draw_topology("grid.xml")

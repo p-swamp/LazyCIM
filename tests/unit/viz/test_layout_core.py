@@ -242,3 +242,28 @@ def test_bounds_reach_the_ends_of_the_bars():
     )
 
     assert layout.bounds() == (-4.0, -3.0, 10.0, 3.0)
+
+
+# ======================================================
+# The sidecar text
+# ======================================================
+
+
+def test_the_sidecar_text_is_sorted_two_space_indented_and_ends_in_a_newline(tmp_path):
+    layout = Layout({"b": (1, 2), "a": (0, 0)}, waypoints={"e": [(3, 4)]})
+
+    text = layout.save(tmp_path / "x.json").read_text(encoding="utf-8")
+
+    assert text.startswith('{\n  "bars": {},')
+    assert '\n  "format": "lazycim-layout",' in text
+    assert text.index('"a"') < text.index('"b"')
+    assert text.endswith("}\n")
+
+
+def test_a_copy_does_not_share_waypoints():
+    layout = Layout({"a": (0, 0)}, waypoints={"e": [(1, 1)]})
+
+    clone = layout.copy()
+    clone.waypoints["e"].append((9.0, 9.0))
+
+    assert layout.waypoints["e"] == [(1.0, 1.0)]

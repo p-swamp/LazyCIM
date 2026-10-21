@@ -262,3 +262,57 @@ def test_an_island_selects_its_buses():
 def test_the_old_name_for_lifting_is_gone():
     with pytest.raises(TypeError, match="collapse_lower"):
         select.voltage(min_kv=300, collapse_lower=False)
+
+
+# ======================================================
+# Edges
+# ======================================================
+
+
+def test_a_voltage_range_includes_its_ends(small_grid):
+    assert select.voltage(min_kv=420.0).nodes(small_grid) >= {"A", "B", "C"}
+    assert select.voltage(max_kv=132.0).nodes(small_grid) == {"D", "E"}
+    assert select.voltage(min_kv=132.0, max_kv=132.0).nodes(small_grid) == {"D", "E"}
+
+
+def test_an_object_with_only_an_mrid_is_identified_by_it(small_grid):
+    thing = type("Thing", (), {"mRID": "s4"})()
+
+    assert select.containers(thing).nodes(small_grid) == {"E"}
+
+
+def test_a_connection_can_pass_through_several_nodes():
+    nodes = {n: GridNode(n, n, "bus") for n in "abcd"}
+    chain = {
+        f"{x}{y}": GridBranch(f"{x}{y}", "", "line", "ACLineSegment", (x, y))
+        for x, y in ("ab", "bc", "cd")
+    }
+    graph = GridGraph("bus", nodes, chain, {})
+
+    assert select.from_objects("a", "d").nodes(graph) == {"a", "b", "c", "d"}
+
+
+def test_three_pieces_two_joinable_and_one_stranded():
+    nodes = {n: GridNode(n, n, "bus") for n in "abcxyz"}
+    branches = {
+        "ab": GridBranch("ab", "", "line", "ACLineSegment", ("a", "b")),
+        "bc": GridBranch("bc", "", "line", "ACLineSegment", ("b", "c")),
+        "xy": GridBranch("xy", "", "line", "ACLineSegment", ("x", "y")),
+    }
+    graph = GridGraph("bus", nodes, branches, {})
+
+    assert select.from_objects("a", "c", "z").nodes(graph) == {"a", "b", "c", "z"}
+
+
+def test_a_cycle_does_not_send_the_search_round_in_circles():
+    nodes = {n: GridNode(n, n, "bus") for n in "abcd"}
+    ring = {
+        f"{x}{y}": GridBranch(f"{x}{y}", "", "line", "ACLineSegment", (x, y))
+        for x, y in ("ab", "bc", "cd", "da")
+    }
+    graph = GridGraph("bus", nodes, ring, {})
+
+    assert select.from_objects("a", "c").nodes(graph) in (
+        {"a", "b", "c"},
+        {"a", "c", "d"},
+    )

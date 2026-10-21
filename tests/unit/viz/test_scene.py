@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from lazycim.viz import draw_topology
 from lazycim.viz.declutter import LabelRequest, place_labels
+from lazycim.viz.layout import Layout
 from lazycim.viz.scene import (
     Marker,
     Polyline,
@@ -14,6 +16,7 @@ from lazycim.viz.scene import (
     text_extent,
 )
 from lazycim.viz.style import Style
+from lazycim.viz.topology import build_topology_scene
 
 # ======================================================
 # Text
@@ -285,3 +288,43 @@ def test_a_label_confined_to_a_direction_moves_further_out_rather_than_elsewhere
 
     (text,) = result.texts
     assert text.bbox()[1] >= 75.0
+
+
+# ======================================================
+# Figure and text details
+# ======================================================
+
+
+def test_a_saved_png_is_opaque_unless_asked_otherwise(small_grid, tmp_path):
+    import matplotlib.image as mpimg
+
+    figure = draw_topology(small_grid)
+
+    opaque = mpimg.imread(figure.save(tmp_path / "opaque.png"))
+    clear = mpimg.imread(figure.save(tmp_path / "clear.png", transparent=True))
+
+    assert opaque[0, 0, 3] == 1.0
+    assert clear[0, 0, 3] == 0.0
+
+
+def test_bold_text_is_wider_in_its_box():
+    plain = Text((50.0, 20.0), "ABCD", 8.0)
+    bold = Text((50.0, 20.0), "ABCD", 8.0, bold=True)
+
+    assert bold.bbox()[2] - bold.bbox()[0] > plain.bbox()[2] - plain.bbox()[0]
+
+
+def test_a_right_aligned_text_ends_at_its_position():
+    box = Text((50.0, 20.0), "ABCD", 8.0, ha="right").bbox()
+
+    assert box[2] == 50.0
+    assert box[0] < 50.0
+
+
+def test_a_scene_builds_for_the_same_arguments_the_same_way(small_grid):
+    positions = Layout({n: (float(i), 0.0) for i, n in enumerate("ABCDEF")})
+
+    assert (
+        build_topology_scene(small_grid, positions).primitives
+        == build_topology_scene(small_grid, positions).primitives
+    )

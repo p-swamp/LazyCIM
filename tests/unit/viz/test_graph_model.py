@@ -255,3 +255,67 @@ def test_a_graph_with_no_switches_comes_back_as_it_is(small_grid):
     plain = small_grid.subgraph({"A", "B", "C"})
 
     assert plain.without_switches() is plain
+
+
+# ======================================================
+# Conversions
+# ======================================================
+
+
+def test_selecting_keeps_the_level_and_the_attributes_networkx_sees(small_grid):
+    sub = small_grid.subgraph({"A", "B", "C"})
+    assert sub.level == "bus"
+    assert small_grid.without_switches().level == "bus"
+
+    nx_graph = small_grid.to_networkx()
+
+    assert nx_graph.nodes["A"]["level"] == "bus"
+    edge = nx_graph.edges["B", "F", "BF"]
+    assert (edge["kind"], edge["kv"], edge["closed"], edge["name"]) == (
+        "switch",
+        420,
+        False,
+        "BF",
+    )
+    assert nx_graph.nodes["C"]["kv"] == 420 and nx_graph.nodes["C"]["name"] == "C"
+
+
+def test_a_star_keeps_its_attributes_and_edge_keys():
+    winding = GridBranch(
+        "T", "Tname", "transformer", "PowerTransformer", ("A", "B", "C"), 420.0
+    )
+    graph = GridGraph(
+        "bus",
+        {n: GridNode(n, n, "bus", 100.0) for n in "ABC"},
+        {"T": winding},
+        {},
+    )
+
+    nx_graph = graph.to_networkx()
+
+    junction = nx_graph.nodes["T"]
+    assert (junction["name"], junction["kv"], junction["virtual"]) == (
+        "Tname",
+        420.0,
+        True,
+    )
+    assert junction["level"] is None
+    assert {key for _, _, key in nx_graph.edges(keys=True)} == {"T"}
+    assert nx_graph.edges["A", "T", "T"]["name"] == "Tname"
+    assert nx_graph.edges["A", "T", "T"]["kv"] == 420.0
+
+
+def test_dropped_attachments_are_lifted_from_the_nearer_kept_node():
+    nodes = {n: GridNode(n, n, "bus") for n in "abcd"}
+    branches = {
+        f"{x}{y}": GridBranch(f"{x}{y}", "", "line", "ACLineSegment", (x, y))
+        for x, y in ("ab", "bc", "cd")
+    }
+    from lazycim.viz.graph import Attachment
+
+    load = Attachment("l", "l", "load", "ConformLoad", "c")
+    graph = GridGraph("bus", nodes, branches, {"l": load})
+
+    kept = graph.subgraph({"a", "d"}, lift_attachments=True)
+
+    assert kept.attachments["l"].node == "d"  # c is one hop from d, two from a
