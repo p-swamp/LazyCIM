@@ -342,3 +342,168 @@ Line counts at the end of Phase C: `src/lazycim/viz` 8,558 lines (7,913 after
 Phase B), viz tests 9,291. The API gained real features (registered kinds,
 layout specs, Figure methods, eager checks, show), each with documentation.
 The duplication is gone, but the package is not smaller in lines.
+
+### Phase D: documentation and examples
+
+- **Drawing in five minutes.** `docs/guide/drawing/index.md`: install, draw
+  Nordic44 and save it, three one-line variations (map, single-line diagram,
+  solved case), every format, and where next. From the install command to a
+  saved PDF takes two code blocks.
+- **The 700-line guide split into a page per task.**
+  - Choosing what to draw
+  - Placing it
+  - Single-line diagrams
+  - Results and notes
+  - Styles for papers
+  - Output formats
+  - A kind of your own (a worked `register_kind`)
+
+  Every block runs at the docs build and in the docs tier, each page on its
+  own. Hidden blocks render the figures and save files into a temporary
+  directory, so the visible code is what a reader copies.
+- **The drawing API page** opens with a cheat sheet of every `draw` argument
+  and Figure method.
+- **Two notebooks, both committed without outputs.**
+  - `examples/Drawing Nordic44.ipynb` replaces `LazyCIM_drawing.ipynb`.
+  - `examples/Drawing Svedala.ipynb` is new. It covers the grid, voltages and
+    flows, the 400 kV backbone as a single-line diagram, assessed elements,
+    contingencies, remedial actions at their switches, and a region per
+    border.
+
+  Both ran from start to finish, executed on copies in the scratchpad so their
+  saved files stayed out of `examples/`.
+- **`tests/integration/test_viz_svedala.py`**, in the Svedala tier. It is the
+  first drawing test on a store holding CIM and Network Code namespaces
+  together. Its assertions are facts, not "it ran": every line is drawn once,
+  equipment keeps its class, the solved case colours the buses, there is a bar
+  per bus, and the Network Code data lands on its equipment.
+- **The README, install and demo-data pages** point to the new section and the
+  notebooks.
+
+Found while writing them, and fixed:
+
+- `LabelRequest` said callouts are never dropped; one with no room on the page
+  is. The docstring now says so.
+- Each drawing printed routine notes ("46 labels did not fit", "Drew 132
+  nodes") through loguru, whose default handler shows INFO and DEBUG. Core
+  LazyCIM logs its routine diagnostics at TRACE; viz now does too.
+
+Decisions taken overnight:
+
+- The cheat sheet sits on the drawing API page, not the API index, which lists
+  only the names `lazycim` itself exports.
+- The Svedala 400 kV single-line diagram is drawn without attachments. With
+  them, the lifted loads, generators and shunts and their counts stack on top
+  of each other. That is an open issue, below.
+- The remedial-action cell reads all of Svedala at node level, which takes a
+  minute or two on the in-memory store. The notebook says so.
+
+### Mutation testing (after Phase C)
+
+mutmut 3.8 in Podman, scoped to `drawing`, `kinds`, `figure`, `layout.specs`
+and `builder.*`: 2,528 mutants.
+
+| Module | Mutants | Killed | Survived |
+| --- | --- | --- | --- |
+| builder/base.py | 1,162 | 992 | 170 |
+| builder/overlays.py | 451 | 419 | 32 |
+| builder/legend.py | 392 | 344 | 48 |
+| figure.py | 258 | 194 | 64 |
+| layout/specs.py | 133 | 107 | 26 |
+| drawing.py | 122 | 111 | 11 |
+| kinds.py | 10 | 10 | 0 |
+
+The 101 survivors in `drawing`, `figure` and `layout.specs` were triaged by
+reading each diff.
+
+- **Killed with new tests.** These were options not passed on:
+  - `values`, `callout` and `region` arguments;
+  - the target list being overwritten;
+  - the matplotlib cache reset;
+  - `show()` in a notebook and in a window;
+  - the plotly hover graph and `to_tikz`'s default;
+  - the kind's switch default and eager check;
+  - the seed of given and model layouts and their fallback;
+  - a radial root given as an object.
+
+  Each of the 17 was checked by applying the mutant by hand.
+- **Left alone.** Message text; the default seed; `draw_topology` without its
+  explicit kind, since topology is the default; arguments the callee ignores
+  (the fallback layout's repository, `complete_layout`'s default method);
+  `"utf-8"` against `"UTF-8"`; `rindex` against `index` on a page with one
+  `<svg>`; a found layout of exactly one position. The builder survivors are
+  sizes, offsets and colours, as in the first run: pinning them would freeze
+  taste, not behaviour.
+
+### Every commit passes
+
+The viz unit tests and the corpus tests ran at each of the 96 commits from
+main to the tip, and every commit passed.
+
+- Commits 1 to 64 ran with `git rebase --exec`. The first attempt at
+  `8860ee7` failed once and passed when rerun by hand, most likely because
+  OneDrive held a file.
+- During that run, something outside the session checked the branch out while
+  the rebase was paused, probably VS Code's git integration. The rebase had
+  only fast-forwarded, so `git rebase --abort` lost nothing.
+- The last 32 commits were tested from `git archive` exports in the scratchpad,
+  so the working tree could not be moved under them.
+
+No commit was rewritten.
+
+## Morning report (2026-10-21)
+
+Branch `experiment/drawing_api_rework`, 96 commits on main. Nothing is pushed
+or signed off. `experimentation/drawing_features` is untouched.
+
+| Phase | Range | Commits |
+| --- | --- | --- |
+| A: rebase and fixes | `main..drawing-rework/phaseA` | 67 (62 original, 4 fixes, 1 log) |
+| B: slim the internals | `drawing-rework/phaseA..drawing-rework/phaseB` | 9 |
+| C: the public API | `drawing-rework/phaseB..drawing-rework/phaseC` | 12 |
+| D: docs, examples, mutation tests | `drawing-rework/phaseC..HEAD` | 8, plus this log |
+
+Tests at the last full run:
+
+| Layer | Result |
+| --- | --- |
+| Unit and performance | 3,618 passed |
+| Integration (with Svedala) | 148 passed, 3 skipped, 1 xfailed; the Svedala drawing tests pass |
+| Docs tier | 57 passed, 25 skipped; all 8 drawing pages run |
+| `mkdocs build --strict` | built |
+| Notebooks | both ran from start to finish |
+| Mutation (API modules) | 17 logic survivors found and killed; the rest triaged as equivalent or cosmetic |
+| Every commit | viz and corpus tests pass |
+
+Line counts:
+
+| | Before | After |
+| --- | --- | --- |
+| `src/lazycim/viz` | 7,854 | 8,560 |
+| viz tests | 8,552 | 9,633 |
+
+The code is not smaller in lines. Duplication went (Phase B), and features came
+(Phase C): registered kinds, layout specs, Figure methods, eager checks,
+`show()`, each documented.
+
+Figures: the scratchpad's `gallery/` folder holds 11 Nordic44 and 7 Svedala
+renders from the notebooks.
+
+Open questions for you:
+
+1. **Line count.** The package grew. If size matters more than the new
+   features, the next cut is the overlay constructor layer: the Figure methods
+   would validate and build the dataclasses themselves. That saves about 150
+   lines, but means rewriting the builder-level tests that use
+   `overlay.values(...)` and the like.
+2. **A single-line diagram with many attachments crowds.** On a dense bus the
+   symbols and their counts stack (Svedala's 400 kV backbone). The notebook
+   draws it without attachments. Spreading them along the bar would fix it.
+3. **Node-level extraction of a large model is slow** on the in-memory store:
+   a minute or two for all of Svedala. Selecting before extracting would make
+   `select.containers(...)` cheap.
+4. **Your local `.gitignore` line** (`graphify-out/`) went in the first rebase's
+   autostash. main already ignores `graphify-out`, so nothing changes.
+5. **Loading.** Still read at the first terminal and first node voltage; 1.6
+   p.u. shows on some Nordic44 branches. This has not been checked against a
+   reference power flow, as before.
