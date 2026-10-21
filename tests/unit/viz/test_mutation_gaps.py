@@ -18,7 +18,6 @@ from lazycim.viz.declutter import (
     _padded,
     place_labels,
 )
-from lazycim.viz.figure import Figure
 from lazycim.viz.graph import GridBranch, GridGraph, GridNode
 from lazycim.viz.layout import Layout
 from lazycim.viz.layout.auto import auto_layout
@@ -417,15 +416,6 @@ def test_a_saved_png_is_opaque_unless_asked_otherwise(small_grid, tmp_path):
 
     assert opaque[0, 0, 3] == 1.0
     assert clear[0, 0, 3] == 0.0
-
-
-def test_the_notebook_picture_is_150_dots_per_inch(small_grid):
-    figure: Figure = draw_topology(small_grid)
-
-    data = figure._repr_png_()
-
-    width = int.from_bytes(data[16:20], "big")
-    assert width == pytest.approx(figure.scene.width / 72 * 150, abs=2)
 
 
 def test_bold_text_is_wider_in_its_box():

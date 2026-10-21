@@ -298,7 +298,7 @@ class Figure:
             Resolution of a PNG; the style's ``dpi`` when ``None``. PDF and SVG
             are vector and ignore it.
         transparent : bool
-            Leave the background transparent.
+            Leave the background transparent; PDF, SVG and PNG only.
 
         Returns
         -------
@@ -314,6 +314,11 @@ class Figure:
         if extension not in FORMATS:
             raise ValueError(
                 f"Cannot write {extension} files; use one of {', '.join(FORMATS)}."
+            )
+        if transparent and extension in (".html", ".tex", ".tikz"):
+            raise ValueError(
+                f"A {extension} file cannot be transparent; that is for PDF, SVG "
+                "and PNG."
             )
         if extension == ".html":
             self.to_plotly().write_html(target, include_plotlyjs="cdn")
@@ -399,7 +404,7 @@ class Figure:
 
     def _repr_png_(self) -> bytes:
         """What a Jupyter notebook shows."""
-        return self._rendered("png", dpi=150)
+        return self._rendered("png")
 
     def _rendered(self, file_format: str, dpi: int | None = None) -> bytes:
         from io import BytesIO

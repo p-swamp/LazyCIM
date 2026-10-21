@@ -293,3 +293,27 @@ def test_an_unknown_mark_lists_the_known_ones(small_grid):
 def test_the_overlays_argument_is_gone(small_grid):
     with pytest.raises(TypeError, match="overlays"):
         draw(small_grid, overlays=["voltage"])
+
+
+# ======================================================
+# Output details
+# ======================================================
+
+
+@pytest.mark.parametrize("name", ["grid.html", "grid.tex", "grid.tikz"])
+def test_transparency_is_refused_where_the_format_cannot_have_it(
+    small_grid, tmp_path, name
+):
+    with pytest.raises(ValueError, match="transparent"):
+        draw(small_grid).save(tmp_path / name, transparent=True)
+
+
+def test_a_notebook_shows_the_figure_at_the_style_resolution(small_grid):
+    import struct
+
+    from lazycim.viz.style import PRESETS
+
+    data = draw(small_grid, style=PRESETS["ieee_1col"].with_(dpi=72))._repr_png_()
+
+    width = struct.unpack(">I", data[16:20])[0]
+    assert width == pytest.approx(PRESETS["ieee_1col"].width_in * 72, abs=2)
