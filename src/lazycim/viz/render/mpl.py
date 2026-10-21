@@ -268,7 +268,7 @@ def _region(axes: Any, region: Region, z: float) -> None:
             fill=False,
             edgecolor=region.color,
             linewidth=REGION_EDGE_WIDTH,
-            linestyle=(0, REGION_DASHES) if region.dashed else "-",
+            linestyle=(0, REGION_DASHES),
             zorder=z,
         )
     )

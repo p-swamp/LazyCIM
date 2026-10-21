@@ -171,11 +171,14 @@ class _Writer:
 
     def region(self, region: Region) -> None:
         color = self.color(region.color)
-        options = [f"fill={color}", f"fill opacity={_n(region.alpha)}", f"draw={color}"]
-        if region.dashed:
-            on, off = REGION_DASHES
-            options.append(f"dash pattern=on {_n(on)}pt off {_n(off)}pt")
-        options.append(f"line width={_n(REGION_EDGE_WIDTH)}pt")
+        on, off = REGION_DASHES
+        options = [
+            f"fill={color}",
+            f"fill opacity={_n(region.alpha)}",
+            f"draw={color}",
+            f"dash pattern=on {_n(on)}pt off {_n(off)}pt",
+            f"line width={_n(REGION_EDGE_WIDTH)}pt",
+        ]
         path = " -- ".join(_point(p) for p in region.points)
         self.emit(f"\\filldraw[{', '.join(options)}] {path} -- cycle;")
 

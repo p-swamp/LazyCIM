@@ -197,7 +197,7 @@ def _region(figure: go.Figure, region: Region) -> None:
             line={
                 "color": region.color,
                 "width": _px(REGION_EDGE_WIDTH),
-                "dash": _dash(REGION_DASHES) if region.dashed else None,
+                "dash": _dash(REGION_DASHES),
             },
             hoverinfo="skip",
             name="regions",
