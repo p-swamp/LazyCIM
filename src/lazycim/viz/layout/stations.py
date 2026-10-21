@@ -16,11 +16,11 @@ from collections import defaultdict
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout.core import Point
 
-__all__ = ["SPREAD", "spread_shared"]
+__all__ = ["spread_shared"]
 
 #: How far apart nodes sharing a point are set, as a fraction of the larger
 #: side of everything placed.
-SPREAD = 0.012
+_SPREAD = 0.012
 
 
 def spread_shared(graph: GridGraph, anchors: dict[str, Point]) -> dict[str, Point]:
@@ -37,14 +37,14 @@ def spread_shared(graph: GridGraph, anchors: dict[str, Point]) -> dict[str, Poin
     -------
     dict[str, tuple[float, float]]
         A node alone at its anchor keeps it exactly; nodes sharing one are
-        spread on a circle of radius ``SPREAD`` of the extent of all anchors.
+        spread on a circle whose radius is a small share of the extent of all anchors.
     """
     if not anchors:
         return {}
 
     xs = [x for x, _ in anchors.values()]
     ys = [y for _, y in anchors.values()]
-    radius = SPREAD * max(max(xs) - min(xs), max(ys) - min(ys), 1e-9)
+    radius = _SPREAD * max(max(xs) - min(xs), max(ys) - min(ys), 1e-9)
 
     sharing: dict[Point, list[str]] = defaultdict(list)
     for node_id, anchor in anchors.items():

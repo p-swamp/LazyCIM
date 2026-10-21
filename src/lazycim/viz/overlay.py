@@ -27,8 +27,6 @@ from lazycim.viz.select import _identifiers
 from lazycim.viz.style import colormap_color, gray_shade
 
 __all__ = [
-    "CALLOUT_SIDES",
-    "MARK_KINDS",
     "Brace",
     "Callout",
     "FlowArrows",
@@ -48,8 +46,8 @@ __all__ = [
     "values",
 ]
 
-MARK_KINDS: tuple[str, ...] = ("fault", "outage")
-CALLOUT_SIDES: tuple[str, ...] = ("above", "below", "left", "right")
+_MARK_KINDS: tuple[str, ...] = ("fault", "outage")
+_CALLOUT_SIDES: tuple[str, ...] = ("above", "below", "left", "right")
 _TARGETS: tuple[str, ...] = ("auto", "node", "branch")
 
 
@@ -306,8 +304,8 @@ def flows(data: Any) -> FlowArrows:
 
 def mark(obj: Any, kind: str) -> Mark:
     """Flag an element as faulted or out of service."""
-    if kind not in MARK_KINDS:
-        raise ValueError(f"Unknown mark {kind!r}; use one of {MARK_KINDS}.")
+    if kind not in _MARK_KINDS:
+        raise ValueError(f"Unknown mark {kind!r}; use one of {_MARK_KINDS}.")
     (identifier,) = _identifiers([obj])
     return Mark(identifier, kind)
 
@@ -347,8 +345,8 @@ def callout(
     ValueError
         For no text, or an unknown side.
     """
-    if side is not None and side not in CALLOUT_SIDES:
-        raise ValueError(f"side must be one of {CALLOUT_SIDES}, got {side!r}.")
+    if side is not None and side not in _CALLOUT_SIDES:
+        raise ValueError(f"side must be one of {_CALLOUT_SIDES}, got {side!r}.")
     if not text:
         raise ValueError("A callout needs text.")
     (place,) = _identifiers([near])

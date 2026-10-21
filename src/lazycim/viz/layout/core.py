@@ -18,8 +18,8 @@ Point = tuple[float, float]
 #: The ``format`` marker and current ``version`` of the sidecar file. Version 1
 #: wrote bar orientations as ``"h"`` and ``"v"`` and recorded a coordinate
 #: system; it still loads.
-SIDECAR_FORMAT = "lazycim-layout"
-SIDECAR_VERSION = 2
+_SIDECAR_FORMAT = "lazycim-layout"
+_SIDECAR_VERSION = 2
 _READABLE_VERSIONS = (1, 2)
 _SHORT_ORIENTATIONS = {"h": "horizontal", "v": "vertical"}
 
@@ -30,15 +30,15 @@ def _point(value: Sequence[float]) -> Point:
     return (float(value[0]), float(value[1]))
 
 
-BAR_ORIENTATIONS = ("horizontal", "vertical")
+_BAR_ORIENTATIONS = ("horizontal", "vertical")
 
 
 def _bar(node_id: str, bar: Sequence[object]) -> tuple[str, float]:
     orientation, length = bar
-    if orientation not in BAR_ORIENTATIONS:
+    if orientation not in _BAR_ORIENTATIONS:
         raise ValueError(
             f"Bar {node_id!r} has orientation {orientation!r}; "
-            f"use one of {BAR_ORIENTATIONS}."
+            f"use one of {_BAR_ORIENTATIONS}."
         )
     length = float(length)  # type: ignore[arg-type]
     if length <= 0:
@@ -154,8 +154,8 @@ class Layout:
         version control.
         """
         document: dict[str, Any] = {
-            "format": SIDECAR_FORMAT,
-            "version": SIDECAR_VERSION,
+            "format": _SIDECAR_FORMAT,
+            "version": _SIDECAR_VERSION,
             "positions": {k: list(self.positions[k]) for k in sorted(self.positions)},
             "waypoints": {
                 k: [list(p) for p in self.waypoints[k]] for k in sorted(self.waypoints)
@@ -177,7 +177,7 @@ class Layout:
             When the file is not a LazyCIM layout, or is from a newer version.
         """
         document = json.loads(Path(path).read_text(encoding="utf-8"))
-        if not isinstance(document, dict) or document.get("format") != SIDECAR_FORMAT:
+        if not isinstance(document, dict) or document.get("format") != _SIDECAR_FORMAT:
             raise ValueError(f"{path} is not a LazyCIM layout file.")
         version = document.get("version")
         if version not in _READABLE_VERSIONS:
