@@ -87,10 +87,6 @@ def test_an_unknown_method_is_refused(small_grid):
         auto_layout(small_grid, "origami")
 
 
-def test_the_layout_is_abstract(small_grid):
-    assert auto_layout(small_grid).coordinate_system == "abstract"
-
-
 def test_a_three_winding_transformer_gets_a_position_for_its_junction():
     winding = GridBranch("T", "T", "transformer", "PowerTransformer", ("A", "B", "C"))
     nodes = {n: GridNode(n, n, "bus", 100.0) for n in "ABC"}
@@ -360,11 +356,13 @@ def test_a_three_winding_junction_sits_among_its_windings_when_layered():
 
 
 def test_completing_keeps_the_bars_of_nodes_in_the_graph(small_grid):
-    given = Layout({"A": (0, 0)}, bars={"A": ("v", 12.0), "ghost": ("h", 3.0)})
+    given = Layout(
+        {"A": (0, 0)}, bars={"A": ("vertical", 12.0), "ghost": ("horizontal", 3.0)}
+    )
 
     done = complete_layout(small_grid, given)
 
-    assert done.bars == {"A": ("v", 12.0)}
+    assert done.bars == {"A": ("vertical", 12.0)}
 
 
 def test_completing_nothing_keeps_the_bars_too(small_grid):
@@ -612,14 +610,12 @@ def test_auto_means_whatever_choose_method_says(small_grid):
     )
 
 
-def test_completing_nothing_uses_the_method_the_seed_and_keeps_the_coordinate_system():
+def test_completing_nothing_uses_the_method_and_the_seed():
     tree = star("hub", "a", "b", "c", "d")
-    empty = Layout(coordinate_system="geographic")
 
-    done = complete_layout(tree, empty, method="radial", seed=3)
+    done = complete_layout(tree, Layout(), method="radial", seed=3)
 
     assert done.positions == auto_layout(tree, "radial", seed=3).positions
-    assert done.coordinate_system == "geographic"
 
 
 def test_completing_keeps_the_waypoints_of_branches_in_the_graph(small_grid):
@@ -630,11 +626,3 @@ def test_completing_keeps_the_waypoints_of_branches_in_the_graph(small_grid):
     assert done.waypoints == {"AB": [(1.0, 1.0)]}
     empty = Layout(waypoints={"AB": [(1.0, 1.0)]})
     assert complete_layout(small_grid, empty).waypoints == {"AB": [(1.0, 1.0)]}
-
-
-def test_completing_keeps_the_coordinate_system_it_was_given(small_grid):
-    done = complete_layout(
-        small_grid, Layout({"A": (0, 0)}, coordinate_system="diagram")
-    )
-
-    assert done.coordinate_system == "diagram"

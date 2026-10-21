@@ -64,14 +64,12 @@ def test_restricting_keeps_only_the_requested_ids():
     layout = Layout(
         {"a": (0, 0), "b": (1, 1)},
         waypoints={"e1": [(0, 1)], "e2": [(1, 0)]},
-        coordinate_system="geographic",
     )
 
     kept = layout.restricted(["a"], waypoints=["e1"])
 
     assert set(kept.positions) == {"a"}
     assert set(kept.waypoints) == {"e1"}
-    assert kept.coordinate_system == "geographic"
     assert len(layout) == 2
 
 
@@ -99,7 +97,6 @@ def test_a_layout_survives_a_round_trip(tmp_path):
     layout = Layout(
         {"a": (0.5, -1.25), "b": (3, 4)},
         waypoints={"e": [(1, 1), (2, 3)]},
-        coordinate_system="geographic",
     )
 
     layout.save(tmp_path / "grid.layout.json")
@@ -107,7 +104,18 @@ def test_a_layout_survives_a_round_trip(tmp_path):
 
     assert loaded.positions == layout.positions
     assert loaded.waypoints == layout.waypoints
-    assert loaded.coordinate_system == "geographic"
+
+
+def test_saving_returns_the_path_written(tmp_path):
+    path = Layout({"a": (0, 0)}).save(tmp_path / "x.json")
+
+    assert path == tmp_path / "x.json"
+    assert path.exists()
+
+
+def test_a_layout_no_longer_records_a_coordinate_system():
+    with pytest.raises(TypeError):
+        Layout({"a": (0, 0)}, coordinate_system="geographic")
 
 
 def test_the_sidecar_is_readable_json_keyed_by_id(tmp_path):
@@ -116,7 +124,8 @@ def test_the_sidecar_is_readable_json_keyed_by_id(tmp_path):
     document = json.loads((tmp_path / "x.json").read_text(encoding="utf-8"))
 
     assert document["format"] == "lazycim-layout"
-    assert document["version"] == 1
+    assert document["version"] == 2
+    assert "coordinate_system" not in document
     assert document["positions"] == {"a": [1.0, 2.0]}
 
 
@@ -150,17 +159,28 @@ def test_a_newer_sidecar_version_is_refused(tmp_path):
         Layout.load(path)
 
 
-def test_a_sidecar_with_no_waypoints_or_system_loads_with_defaults(tmp_path):
+def test_a_sidecar_with_no_waypoints_loads_with_none(tmp_path):
     path = tmp_path / "min.json"
     path.write_text(
-        '{"format": "lazycim-layout", "version": 1, "positions": {"a": [1, 2]}}',
+        '{"format": "lazycim-layout", "version": 2, "positions": {"a": [1, 2]}}',
+        encoding="utf-8",
+    )
+
+    assert Layout.load(path).waypoints == {}
+
+
+def test_a_version_1_sidecar_still_loads_with_its_short_orientations(tmp_path):
+    path = tmp_path / "old.json"
+    path.write_text(
+        '{"format": "lazycim-layout", "version": 1, "coordinate_system": "abstract",'
+        ' "positions": {"a": [1, 2], "b": [3, 4]},'
+        ' "bars": {"a": ["h", 2.0], "b": ["v", 3.0]}}',
         encoding="utf-8",
     )
 
     loaded = Layout.load(path)
 
-    assert loaded.waypoints == {}
-    assert loaded.coordinate_system == "abstract"
+    assert loaded.bars == {"a": ("horizontal", 2.0), "b": ("vertical", 3.0)}
 
 
 # ======================================================
@@ -169,12 +189,12 @@ def test_a_sidecar_with_no_waypoints_or_system_loads_with_defaults(tmp_path):
 
 
 def test_a_bar_has_an_orientation_and_a_length():
-    layout = Layout({"a": (0, 0)}, bars={"a": ("h", 40)})
+    layout = Layout({"a": (0, 0)}, bars={"a": ("horizontal", 40)})
 
-    assert layout.bars == {"a": ("h", 40.0)}
+    assert layout.bars == {"a": ("horizontal", 40.0)}
 
 
-@pytest.mark.parametrize("orientation", ["x", "horizontal", ""])
+@pytest.mark.parametrize("orientation", ["x", "h", ""])
 def test_an_unknown_orientation_is_refused(orientation):
     with pytest.raises(ValueError, match="orientation"):
         Layout({"a": (0, 0)}, bars={"a": (orientation, 10)})
@@ -183,15 +203,15 @@ def test_an_unknown_orientation_is_refused(orientation):
 @pytest.mark.parametrize("length", [0, -5])
 def test_a_bar_must_have_a_positive_length(length):
     with pytest.raises(ValueError, match="length"):
-        Layout({"a": (0, 0)}, bars={"a": ("v", length)})
+        Layout({"a": (0, 0)}, bars={"a": ("vertical", length)})
 
 
 def test_bars_survive_the_sidecar(tmp_path):
-    layout = Layout({"a": (1, 2)}, bars={"a": ("v", 30.5)})
+    layout = Layout({"a": (1, 2)}, bars={"a": ("vertical", 30.5)})
 
     layout.save(tmp_path / "x.json")
 
-    assert Layout.load(tmp_path / "x.json").bars == {"a": ("v", 30.5)}
+    assert Layout.load(tmp_path / "x.json").bars == {"a": ("vertical", 30.5)}
 
 
 def test_a_sidecar_without_bars_loads_with_none(tmp_path):
@@ -201,20 +221,24 @@ def test_a_sidecar_without_bars_loads_with_none(tmp_path):
 
 
 def test_restricting_keeps_the_bars_of_the_nodes_kept():
-    layout = Layout({"a": (0, 0), "b": (1, 1)}, bars={"a": ("h", 4), "b": ("v", 6)})
+    layout = Layout(
+        {"a": (0, 0), "b": (1, 1)}, bars={"a": ("horizontal", 4), "b": ("vertical", 6)}
+    )
 
-    assert layout.restricted(["b"]).bars == {"b": ("v", 6.0)}
+    assert layout.restricted(["b"]).bars == {"b": ("vertical", 6.0)}
 
 
 def test_copying_does_not_share_bars():
-    layout = Layout({"a": (0, 0)}, bars={"a": ("h", 4)})
+    layout = Layout({"a": (0, 0)}, bars={"a": ("horizontal", 4)})
     clone = layout.copy()
-    clone.bars["a"] = ("v", 9.0)
+    clone.bars["a"] = ("vertical", 9.0)
 
-    assert layout.bars["a"] == ("h", 4.0)
+    assert layout.bars["a"] == ("horizontal", 4.0)
 
 
 def test_bounds_reach_the_ends_of_the_bars():
-    layout = Layout({"a": (0, 0), "b": (10, 0)}, bars={"a": ("h", 8), "b": ("v", 6)})
+    layout = Layout(
+        {"a": (0, 0), "b": (10, 0)}, bars={"a": ("horizontal", 8), "b": ("vertical", 6)}
+    )
 
     assert layout.bounds() == (-4.0, -3.0, 10.0, 3.0)

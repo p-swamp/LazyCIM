@@ -15,9 +15,13 @@ __all__ = ["Layout"]
 
 Point = tuple[float, float]
 
-#: The ``format`` marker and current ``version`` of the sidecar file.
+#: The ``format`` marker and current ``version`` of the sidecar file. Version 1
+#: wrote bar orientations as ``"h"`` and ``"v"`` and recorded a coordinate
+#: system; it still loads.
 SIDECAR_FORMAT = "lazycim-layout"
-SIDECAR_VERSION = 1
+SIDECAR_VERSION = 2
+_READABLE_VERSIONS = (1, 2)
+_SHORT_ORIENTATIONS = {"h": "horizontal", "v": "vertical"}
 
 
 def _point(value: Sequence[float]) -> Point:
@@ -26,7 +30,7 @@ def _point(value: Sequence[float]) -> Point:
     return (float(value[0]), float(value[1]))
 
 
-BAR_ORIENTATIONS = ("h", "v")
+BAR_ORIENTATIONS = ("horizontal", "vertical")
 
 
 def _bar(node_id: str, bar: Sequence[object]) -> tuple[str, float]:
@@ -55,12 +59,9 @@ class Layout:
         Branch id to the points a drawn branch passes through between its end
         nodes.
     bars : dict[str, tuple[str, float]]
-        Node id to ``("h" or "v", length)``: a node drawn as a busbar, its
-        orientation and its length in layout units. Optional; a single-line
-        diagram sizes the bars it is not told about.
-    coordinate_system : str
-        ``"abstract"`` for a schematic layout, ``"geographic"`` for longitude
-        and latitude, or ``"diagram"`` for a CIM diagram layout.
+        Node id to ``("horizontal" or "vertical", length)``: a node drawn as a
+        busbar, its orientation and its length in layout units. Optional; a
+        single-line diagram sizes the bars it is not told about.
 
     Examples
     --------
@@ -71,7 +72,6 @@ class Layout:
 
     positions: dict[str, Point] = field(default_factory=dict)
     waypoints: dict[str, list[Point]] = field(default_factory=dict)
-    coordinate_system: str = "abstract"
     bars: dict[str, tuple[str, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -104,7 +104,6 @@ class Layout:
         return Layout(
             dict(self.positions),
             {key: list(points) for key, points in self.waypoints.items()},
-            self.coordinate_system,
             dict(self.bars),
         )
 
@@ -117,7 +116,6 @@ class Layout:
         return Layout(
             {k: v for k, v in self.positions.items() if k in keep},
             {k: list(v) for k, v in self.waypoints.items() if k in keep_branches},
-            self.coordinate_system,
             {k: v for k, v in self.bars.items() if k in keep},
         )
 
@@ -137,7 +135,7 @@ class Layout:
                 half = length / 2
                 points += (
                     [(x - half, y), (x + half, y)]
-                    if orientation == "h"
+                    if orientation == "horizontal"
                     else [(x, y - half), (x, y + half)]
                 )
         if not points:
@@ -149,8 +147,8 @@ class Layout:
     # The JSON sidecar
     # ------------------------------------------------------
 
-    def save(self, path: str | Path) -> None:
-        """Write the layout as a JSON sidecar, keyed by mRID.
+    def save(self, path: str | Path) -> Path:
+        """Write the layout as a JSON sidecar, keyed by mRID; returns the path.
 
         The file is sorted and ends with a newline, so it diffs cleanly under
         version control.
@@ -158,7 +156,6 @@ class Layout:
         document: dict[str, Any] = {
             "format": SIDECAR_FORMAT,
             "version": SIDECAR_VERSION,
-            "coordinate_system": self.coordinate_system,
             "positions": {k: list(self.positions[k]) for k in sorted(self.positions)},
             "waypoints": {
                 k: [list(p) for p in self.waypoints[k]] for k in sorted(self.waypoints)
@@ -166,7 +163,9 @@ class Layout:
             "bars": {k: list(self.bars[k]) for k in sorted(self.bars)},
         }
         text = json.dumps(document, indent=2, sort_keys=True) + "\n"
-        Path(path).write_bytes(text.encode("utf-8"))
+        target = Path(path)
+        target.write_bytes(text.encode("utf-8"))
+        return target
 
     @classmethod
     def load(cls, path: str | Path) -> Layout:
@@ -181,14 +180,13 @@ class Layout:
         if not isinstance(document, dict) or document.get("format") != SIDECAR_FORMAT:
             raise ValueError(f"{path} is not a LazyCIM layout file.")
         version = document.get("version")
-        if version != SIDECAR_VERSION:
+        if version not in _READABLE_VERSIONS:
             raise ValueError(
                 f"{path} is layout version {version}; this release reads "
-                f"version {SIDECAR_VERSION}."
+                f"versions {_READABLE_VERSIONS}."
             )
-        return cls(
-            document["positions"],
-            document.get("waypoints", {}),
-            document.get("coordinate_system", "abstract"),
-            {k: tuple(v) for k, v in document.get("bars", {}).items()},
-        )
+        bars = {
+            key: (_SHORT_ORIENTATIONS.get(orientation, orientation), length)
+            for key, (orientation, length) in document.get("bars", {}).items()
+        }
+        return cls(document["positions"], document.get("waypoints", {}), bars)

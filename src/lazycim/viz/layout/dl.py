@@ -144,9 +144,9 @@ def dl_layout(
     Returns
     -------
     Layout
-        With ``coordinate_system="diagram"``. Nodes the diagram does not show
-        are left out; :func:`~lazycim.viz.layout.auto.complete_layout` places them.
-        Empty when the model has no usable diagram.
+        Nodes the diagram does not show are left out;
+        :func:`~lazycim.viz.layout.auto.complete_layout` places them. Empty
+        when the model has no usable diagram.
 
     Raises
     ------
@@ -155,7 +155,7 @@ def dl_layout(
     """
     infos, drawn = _read(repo)
     if not infos:
-        return Layout(coordinate_system="diagram")
+        return Layout()
 
     if diagram is not None:
         chosen = next((d for d in infos if diagram in (d.id, d.name)), None)
@@ -179,7 +179,7 @@ def dl_layout(
         chosen = max(infos, key=coverage)
         if sum(coverage(chosen)[:2]) == 0:
             logger.warning("No diagram in the model shows these nodes")
-            return Layout(coordinate_system="diagram")
+            return Layout()
 
     objects = drawn.get(chosen.id, {})
     sign = -1.0 if chosen.y_down else 1.0
@@ -203,7 +203,9 @@ def dl_layout(
             width = max(x for x, _ in own) - min(x for x, _ in own)
             height = max(y for _, y in own) - min(y for _, y in own)
             if max(width, height) > 0:
-                bars[node_id] = ("h", width) if width >= height else ("v", height)
+                bars[node_id] = (
+                    ("horizontal", width) if width >= height else ("vertical", height)
+                )
     positions = spread_shared(graph, anchors)
 
     waypoints = {
@@ -211,4 +213,4 @@ def dl_layout(
         for branch_id in graph.branches
         if len(objects.get(branch_id, ())) > 2
     }
-    return Layout(positions, waypoints, "diagram", bars)
+    return Layout(positions, waypoints, bars)

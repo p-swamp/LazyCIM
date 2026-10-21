@@ -169,7 +169,6 @@ def test_the_models_own_diagram_places_the_substations_as_bars(nordic44_reposito
     figure = draw_sld(repo, level="substation", layout="diagram", style="ieee_2col")
 
     assert len(figure.scene.of_kind("bar")) == 44
-    assert figure.layout.coordinate_system == "diagram"
     assert figure.scene.meta["bar_overlaps"] == 0
 
 
@@ -183,4 +182,6 @@ def test_a_substation_diagram_gives_the_bus_bars_their_lengths(nordic44_reposito
     layout = dl_layout(repo, graph, "Arendal Substation")
 
     assert layout.bars
-    assert all(orientation in ("h", "v") for orientation, _ in layout.bars.values())
+    assert all(
+        orientation in ("horizontal", "v") for orientation, _ in layout.bars.values()
+    )

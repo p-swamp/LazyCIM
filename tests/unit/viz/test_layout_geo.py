@@ -51,7 +51,6 @@ def test_substation_level_nodes_sit_at_their_substations(located_repository):
 
     layout = geo_layout(located_repository, graph)
 
-    assert layout.coordinate_system == "geographic"
     assert set(layout.positions) == {"S1", "S2", "S3"}
     # Oslo is east of Bergen and a little south of it; Trondheim is far north.
     assert layout["S1"][0] > layout["S2"][0]

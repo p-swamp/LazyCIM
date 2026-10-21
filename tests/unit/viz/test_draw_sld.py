@@ -32,21 +32,20 @@ def test_a_ready_graph_can_be_drawn(small_grid):
 def test_the_default_layout_is_snapped_to_a_grid(small_grid):
     figure = draw_sld(small_grid)
 
-    assert figure.layout.coordinate_system == "abstract"
     assert all(x == int(x) and y == int(y) for x, y in figure.layout.positions.values())
 
 
 def test_a_layout_with_bars_is_used(small_grid):
     given = Layout(
         {"A": (0, 0), "B": (6, 0), "C": (3, 0), "D": (3, -3), "E": (3, -6)},
-        bars={"A": ("v", 2.0)},
+        bars={"A": ("vertical", 2.0)},
     )
 
     figure = draw_sld(small_grid, layout=given)
 
     (x0, y0), (x1, y1) = bars(figure)["A"].points
     assert x0 == x1 and y1 > y0
-    assert figure.layout.bars == {"A": ("v", 2.0)}
+    assert figure.layout.bars == {"A": ("vertical", 2.0)}
 
 
 def test_a_selection_restricts_the_diagram(small_grid):

@@ -120,7 +120,7 @@ def test_a_busier_bar_is_longer():
 def test_a_length_from_the_layout_is_used_at_the_drawing_scale(small_grid):
     graph = small_grid.subgraph(set(POSITIONS) - {"F"})
     plain = build(graph, Layout(POSITIONS))
-    given = build(graph, Layout(POSITIONS, bars={"A": ("h", 1.5)}))
+    given = build(graph, Layout(POSITIONS, bars={"A": ("horizontal", 1.5)}))
     scale = given.meta["scale"]
 
     bar = by_id(given, "bar", Polyline)["A"]
@@ -130,7 +130,7 @@ def test_a_length_from_the_layout_is_used_at_the_drawing_scale(small_grid):
 
 def test_a_vertical_bar_is_drawn_vertical(small_grid):
     graph = small_grid.subgraph(set(POSITIONS) - {"F"})
-    scene = build(graph, Layout(POSITIONS, bars={"A": ("v", 1.0)}))
+    scene = build(graph, Layout(POSITIONS, bars={"A": ("vertical", 1.0)}))
 
     (x0, y0), (x1, y1) = by_id(scene, "bar", Polyline)["A"].points
     assert x0 == x1 and y1 > y0

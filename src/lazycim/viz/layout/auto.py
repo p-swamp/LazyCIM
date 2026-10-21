@@ -153,7 +153,6 @@ def complete_layout(
     if not known:
         fresh = auto_layout(graph, method, seed=seed)
         fresh.waypoints = waypoints
-        fresh.coordinate_system = layout.coordinate_system
         fresh.bars = bars
         return fresh
 
@@ -182,7 +181,7 @@ def complete_layout(
         for key, (x, y) in placed.positions.items():
             positions[key] = (right + (x - left) * unit, y * unit)
 
-    return Layout(positions, waypoints, layout.coordinate_system, bars)
+    return Layout(positions, waypoints, bars)
 
 
 # ======================================================

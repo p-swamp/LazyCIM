@@ -368,10 +368,10 @@ grid = GridGraph("bus", nodes, branches, attachments)
 positions = Layout(
     {"1": (0, 4), "5": (2.5, 4), "6": (5, 4), "7": (8, 4), "8": (11, 4), "9": (14, 4),
      "10": (17, 4), "11": (19.5, 4), "3": (22, 4), "2": (5, 1.5), "4": (17, 1.5)},
-    bars={"1": ("v", 1.2), "3": ("v", 1.2), "5": ("v", 1.2), "6": ("v", 1.2),
-          "10": ("v", 1.2), "11": ("v", 1.2),
-          "7": ("v", 2.6), "8": ("v", 2.6), "9": ("v", 2.6),
-          "2": ("h", 1.2), "4": ("h", 1.2)},
+    bars={"1": ("vertical", 1.2), "3": ("vertical", 1.2), "5": ("vertical", 1.2), "6": ("vertical", 1.2),
+          "10": ("vertical", 1.2), "11": ("vertical", 1.2),
+          "7": ("vertical", 2.6), "8": ("vertical", 2.6), "9": ("vertical", 2.6),
+          "2": ("horizontal", 1.2), "4": ("horizontal", 1.2)},
 )
 
 diagram = draw_sld(
@@ -563,7 +563,6 @@ on_a_map = draw_topology(
     title="Geographic layout",
 ).region(label="Nordic grid")
 
-assert on_a_map.layout.coordinate_system == "geographic"
 assert len(on_a_map.layout) == 44
 
 show(on_a_map, "<b>Substations at their coordinates</b>, true proportions.")
@@ -583,7 +582,6 @@ schematic = draw_topology(
     title="The model's own diagram",
 )
 
-assert schematic.layout.coordinate_system == "diagram"
 
 show(schematic, "<b>Following the model's diagram layout</b>, named by its authors.")
 ```

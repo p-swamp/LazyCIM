@@ -117,7 +117,6 @@ def test_nodes_sit_where_the_diagram_puts_them(diagram_repository):
 
     layout = dl_layout(diagram_repository, graph, "Overview")
 
-    assert layout.coordinate_system == "diagram"
     assert set(layout.positions) == {"S1", "S2", "S3"}
     assert layout["S1"][0] > layout["S2"][0]
 
@@ -238,7 +237,7 @@ def test_a_node_drawn_as_a_line_keeps_its_orientation_and_length(diagram_reposit
 
     layout = dl_layout(diagram_repository, graph, "Station 1")
 
-    assert layout.bars == {"CN1a": ("h", 10.0)}
+    assert layout.bars == {"CN1a": ("horizontal", 10.0)}
 
 
 def test_a_node_drawn_as_a_point_has_no_bar(diagram_repository):

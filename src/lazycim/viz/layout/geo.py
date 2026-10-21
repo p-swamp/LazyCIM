@@ -111,9 +111,8 @@ def geo_layout(
     Returns
     -------
     Layout
-        With ``coordinate_system="geographic"``. Nodes whose substation has no
-        coordinates are left out; :func:`~lazycim.viz.layout.auto.complete_layout`
-        places them.
+        Nodes whose substation has no coordinates are left out;
+        :func:`~lazycim.viz.layout.auto.complete_layout` places them.
     """
     if projection not in PROJECTIONS:
         raise ValueError(
@@ -136,7 +135,7 @@ def geo_layout(
 
     anchors = {n: c for n in graph.nodes if (c := centre(n)) is not None}
     if not anchors:
-        return Layout(coordinate_system="geographic")
+        return Layout()
 
     lat0 = (
         min(y for _, y in anchors.values()) + max(y for _, y in anchors.values())
@@ -155,4 +154,4 @@ def geo_layout(
                 project(*p, lat0=lat0, projection=projection) for p in points[1:-1]
             ]
 
-    return Layout(positions, waypoints, "geographic")
+    return Layout(positions, waypoints)

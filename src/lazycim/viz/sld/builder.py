@@ -209,11 +209,11 @@ class _SldBuilder(SceneBuilder):
 
         scale = self.scale
         for node in self.graph.nodes.values():
-            orientation, length = self.layout.bars.get(node.id, ("h", None))
+            orientation, length = self.layout.bars.get(node.id, ("horizontal", None))
             self.plans[node.id] = plan_bar(
                 node.id,
                 self.pos[node.id],
-                orientation,
+                orientation[0],  # plan_bar speaks "h" and "v"
                 links=links[node.id],
                 attachments=[f"att:{k}" for k in sorted(kinds[node.id])],
                 pitch=self.pitch,

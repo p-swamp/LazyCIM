@@ -230,7 +230,6 @@ def test_open_switches_do_not_pull_on_the_layout(small_grid):
 def test_a_geographic_layout_uses_the_coordinates_in_the_model(located_repository):
     figure = draw_topology(located_repository, layout="geographic", level="substation")
 
-    assert figure.layout.coordinate_system == "geographic"
     assert figure.layout["S1"][0] > figure.layout["S2"][0]
 
 
@@ -275,13 +274,11 @@ def test_nodes_without_coordinates_are_placed_among_those_with(located_repositor
     figure = draw_topology(located_repository, layout="geographic", level="substation")
 
     assert set(figure.layout.positions) == {"S1", "S2", "S3"}
-    assert figure.layout.coordinate_system == "geographic"
 
 
 def test_a_model_with_no_coordinates_falls_back_to_an_automatic_layout(mini_repository):
     figure = draw_topology(mini_repository, layout="geographic")
 
-    assert figure.layout.coordinate_system == "abstract"
     assert len(figure.layout) == len(figure.graph.nodes)
 
 
@@ -302,7 +299,6 @@ def test_a_diagram_layout_follows_the_models_own_drawing(diagram_repository):
         level="substation",
     )
 
-    assert figure.layout.coordinate_system == "diagram"
     assert figure.layout["S3"][1] > figure.layout["S2"][1]
 
 
@@ -331,7 +327,7 @@ def test_a_bend_in_the_diagram_is_drawn(diagram_repository):
 def test_a_model_without_diagrams_falls_back_to_an_automatic_layout(mini_repository):
     figure = draw_topology(mini_repository, layout="diagram")
 
-    assert figure.layout.coordinate_system == "abstract"
+    assert set(figure.layout.positions) == set(figure.graph.nodes)
 
 
 def test_a_diagram_layout_needs_the_repository(small_grid):
