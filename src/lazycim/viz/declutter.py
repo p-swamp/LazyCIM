@@ -57,7 +57,9 @@ class LabelRequest:
     priority : float
         Higher is placed first and so gets the better spot.
     kind : str
-        ``"annotation"`` labels are never dropped.
+        ``"annotation"`` labels, such as callouts, are placed before the others
+        and searched for further out; one that still finds no free spot on the
+        page is dropped and reported like any other.
     directions : tuple[tuple[int, int], ...] | None
         Confine the label to these directions from the anchor, for example
         ``((0, 1),)`` for straight above; ``None`` to try all eight.
