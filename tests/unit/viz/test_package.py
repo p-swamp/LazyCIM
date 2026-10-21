@@ -34,8 +34,33 @@ def test_dir_lists_the_public_surface():
     assert dir(viz) == sorted(viz.__all__)
 
 
+def test_the_public_surface_is_what_a_drawing_needs():
+    assert sorted(viz.__all__) == [
+        "Attachment",
+        "Container",
+        "Figure",
+        "GridBranch",
+        "GridGraph",
+        "GridNode",
+        "Layout",
+        "Selection",
+        "Style",
+        "draw",
+        "draw_sld",
+        "draw_topology",
+        "layout",
+        "register_kind",
+        "select",
+    ]
+
+
 def test_the_export_table_and_all_agree():
-    assert sorted(viz._LAZY_EXPORTS) == sorted(viz.__all__)
+    assert list(viz.__all__) == sorted(viz._LAZY_EXPORTS)
+
+
+def test_layout_and_select_are_the_submodules_themselves():
+    assert viz.layout.geographic is not None
+    assert viz.select.around is not None
 
 
 def test_unknown_attributes_raise():

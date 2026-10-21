@@ -176,8 +176,30 @@ class Scene:
     primitives : list[Primitive]
         In no particular order; use :meth:`in_drawing_order`.
     meta : dict
-        What building the scene found worth reporting, for example the labels
-        that did not fit.
+        What building the scene found worth reporting:
+
+        - ``"level"``: the level of the graph drawn (``"bus"``, ``"node"`` or
+          ``"substation"``).
+        - ``"dropped_labels"``: the ids of the labels left out for want of room.
+        - ``"values"``: by element id, the values drawn on it, by colour bar
+          label; what an interactive figure shows on hover.
+        - ``"scale"``: page points per layout unit, to turn a bar length in a
+          sidecar into points.
+        - ``"bar_overlaps"``: in a single-line diagram, how many pairs of bars
+          overlap.
+
+    Notes
+    -----
+    Each primitive's ``kind`` says what it draws, and :meth:`of_kind` finds
+    them by it. The grid: ``"node"``, ``"bar"`` (a single-line diagram's bus),
+    ``"branch"``, ``"branch_symbol"`` (a transformer, switch or compensator on
+    a branch), ``"stub"`` and ``"attachment"`` (a load, generator or shunt and
+    its lead), ``"count"`` (how many share one symbol). Text: ``"label"`` and
+    its ``"leader"`` line, ``"title"``. What a figure's methods add:
+    ``"highlight"``, ``"mark"``, ``"flow_arrow"``, ``"callout"`` with its
+    ``"callout_link"`` and ``"callout_arrow"``, ``"region"`` and
+    ``"region_label"``, ``"brace"`` and ``"brace_label"``, ``"colorbar"``. The
+    legend's pieces are all ``"legend"``.
     """
 
     width: float

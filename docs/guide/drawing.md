@@ -336,7 +336,7 @@ standard benchmark, built in a few lines and arranged by hand. The topology coul
 as well come from a model; only the arrangement is by hand.
 
 ```python exec="on" source="above" html="1" session="sld"
-from lazycim.viz import GridBranch, GridGraph, GridNode, Layout, draw_sld, overlay
+from lazycim.viz import GridBranch, GridGraph, GridNode, Layout, draw_sld
 from lazycim.viz.graph import Attachment
 
 kv = {1: 20, 2: 20, 3: 20, 4: 20, 5: 230, 6: 230, 7: 230, 8: 230, 9: 230, 10: 230, 11: 230}
