@@ -147,7 +147,7 @@ def draw(
     positions = resolve_layout(layout).place(
         graph, repository, kind=chosen_kind, seed=seed
     )
-    logger.debug("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
+    logger.trace("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
 
     options = {
         "style": resolve_style(style),

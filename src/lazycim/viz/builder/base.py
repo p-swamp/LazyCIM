@@ -109,7 +109,7 @@ def prepare(
     if attachments is None:
         attachments = len(graph.nodes) / resolved.width_in <= CROWDED_NODES_PER_INCH
         if not attachments and graph.attachments:
-            logger.info(
+            logger.trace(
                 "Leaving out loads, generators and shunts: {} nodes in {:.1f} in is "
                 "crowded. Pass attachments=True to draw them.",
                 len(graph.nodes),
@@ -188,7 +188,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
                     self.meta["values"].setdefault(key, {})[values.label] = value
                     matched += 1
             if matched < len(values.data):
-                logger.debug(
+                logger.trace(
                     "{} of {} overlay values name nothing in the drawing",
                     len(values.data) - matched,
                     len(values.data),
@@ -731,7 +731,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
                 self._callout_link(placed[key], callout)
         self.meta["dropped_labels"] = list(placement.dropped)
         if placement.dropped:
-            logger.info(
+            logger.trace(
                 "{} labels did not fit and were left out", len(placement.dropped)
             )
 

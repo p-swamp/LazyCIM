@@ -215,7 +215,7 @@ class _Containers:
 def extract_graph(repo: CIMRepository, level: Any = "auto") -> GridGraph:
     """Extract the grid from a repository. See :meth:`GridGraph.from_repository`."""
     level = _resolve_level(repo, level)
-    logger.debug("Extracting a {} graph", level)
+    logger.trace("Extracting a {} graph", level)
 
     terminals = _rows(
         table(
