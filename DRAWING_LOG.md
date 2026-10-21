@@ -258,3 +258,87 @@ and headers, so the line count did not drop. Viz tests went from 8,552 to
 Checkpoint (`drawing-rework/phaseB`): unit and performance 3,503 passed; Nordic44
 viz integration 18 passed; drawing docs pages passed; `mkdocs build --strict`
 built.
+
+### Phase C: the public API
+
+Each change was made test-first, with the guide and notebook updated in the
+same commit.
+
+- **One entry point.** `viz.draw(source, kind=...)` holds the only
+  implementation. `draw_topology` and `draw_sld` are three-line wrappers.
+- **Registered kinds.** A kind is registered with
+  `@register_kind(name, labels=, method=, snap_to_grid=, switches=, check=)`;
+  topology and sld register themselves. `CIMQuery.draw` passes any kind on.
+  `check` lets `draw` report a bad option at once, although building is lazy.
+- **One `select=`.** It takes a Selection, a query, objects or mRIDs; `subset=`
+  is gone.
+- **One `layout=`.** It takes a name, a spec (`layout.geographic(projection=)`,
+  `layout.diagram(name)`, `layout.radial(root=)`), a `Layout` or a sidecar
+  path, and `layout.diagrams(repo)` lists a model's diagrams. `layout_method`,
+  `projection`, `diagram`, `root` and `"kamada_kawai"` are gone.
+- **Words.**
+  - `level=` is `"bus"`, `"node"`, `"substation"`, or `L.TopologicalNode`,
+    `L.ConnectivityNode`, `L.Substation`.
+  - `labels=` is `"stations"`, `"nodes"` or `"none"`, and `overlap=` is
+    `"drop"` or `"keep"`.
+  - Bars are `"horizontal"` or `"vertical"`.
+  - `collapse_lower` and `Selection.lift` became `lift_attachments`.
+  - `grayscale=` is gone; each preset has a `_gray` twin.
+- **The Figure gains methods.**
+  - `values`, `flows`, `highlight`, `mark`, `callout`, `region` and `brace`
+    each change the figure in place and return it.
+  - A target is an mRID, an object, a query or a Selection, which stands for
+    its nodes and the branches between them.
+  - `figure.draw()` builds the scene and does nothing when nothing changed;
+    `scene`, `save`, `show` and the `to_*` methods draw when needed.
+    `show()` is new.
+  - `annotate` folded into `callout(box=False)`, and `outline` into `region()`
+    with no targets.
+  - The named results are `"voltage"`, `"angle"` and `"loading"`.
+- **Sidecar version 2.** It has no coordinate system and full bar words.
+  Version 1 files still load. `Layout.save` returns the path.
+- **Smaller fixes.**
+  - `transparent=` is refused where a format cannot honour it.
+  - The notebook PNG uses the style's dpi.
+  - `Region.dashed` is gone.
+- **The public surface.** `viz.__all__` is draw, draw_topology, draw_sld,
+  register_kind, Figure, Layout, Style, GridGraph, GridNode, GridBranch,
+  Attachment, Container, Selection, select and layout. Scene documents its
+  primitive kinds and meta keys.
+- **Tests.** `test_mutation_gaps.py` was split into the module test files,
+  including a new `test_declutter.py`. The goldens now draw through the public
+  API and come out identical, except two reviewed changes to the overlay
+  golden: the annotation is now a callout (same position, a callout's id and
+  kind), and its two regions lost the `dashed` field.
+
+Decisions taken overnight:
+
+- The module `viz/draw.py` became `viz/drawing.py`. Once imported, a submodule
+  named `draw` shadowed the `draw` function on the package.
+- Building is lazy, so each kind gets a cheap `check`. Without it, a bad option
+  would only fail when the figure was first shown.
+- `__all__` stays a literal list (ruff PLE0605, and static tools need one). A
+  test checks it against the export table.
+- Constants that docstrings or tests cite as the accepted values
+  (`LABEL_MODES`, `PROJECTIONS`, `METHODS`, `RESULTS`) stay public. The rest
+  became private.
+- A single-line diagram snaps an automatic stress layout. "auto" means each
+  kind's own method, so the SLD's default output did not change.
+
+Checkpoint (`drawing-rework/phaseC`, at `a767db3`):
+
+| Layer | Result |
+| --- | --- |
+| Unit and performance | 3,618 passed |
+| Integration | 148 passed, 3 skipped, 1 xfailed |
+| Docs (`-m docs`) | 57 passed, 25 skipped |
+| `mkdocs build --strict` | built |
+
+The integration run also collected the first draft of `test_viz_svedala.py`,
+written while it ran; that draft's one failure was fixed before it was
+committed.
+
+Line counts at the end of Phase C: `src/lazycim/viz` 8,558 lines (7,913 after
+Phase B), viz tests 9,291. The API gained real features (registered kinds,
+layout specs, Figure methods, eager checks, show), each with documentation.
+The duplication is gone, but the package is not smaller in lines.
