@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-from lazycim.viz import draw_topology, overlay, select
+from lazycim.viz import draw_topology, layout, overlay, select
 from lazycim.viz.declutter import (
     LabelRequest,
     _crosses,
@@ -213,12 +213,12 @@ def test_the_seed_reaches_the_automatic_layout(small_grid):
 
 
 def test_the_root_reaches_a_radial_layout(small_grid):
-    figure = draw_topology(small_grid, layout_method="radial", root="s3")
+    figure = draw_topology(small_grid, layout=layout.radial(root="s3"))
 
     assert figure.layout["C"] == (0.0, 0.0)
 
 
-def test_the_layout_method_reaches_a_given_layout_for_its_missing_islands(small_grid):
+def test_an_island_a_given_layout_misses_is_placed_beside_it():
     islands = GridGraph(
         "bus",
         {n: GridNode(n, n, "bus", 100.0) for n in "abxy"},
@@ -230,10 +230,10 @@ def test_the_layout_method_reaches_a_given_layout_for_its_missing_islands(small_
     )
     given = Layout({"a": (0, 0), "b": (2, 0)})
 
-    radial = draw_topology(islands, layout=given, layout_method="layered").layout
+    placed = draw_topology(islands, layout=given).layout
 
-    assert radial["a"] == (0.0, 0.0)
-    assert min(radial["x"][0], radial["y"][0]) > 2.0
+    assert placed["a"] == (0.0, 0.0)
+    assert min(placed["x"][0], placed["y"][0]) > 2.0
 
 
 def test_the_legend_switch_reaches_the_scene(small_grid):

@@ -127,7 +127,7 @@ stands for everything it matches, plus whatever connects those objects:
 ```python exec="on" source="above" html="1" session="drawing"
 tie = repo.query(L.ACLineSegments).where(F.name == "SOUTH-TIE-LINE")
 
-figure = draw_topology(repo, subset=tie)
+figure = draw_topology(repo, select=tie)
 assert set(figure.graph.nodes) == {"CN-3", "CN-4"}
 ```
 
@@ -154,7 +154,7 @@ else:
 Positions come from an automatic layout. All of them are reproducible: the same
 seed gives the same picture.
 
-| `layout_method` | Shape | Good for |
+| `layout=` | Shape | Good for |
 | --- | --- | --- |
 | `"auto"` | radial for a forest, stress otherwise | the default |
 | `"stress"` | drawn distance follows hop distance (Kamada-Kawai) | meshed grids |
@@ -162,14 +162,18 @@ seed gives the same picture.
 | `"layered"` | one row per voltage, highest on top | a clear voltage hierarchy |
 
 ```python exec="on" source="above" html="1" session="drawing"
-radial = draw_topology(repo, layout_method="radial", root="CN-1", seed=3)
+from lazycim.viz import layout
+
+radial = draw_topology(repo, layout=layout.radial(root="CN-1"), seed=3)
 assert radial.layout["CN-1"] == (0.0, 0.0)
 
 print('<div style="display: flex; flex-wrap: wrap; gap: 1rem">')
-for method in ("stress", "radial", "layered"):
-    shown = draw_topology(
-        repo, layout_method=method, root="CN-1", title=method, legend=False
-    )
+for name, spec in (
+    ("stress", "stress"),
+    ("radial", layout.radial(root="CN-1")),
+    ("layered", "layered"),
+):
+    shown = draw_topology(repo, layout=spec, title=name, legend=False)
     print(shown.to_svg())
 print("</div>")
 ```
@@ -367,7 +371,7 @@ attachments |= {
 }
 grid = GridGraph("bus", nodes, branches, attachments)
 
-layout = Layout(
+positions = Layout(
     {"1": (0, 4), "5": (2.5, 4), "6": (5, 4), "7": (8, 4), "8": (11, 4), "9": (14, 4),
      "10": (17, 4), "11": (19.5, 4), "3": (22, 4), "2": (5, 1.5), "4": (17, 1.5)},
     bars={"1": ("v", 1.2), "3": ("v", 1.2), "5": ("v", 1.2), "6": ("v", 1.2),
@@ -378,7 +382,7 @@ layout = Layout(
 
 diagram = draw_sld(
     grid,
-    layout=layout,
+    layout=positions,
     style="ieee_2col",
     title="Two-area system",
     overlays=[
@@ -420,8 +424,8 @@ from the end of the bar and runs straight.
 
 ### From automatic to hand-made
 
-The automatic arrangement (`layout_method="grid"`: the stress layout snapped to a
-grid) is readable, not pretty. The way to a diagram worth printing is a round trip:
+The automatic arrangement (the stress layout, snapped to a grid) is readable, not
+pretty. The way to a diagram worth printing is a round trip:
 draw it, save the layout, edit the positions and bar lengths in the JSON file, and
 draw again.
 
@@ -439,7 +443,7 @@ assert again.layout.bars == diagram.layout.bars
 assert again.layout["7"] == diagram.layout["7"]
 ```
 
-A CIM diagram layout can supply the arrangement too. `layout_method="diagram"` takes
+A CIM diagram layout can supply the arrangement too. `layout="diagram"` takes
 positions from a diagram in the model, and a node drawn there as a busbar line
 brings its length and direction with it.
 
@@ -553,8 +557,8 @@ show(overview, "<b>One node per substation</b>, 44 in all.")
 
 Nordic44 carries two kinds of position. Its **geographical** profile gives
 coordinates for each substation and the bends of each line;
-`layout_method="geographic"` projects them onto a plane, equirectangular by
-default or `projection="mercator"`. `overlay.outline()` wraps the result in a
+`layout="geographic"` projects them onto a plane, equirectangular by default or
+with `layout=layout.geographic(projection="mercator")`. `overlay.outline()` wraps the result in a
 soft outline of where the grid reaches, from the nodes alone, so no map data is
 needed.
 
@@ -562,7 +566,7 @@ needed.
 on_a_map = draw_topology(
     nordic44,
     level="substation",
-    layout_method="geographic",
+    layout="geographic",
     attachments=False,
     overlays=[overlay.outline("Nordic grid")],
     style="ieee_2col",
@@ -576,15 +580,14 @@ show(on_a_map, "<b>Substations at their coordinates</b>, true proportions.")
 ```
 
 Its **diagram layout** profile holds the schematic drawings the model's authors
-made. `layout_method="diagram"` follows one, by name, or by default the diagram
-that shows most of your graph:
+made. `layout="diagram"` follows the one that shows most of your graph, and
+`layout=layout.diagram(name)` a given one:
 
 ```python exec="on" source="above" html="1" session="drawing"
 schematic = draw_topology(
     nordic44,
     level="substation",
-    layout_method="diagram",
-    diagram="Nordic Synchronous Area",
+    layout=layout.diagram("Nordic Synchronous Area"),
     attachments=False,
     style="ieee_2col",
     title="The model's own diagram",
@@ -615,7 +618,7 @@ bulk queries:
 solved = draw_topology(
     nordic44,
     style="ieee_2col",
-    layout_method="diagram",
+    layout="diagram",
     attachments=False,
     overlays=["sv.voltage", "loading", "flow_arrows"],
     title="A solved case",
@@ -686,7 +689,7 @@ from lazycim.viz import draw_sld
 substations = draw_sld(
     nordic44,
     level="substation",
-    layout_method="diagram",
+    layout="diagram",
     style="ieee_2col",
     title="Nordic44 as a single-line diagram",
 )

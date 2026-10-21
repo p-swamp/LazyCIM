@@ -167,9 +167,7 @@ def test_the_models_own_diagram_places_the_substations_as_bars(nordic44_reposito
 
     repo, _ = nordic44_repository
 
-    figure = draw_sld(
-        repo, level="substation", layout_method="diagram", style="ieee_2col"
-    )
+    figure = draw_sld(repo, level="substation", layout="diagram", style="ieee_2col")
 
     assert len(figure.scene.of_kind("bar")) == 44
     assert figure.layout.coordinate_system == "diagram"

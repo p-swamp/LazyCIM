@@ -7,9 +7,25 @@ The entry points for drawing a grid. For a walkthrough, see the
 
 Needs the `viz` extra: `pip install 'LazyCIM[viz]'`.
 
-## draw_topology
+## draw
 
-::: lazycim.viz.draw.draw_topology
+::: lazycim.viz.drawing.draw
+
+## draw_topology and draw_sld
+
+::: lazycim.viz.drawing.draw_topology
+
+::: lazycim.viz.drawing.draw_sld
+
+## Kinds of drawing
+
+::: lazycim.viz.kinds
+    options:
+      show_root_heading: false
+      members:
+        - register_kind
+        - kinds
+        - DrawingKind
 
 ## Figure
 

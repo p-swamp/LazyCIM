@@ -19,6 +19,7 @@ from lazycim.viz.builder.base import (
     prepare,
 )
 from lazycim.viz.graph import GridGraph
+from lazycim.viz.kinds import register_kind
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import Overlay
 from lazycim.viz.scene import Scene
@@ -27,6 +28,7 @@ from lazycim.viz.style import Style
 __all__ = ["CROWDED_NODES_PER_INCH", "LABEL_MODES", "build_topology_scene"]
 
 
+@register_kind("topology", labels="stations")
 def build_topology_scene(
     graph: GridGraph,
     layout: Layout,

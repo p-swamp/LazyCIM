@@ -32,6 +32,7 @@ from lazycim.viz.builder.ink import (
 from lazycim.viz.declutter import LabelRequest
 from lazycim.viz.geometry import box, centroid, overlaps
 from lazycim.viz.graph import Attachment, GridGraph, GridNode
+from lazycim.viz.kinds import register_kind
 from lazycim.viz.layout import Layout
 from lazycim.viz.overlay import Overlay
 from lazycim.viz.scene import Point, Polyline, Scene
@@ -45,6 +46,9 @@ __all__ = ["SLD_LEVELS", "build_sld_scene"]
 SLD_LEVELS: tuple[str, ...] = ("bus", "substation")
 
 
+@register_kind(
+    "sld", labels="nodes", method="stress", snap_to_grid=True, switches=False
+)
 def build_sld_scene(
     graph: GridGraph,
     layout: Layout,

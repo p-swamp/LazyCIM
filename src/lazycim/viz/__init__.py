@@ -42,9 +42,16 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "Selection": ("lazycim.viz.select", None),
     "Style": ("lazycim.viz.style", None),
     "ValueOverlay": ("lazycim.viz.overlay", None),
-    "draw_sld": ("lazycim.viz.draw", "viz"),
-    "draw_topology": ("lazycim.viz.draw", "viz"),
+    "draw": ("lazycim.viz.drawing", "viz"),
+    "draw_sld": ("lazycim.viz.drawing", "viz"),
+    "draw_topology": ("lazycim.viz.drawing", "viz"),
+    "layout": ("lazycim.viz.layout", None),
+    "register_kind": ("lazycim.viz.kinds", None),
+    "select": ("lazycim.viz.select", None),
 }
+
+#: The names above that are submodules, exported as themselves.
+_SUBMODULES = frozenset({"layout", "select"})
 
 
 def __getattr__(name: str) -> Any:
@@ -67,7 +74,8 @@ def __getattr__(name: str) -> Any:
             f"Install them with: pip install 'LazyCIM[{extra}]'"
         ) from error
 
-    value = getattr(module, name)
+    # A submodule is exported as itself, so ``viz.layout.geographic`` works.
+    value = module if name in _SUBMODULES else getattr(module, name)
     globals()[name] = value  # Cache so __getattr__ runs at most once per name.
     return value
 
@@ -95,6 +103,10 @@ __all__ = [
     "Selection",
     "Style",
     "ValueOverlay",
+    "draw",
     "draw_sld",
     "draw_topology",
+    "layout",
+    "register_kind",
+    "select",
 ]

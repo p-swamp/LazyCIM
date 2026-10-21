@@ -174,33 +174,28 @@ class CIMQuery:
     def draw(self, kind: str = "topology", **options: Any) -> Any:
         """Draw the grid around the objects this query matches.
 
-        A shortcut for :func:`lazycim.viz.draw_topology` with ``subset=self``:
-        the matching objects, and whatever connects them. Needs the ``viz``
-        extra (``pip install 'LazyCIM[viz]'``).
+        A shortcut for :func:`lazycim.viz.draw` with ``select=self``: the
+        matching objects, and whatever connects them. Needs the ``viz`` extra
+        (``pip install 'LazyCIM[viz]'``).
 
         Parameters
         ----------
         kind : str
-            The kind of drawing: ``"topology"`` (the default) or ``"sld"``, a
-            single-line diagram.
+            The kind of drawing: ``"topology"`` (the default), ``"sld"`` for a
+            single-line diagram, or any kind registered with
+            :func:`lazycim.viz.register_kind`.
         **options
-            Passed on: ``style``, ``title``, ``overlays``, ``layout`` and the
-            rest of what ``draw_topology`` takes.
+            Passed on to :func:`lazycim.viz.draw`: ``style``, ``title``,
+            ``layout`` and the rest.
 
         Returns
         -------
         lazycim.viz.Figure
             Call ``.save("grid.pdf")`` on it.
         """
-        if kind not in ("topology", "sld"):
-            raise ValueError(
-                f"Unknown kind {kind!r}; the available kinds are 'topology' and 'sld'."
-            )
-
         from lazycim import viz
 
-        draw = viz.draw_topology if kind == "topology" else viz.draw_sld
-        return draw(self.repository, subset=self, **options)
+        return viz.draw(self.repository, kind=kind, select=self, **options)
 
     def to_dataframe(
         self, depth: int = 0, *, fresh: bool = False, **columns: Path

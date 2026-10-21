@@ -6,7 +6,7 @@ import pytest
 
 from lazycim import F, L
 from lazycim.demo import load_toy
-from lazycim.viz import draw_topology, overlay, select
+from lazycim.viz import draw_topology, layout, overlay, select
 from lazycim.viz.figure import Figure
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout import Layout
@@ -57,10 +57,10 @@ def test_a_voltage_selection_lifts_the_equipment_it_removes(small_grid):
     assert len(figure.scene.of_kind("attachment")) >= 2
 
 
-def test_a_query_can_be_given_as_the_subset(mini_repository):
+def test_a_query_can_be_given_as_the_selection(mini_repository):
     lines = mini_repository.query(L.ACLineSegments).where(F.name == "Line 12")
 
-    figure = draw_topology(mini_repository, subset=lines)
+    figure = draw_topology(mini_repository, select=lines)
 
     assert {m.id for m in figure.scene.of_type(Marker) if m.kind == "node"} == {
         "TN1",
@@ -68,9 +68,9 @@ def test_a_query_can_be_given_as_the_subset(mini_repository):
     }
 
 
-def test_a_subset_and_a_selection_combine(small_grid):
+def test_objects_and_a_selection_combine(small_grid):
     figure = draw_topology(
-        small_grid, subset=["A", "D"], select=select.voltage(min_kv=300)
+        small_grid, select=select.from_objects("A", "D") & select.voltage(min_kv=300)
     )
 
     assert {m.id for m in figure.scene.of_type(Marker) if m.kind == "node"} == {
@@ -84,10 +84,10 @@ def test_an_empty_selection_is_an_error(small_grid):
         draw_topology(small_grid, select=select.containers("nowhere"))
 
 
-def test_the_layout_method_and_seed_are_used(small_grid):
-    first = draw_topology(small_grid, layout_method="stress", seed=1).layout
-    second = draw_topology(small_grid, layout_method="stress", seed=1).layout
-    layered = draw_topology(small_grid, layout_method="layered").layout
+def test_the_layout_name_and_seed_are_used(small_grid):
+    first = draw_topology(small_grid, layout="stress", seed=1).layout
+    second = draw_topology(small_grid, layout="stress", seed=1).layout
+    layered = draw_topology(small_grid, layout="layered").layout
 
     assert first.positions == second.positions
     assert layered.positions != first.positions
@@ -230,16 +230,14 @@ def test_open_switches_do_not_pull_on_the_layout(small_grid):
 
 
 def test_a_geographic_layout_uses_the_coordinates_in_the_model(located_repository):
-    figure = draw_topology(
-        located_repository, layout_method="geographic", level="substation"
-    )
+    figure = draw_topology(located_repository, layout="geographic", level="substation")
 
     assert figure.layout.coordinate_system == "geographic"
     assert figure.layout["S1"][0] > figure.layout["S2"][0]
 
 
 def test_a_bent_line_is_drawn_with_its_bend(located_repository):
-    figure = draw_topology(located_repository, layout_method="geographic")
+    figure = draw_topology(located_repository, layout="geographic")
 
     line = next(
         p
@@ -250,9 +248,7 @@ def test_a_bent_line_is_drawn_with_its_bend(located_repository):
 
 
 def test_a_geographic_layout_keeps_the_true_proportions(located_repository):
-    figure = draw_topology(
-        located_repository, layout_method="geographic", level="substation"
-    )
+    figure = draw_topology(located_repository, layout="geographic", level="substation")
     nodes = {m.id: m for m in figure.scene.of_type(Marker) if m.kind == "node"}
 
     dx = nodes["S1"].position[0] - nodes["S2"].position[0]
@@ -261,13 +257,10 @@ def test_a_geographic_layout_keeps_the_true_proportions(located_repository):
 
 
 def test_the_projection_can_be_chosen(located_repository):
-    plain = draw_topology(
-        located_repository, layout_method="geographic", level="substation"
-    )
+    plain = draw_topology(located_repository, layout="geographic", level="substation")
     mercator = draw_topology(
         located_repository,
-        layout_method="geographic",
-        projection="mercator",
+        layout=layout.geographic(projection="mercator"),
         level="substation",
     )
 
@@ -281,25 +274,14 @@ def test_nodes_without_coordinates_are_placed_among_those_with(located_repositor
     for triple in [t for t in graph if "PT-S3" in str(t[0])]:
         graph.remove(triple)
 
-    figure = draw_topology(
-        located_repository, layout_method="geographic", level="substation"
-    )
+    figure = draw_topology(located_repository, layout="geographic", level="substation")
 
     assert set(figure.layout.positions) == {"S1", "S2", "S3"}
     assert figure.layout.coordinate_system == "geographic"
 
 
-def test_a_layout_and_a_geographic_method_cannot_both_be_given(located_repository):
-    with pytest.raises(ValueError, match="layout"):
-        draw_topology(
-            located_repository,
-            layout_method="geographic",
-            layout=Layout({"TN1": (0, 0)}),
-        )
-
-
 def test_a_model_with_no_coordinates_falls_back_to_an_automatic_layout(mini_repository):
-    figure = draw_topology(mini_repository, layout_method="geographic")
+    figure = draw_topology(mini_repository, layout="geographic")
 
     assert figure.layout.coordinate_system == "abstract"
     assert len(figure.layout) == len(figure.graph.nodes)
@@ -307,7 +289,7 @@ def test_a_model_with_no_coordinates_falls_back_to_an_automatic_layout(mini_repo
 
 def test_a_geographic_layout_needs_the_repository(small_grid):
     with pytest.raises(ValueError, match="repository"):
-        draw_topology(small_grid, layout_method="geographic")
+        draw_topology(small_grid, layout="geographic")
 
 
 # ======================================================
@@ -318,8 +300,7 @@ def test_a_geographic_layout_needs_the_repository(small_grid):
 def test_a_diagram_layout_follows_the_models_own_drawing(diagram_repository):
     figure = draw_topology(
         diagram_repository,
-        layout_method="diagram",
-        diagram="Overview",
+        layout=layout.diagram("Overview"),
         level="substation",
     )
 
@@ -328,7 +309,7 @@ def test_a_diagram_layout_follows_the_models_own_drawing(diagram_repository):
 
 
 def test_the_diagram_is_chosen_automatically(diagram_repository):
-    figure = draw_topology(diagram_repository, layout_method="diagram", level="node")
+    figure = draw_topology(diagram_repository, layout="diagram", level="node")
 
     assert figure.layout["CN1b"] == (20.0, -10.0)
     assert set(figure.layout.positions) == set(figure.graph.nodes)  # rest filled in
@@ -337,8 +318,7 @@ def test_the_diagram_is_chosen_automatically(diagram_repository):
 def test_a_bend_in_the_diagram_is_drawn(diagram_repository):
     figure = draw_topology(
         diagram_repository,
-        layout_method="diagram",
-        diagram="Overview",
+        layout=layout.diagram("Overview"),
         level="substation",
     )
 
@@ -351,25 +331,16 @@ def test_a_bend_in_the_diagram_is_drawn(diagram_repository):
 
 
 def test_a_model_without_diagrams_falls_back_to_an_automatic_layout(mini_repository):
-    figure = draw_topology(mini_repository, layout_method="diagram")
+    figure = draw_topology(mini_repository, layout="diagram")
 
     assert figure.layout.coordinate_system == "abstract"
 
 
 def test_a_diagram_layout_needs_the_repository(small_grid):
     with pytest.raises(ValueError, match="repository"):
-        draw_topology(small_grid, layout_method="diagram")
+        draw_topology(small_grid, layout="diagram")
 
 
 def test_an_unknown_diagram_is_an_error(diagram_repository):
     with pytest.raises(ValueError, match="Overview"):
-        draw_topology(diagram_repository, layout_method="diagram", diagram="Nope")
-
-
-def test_a_layout_and_a_diagram_cannot_both_be_given(diagram_repository):
-    with pytest.raises(ValueError, match="layout"):
-        draw_topology(
-            diagram_repository,
-            layout_method="diagram",
-            layout=Layout({"TN1": (0, 0)}),
-        )
+        draw_topology(diagram_repository, layout=layout.diagram("Nope"))

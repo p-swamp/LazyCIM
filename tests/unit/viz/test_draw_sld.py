@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from lazycim import F, L
-from lazycim.viz import draw_sld, overlay, select
+from lazycim.viz import draw_sld, layout, overlay, select
 from lazycim.viz.figure import Figure
 from lazycim.viz.layout import Layout
 from lazycim.viz.scene import Polyline
@@ -77,8 +77,7 @@ def test_a_diagram_layout_gives_bars_from_busbars(diagram_repository):
     figure = draw_sld(
         diagram_repository,
         level="bus",
-        layout_method="diagram",
-        diagram="Station 1",
+        layout=layout.diagram("Station 1"),
     )
 
     assert set(figure.layout.positions) == set(figure.graph.nodes)
