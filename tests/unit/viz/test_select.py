@@ -141,7 +141,7 @@ def test_collapsing_the_lower_voltages_lifts_their_equipment(small_grid):
 
 
 def test_not_collapsing_drops_the_equipment_of_removed_nodes(small_grid):
-    result = select.voltage(min_kv=300, collapse_lower=False).apply(small_grid)
+    result = select.voltage(min_kv=300, lift_attachments=False).apply(small_grid)
 
     assert set(result.attachments) == {"G1"}
 
@@ -225,8 +225,8 @@ def test_selections_subtract_with_minus(small_grid):
 def test_a_combination_lifts_if_either_side_does(small_grid):
     combined = select.voltage(min_kv=300) & select.containers("r1", "r2")
 
-    assert combined.lift is True
-    assert (select.containers("r1") | select.containers("r2")).lift is False
+    assert combined.lift_attachments is True
+    assert (select.containers("r1") | select.containers("r2")).lift_attachments is False
 
 
 def test_applying_a_selection_returns_the_subgraph(small_grid):
@@ -257,3 +257,8 @@ def test_an_island_selects_its_buses():
     graph = GridGraph("bus", nodes, {}, {})
 
     assert select.containers("ISL").nodes(graph) == {"a"}
+
+
+def test_the_old_name_for_lifting_is_gone():
+    with pytest.raises(TypeError, match="collapse_lower"):
+        select.voltage(min_kv=300, collapse_lower=False)

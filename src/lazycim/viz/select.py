@@ -13,7 +13,7 @@ Examples
 --------
 >>> from lazycim.viz import select
 >>> northern = select.containers("SUB-NORTH") & select.voltage(min_kv=300)
->>> northern.lift
+>>> northern.lift_attachments
 True
 """
 
@@ -46,16 +46,19 @@ class Selection:
     ----------
     resolve : Callable[[GridGraph], set[str]]
         Returns the ids of the nodes to keep.
-    lift : bool
+    lift_attachments : bool
         Whether applying it moves the equipment of dropped nodes onto the
         nearest kept node, instead of dropping it with them.
     """
 
     def __init__(
-        self, resolve: Callable[[GridGraph], set[str]], *, lift: bool = False
+        self,
+        resolve: Callable[[GridGraph], set[str]],
+        *,
+        lift_attachments: bool = False,
     ) -> None:
         self._resolve = resolve
-        self.lift = lift
+        self.lift_attachments = lift_attachments
 
     def nodes(self, graph: GridGraph) -> set[str]:
         """The ids of the nodes this selection keeps."""
@@ -63,7 +66,7 @@ class Selection:
 
     def apply(self, graph: GridGraph) -> GridGraph:
         """The part of ``graph`` this selection keeps."""
-        return graph.subgraph(self.nodes(graph), lift_attachments=self.lift)
+        return graph.subgraph(self.nodes(graph), lift_attachments=self.lift_attachments)
 
     def _combine(
         self, other: object, operation: Callable[[set[str], set[str]], set[str]]
@@ -72,7 +75,7 @@ class Selection:
             return NotImplemented
         return Selection(
             lambda graph: operation(self.nodes(graph), other.nodes(graph)),
-            lift=self.lift or other.lift,
+            lift_attachments=self.lift_attachments or other.lift_attachments,
         )
 
     def __and__(self, other: object) -> Selection:
@@ -160,7 +163,7 @@ def voltage(
     min_kv: float | None = None,
     max_kv: float | None = None,
     *,
-    collapse_lower: bool = True,
+    lift_attachments: bool = True,
 ) -> Selection:
     """The nodes within a voltage range.
 
@@ -168,7 +171,7 @@ def voltage(
     ----------
     min_kv, max_kv : float | None
         Inclusive bounds in kV. Nodes of unknown voltage are never selected.
-    collapse_lower : bool
+    lift_attachments : bool
         Move the loads, generators and shunts of the nodes left out onto the
         nearest node kept, so a distribution network behind a transformer still
         shows up as demand on the transmission bus. With ``False`` they are
@@ -184,7 +187,7 @@ def voltage(
             and (max_kv is None or node.nominal_kv <= max_kv)
         }
 
-    return Selection(resolve, lift=collapse_lower)
+    return Selection(resolve, lift_attachments=lift_attachments)
 
 
 def from_objects(*objects: Any) -> Selection:
