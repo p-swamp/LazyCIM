@@ -226,11 +226,12 @@ assert round(figure.scene.width / 72 * 25.4, 1) == 181.9
 
 Voltages get fixed Okabe-Ito colours, chosen to stay apart under colour
 blindness, by voltage band rather than by rank: a 420 kV line is the same colour
-in every figure. `grayscale=True` separates the bands by dash pattern and node
+in every figure. Each preset has a grayscale twin, named with `_gray`
+(`"ieee_1col_gray"`), that separates the bands by dash pattern and node
 marker as well as by shade, so the figure survives a black-and-white printer:
 
 ```python exec="on" source="above" html="1" session="drawing"
-gray = draw_topology(repo, grayscale=True)
+gray = draw_topology(repo, style="ieee_1col_gray")
 
 lines = gray.scene.of_kind("branch")
 assert all(line.color[1:3] == line.color[3:5] == line.color[5:7] for line in lines)

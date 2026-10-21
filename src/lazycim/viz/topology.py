@@ -31,7 +31,6 @@ __all__ = ["CROWDED_NODES_PER_INCH", "LABEL_MODES", "build_topology_scene"]
 #: What prepare() checks, with the defaults of a build.
 _CHECKED = {
     "style": None,
-    "grayscale": None,
     "overlays": (),
     "labels": "stations",
     "overlap": "drop",
@@ -54,7 +53,6 @@ def build_topology_scene(
     layout: Layout,
     *,
     style: Style | str | None = None,
-    grayscale: bool | None = None,
     overlays: Iterable[Overlay] = (),
     labels: str = "stations",
     overlap: str = "drop",
@@ -72,8 +70,6 @@ def build_topology_scene(
         A position for every node, and optionally waypoints for branches.
     style : Style | str | None
         A style or preset name; the default preset when ``None``.
-    grayscale : bool | None
-        Force grayscale on or off.
     overlays : Iterable[Overlay]
         Values, highlights, notes, regions and marks to draw on top.
     labels : str
@@ -101,7 +97,6 @@ def build_topology_scene(
         graph,
         layout,
         style=style,
-        grayscale=grayscale,
         overlays=overlays,
         labels=labels,
         overlap=overlap,

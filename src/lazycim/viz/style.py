@@ -9,7 +9,7 @@ figure survives a black-and-white printer.
 Examples
 --------
 >>> from lazycim.viz.style import resolve_style
->>> style = resolve_style("ieee_2col", grayscale=True)
+>>> style = resolve_style("ieee_2col_gray")
 >>> round(style.width_in, 2), style.grayscale
 (7.16, True)
 >>> style.voltage_style(420).dashes is None
@@ -203,32 +203,35 @@ def _preset(
     )
 
 
-#: Named figure presets, sized to the column widths of the publishers.
+_COLOUR_PRESETS = (
+    _preset("ieee_1col", 88.9, font=7.0, node=4.5, line=0.8),
+    _preset("ieee_2col", 181.9, font=8.0, node=6.0, line=1.0),
+    _preset("elsevier_1col", 90.0, font=7.0, node=4.5, line=0.8),
+    _preset("elsevier_1_5col", 140.0, font=7.5, node=5.5, line=0.9),
+    _preset("elsevier_2col", 190.0, font=8.0, node=6.0, line=1.0),
+    _preset("screen", 203.2, font=9.0, node=7.0, line=1.2),
+)
+
+#: Named figure presets, sized to the column widths of the publishers. Each has
+#: a grayscale twin named with ``_gray``, such as ``"ieee_1col_gray"``.
 PRESETS: dict[str, Style] = {
     style.name: style
-    for style in (
-        _preset("ieee_1col", 88.9, font=7.0, node=4.5, line=0.8),
-        _preset("ieee_2col", 181.9, font=8.0, node=6.0, line=1.0),
-        _preset("elsevier_1col", 90.0, font=7.0, node=4.5, line=0.8),
-        _preset("elsevier_1_5col", 140.0, font=7.5, node=5.5, line=0.9),
-        _preset("elsevier_2col", 190.0, font=8.0, node=6.0, line=1.0),
-        _preset("screen", 203.2, font=9.0, node=7.0, line=1.2),
-    )
+    for colour in _COLOUR_PRESETS
+    for style in (colour, colour.with_(name=f"{colour.name}_gray", grayscale=True))
 }
 
 DEFAULT_PRESET = "ieee_1col"
 
 
-def resolve_style(style: Style | str | None, grayscale: bool | None = None) -> Style:
+def resolve_style(style: Style | str | None) -> Style:
     """A :class:`Style` from a preset name, a style or nothing.
 
     Parameters
     ----------
     style : Style | str | None
-        A preset name from :data:`PRESETS`, a style, or ``None`` for the
+        A preset name from :data:`PRESETS`, such as ``"ieee_2col"`` or its
+        grayscale twin ``"ieee_2col_gray"``; a style; or ``None`` for the
         default preset (``ieee_1col``).
-    grayscale : bool | None
-        Force grayscale on or off. ``None`` leaves the style as it is.
     """
     if style is None:
         style = PRESETS[DEFAULT_PRESET]
@@ -238,7 +241,4 @@ def resolve_style(style: Style | str | None, grayscale: bool | None = None) -> S
                 f"Unknown style preset {style!r}; use one of {sorted(PRESETS)}."
             )
         style = PRESETS[style]
-
-    if grayscale is not None and grayscale != style.grayscale:
-        style = style.with_(grayscale=grayscale)
     return style

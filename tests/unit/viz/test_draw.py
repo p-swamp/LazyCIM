@@ -123,8 +123,7 @@ def test_the_layout_used_can_be_saved_and_tweaked(small_grid, tmp_path):
 def test_style_title_labels_and_overlays_are_applied(small_grid):
     figure = draw_topology(
         small_grid,
-        style="ieee_2col",
-        grayscale=True,
+        style="ieee_2col_gray",
         title="Hello",
         labels="none",
     ).highlight("AB")
@@ -343,3 +342,8 @@ def test_a_diagram_layout_needs_the_repository(small_grid):
 def test_an_unknown_diagram_is_an_error(diagram_repository):
     with pytest.raises(ValueError, match="Overview"):
         draw_topology(diagram_repository, layout=layout.diagram("Nope"))
+
+
+def test_grayscale_is_chosen_with_the_style(small_grid):
+    with pytest.raises(TypeError, match="grayscale"):
+        draw_topology(small_grid, grayscale=True)

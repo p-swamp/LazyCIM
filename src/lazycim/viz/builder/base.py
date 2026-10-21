@@ -70,7 +70,6 @@ def prepare(
     layout: Layout,
     *,
     style: Style | str | None,
-    grayscale: bool | None,
     overlays: Iterable[Overlay],
     labels: str,
     overlap: str,
@@ -91,7 +90,7 @@ def prepare(
         raise ValueError(f"labels must be one of {LABEL_MODES}, got {labels!r}.")
     if overlap not in OVERLAP_POLICIES:
         raise ValueError(f"overlap must be one of {OVERLAP_POLICIES}, got {overlap!r}.")
-    resolved = resolve_style(style, grayscale)
+    resolved = resolve_style(style)
 
     chosen = tuple(overlays)
     for item in chosen:

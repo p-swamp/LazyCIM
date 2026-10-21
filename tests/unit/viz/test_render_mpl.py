@@ -89,7 +89,7 @@ def test_grayscale_scenes_render(small_grid):
     gray = build_topology_scene(
         small_grid,
         Layout(POSITIONS),
-        grayscale=True,
+        style="ieee_1col_gray",
         overlays=[overlay.values({"A": 1.0, "B": 3.0})],
     )
 

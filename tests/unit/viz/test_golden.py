@@ -82,8 +82,7 @@ def test_the_two_area_diagram_in_grayscale_is_unchanged():
         kundur_graph(),
         kind="sld",
         layout=kundur_layout(),
-        style="ieee_1col",
-        grayscale=True,
+        style="ieee_1col_gray",
     )
 
     check("kundur_two_area_gray_1col", figure.scene)
@@ -151,8 +150,7 @@ def test_the_topology_drawing_in_grayscale_without_attachments_is_unchanged(smal
     figure = draw(
         graph,
         layout=Layout(TOPOLOGY_POSITIONS),
-        style="ieee_2col",
-        grayscale=True,
+        style="ieee_2col_gray",
         labels="nodes",
         attachments=False,
     )

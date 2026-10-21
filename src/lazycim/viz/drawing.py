@@ -31,7 +31,6 @@ def draw(
     level: Any = "auto",
     layout: Any = "auto",
     style: Style | str | None = None,
-    grayscale: bool | None = None,
     labels: str | None = None,
     overlap: str = "drop",
     title: str | None = None,
@@ -67,10 +66,9 @@ def draw(
         sidecar saved from one. Nodes without a position are placed among
         those with one.
     style : Style | str, optional
-        A preset such as ``"ieee_1col"`` or ``"elsevier_2col"``, or a
+        A preset such as ``"ieee_1col"`` or ``"elsevier_2col"``, its grayscale
+        twin such as ``"ieee_1col_gray"``, or a
         :class:`~lazycim.viz.style.Style`.
-    grayscale : bool, optional
-        Force grayscale on or off.
     labels : str, optional
         What gets a label: ``"stations"``, ``"nodes"`` or ``"none"``. By default
         the kind's choice: one per station for a topology, one per bar for a
@@ -152,7 +150,7 @@ def draw(
     logger.debug("Drew {} nodes and {} branches", len(graph.nodes), len(graph.branches))
 
     options = {
-        "style": resolve_style(style, grayscale),
+        "style": resolve_style(style),
         "labels": chosen_kind.labels if labels is None else labels,
         "overlap": overlap,
         "title": title,

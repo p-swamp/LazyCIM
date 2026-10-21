@@ -121,7 +121,7 @@ def test_every_node_is_a_marker_coloured_by_its_voltage(small_grid, layout):
 
 
 def test_grayscale_nodes_differ_by_shape(small_grid, layout):
-    scene = build(small_grid, layout, grayscale=True)
+    scene = build(small_grid, layout, style="ieee_1col_gray")
     nodes = by_id(scene, "node", Marker)
 
     assert nodes["A"].shape != nodes["D"].shape
@@ -158,7 +158,7 @@ def test_higher_voltage_lines_are_heavier(small_grid, layout):
 
 
 def test_grayscale_lines_use_dash_patterns(small_grid, layout):
-    scene = build(small_grid, layout, grayscale=True)
+    scene = build(small_grid, layout, style="ieee_1col_gray")
     lines = by_id(scene, "branch", Polyline)
 
     assert lines["AB"].dashes is None
@@ -562,7 +562,7 @@ def test_a_value_overlay_adds_a_colour_bar(small_grid, layout):
 def test_a_value_overlay_in_grayscale_uses_shades(small_grid, layout):
     values = overlay.values({"AB": 0.2, "BC": 0.9})
 
-    scene = build(small_grid, layout, overlays=[values], grayscale=True)
+    scene = build(small_grid, layout, overlays=[values], style="ieee_1col_gray")
 
     colour = by_id(scene, "branch", Polyline)["AB"].color
     assert colour[1:3] == colour[3:5] == colour[5:7]
@@ -669,7 +669,10 @@ def test_a_fault_mark_sits_on_its_element(small_grid, layout):
 def test_a_fault_is_vermillion_in_colour_and_black_in_grayscale(small_grid, layout):
     coloured = build(small_grid, layout, overlays=[overlay.mark("BC", "fault")])
     gray = build(
-        small_grid, layout, overlays=[overlay.mark("BC", "fault")], grayscale=True
+        small_grid,
+        layout,
+        overlays=[overlay.mark("BC", "fault")],
+        style="ieee_1col_gray",
     )
 
     assert coloured.of_kind("mark")[0].color == OKABE_ITO["vermillion"]

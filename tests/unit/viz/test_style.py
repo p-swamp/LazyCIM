@@ -53,8 +53,10 @@ def test_a_wider_figure_gets_a_larger_marker():
     assert PRESETS["ieee_2col"].node_size >= PRESETS["ieee_1col"].node_size
 
 
-def test_presets_are_in_colour_by_default():
-    assert not any(style.grayscale for style in PRESETS.values())
+def test_only_the_gray_twins_are_in_grayscale():
+    assert all(
+        style.grayscale == name.endswith("_gray") for name, style in PRESETS.items()
+    )
 
 
 # ======================================================
@@ -81,22 +83,25 @@ def test_an_unknown_preset_lists_the_known_ones():
         resolve_style("nature")
 
 
-def test_grayscale_can_be_forced_on():
-    style = resolve_style("ieee_1col", grayscale=True)
+@pytest.mark.parametrize(
+    "name", ["ieee_1col", "ieee_2col", "elsevier_1col", "elsevier_2col", "screen"]
+)
+def test_every_preset_has_a_grayscale_twin(name):
+    gray = resolve_style(f"{name}_gray")
 
-    assert style.grayscale is True
-    assert style.width_in == PRESETS["ieee_1col"].width_in
-    assert PRESETS["ieee_1col"].grayscale is False
-
-
-def test_grayscale_can_be_forced_off_a_grayscale_style():
-    style = resolve_style(Style(grayscale=True), grayscale=False)
-
-    assert style.grayscale is False
+    assert gray.grayscale is True
+    assert gray.width_in == PRESETS[name].width_in
+    assert gray.font_size == PRESETS[name].font_size
+    assert PRESETS[name].grayscale is False
 
 
-def test_leaving_grayscale_unset_keeps_the_style_as_it_is():
+def test_a_style_object_keeps_its_own_grayscale_setting():
     assert resolve_style(Style(grayscale=True)).grayscale is True
+
+
+def test_grayscale_is_a_style_not_an_argument():
+    with pytest.raises(TypeError):
+        resolve_style("ieee_1col", grayscale=True)
 
 
 def test_a_style_can_be_adjusted_without_changing_the_original():

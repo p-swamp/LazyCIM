@@ -70,16 +70,15 @@ def test_extraction_stays_within_a_bounded_number_of_queries(nordic44_repository
 # ======================================================
 
 
-@pytest.mark.parametrize("style", ["ieee_1col", "ieee_2col"])
-@pytest.mark.parametrize("grayscale", [False, True])
-def test_the_grid_draws_in_the_paper_presets(
-    nordic44_repository, tmp_path, style, grayscale
-):
+@pytest.mark.parametrize(
+    "style", ["ieee_1col", "ieee_2col", "ieee_1col_gray", "ieee_2col_gray"]
+)
+def test_the_grid_draws_in_the_paper_presets(nordic44_repository, tmp_path, style):
     from lazycim.viz import draw_topology
 
     repo, _ = nordic44_repository
 
-    figure = draw_topology(repo, style=style, grayscale=grayscale, title="Nordic44")
+    figure = draw_topology(repo, style=style, title="Nordic44")
     written = figure.save(tmp_path / "nordic44.pdf")
 
     assert written.read_bytes().startswith(b"%PDF")
@@ -87,7 +86,7 @@ def test_the_grid_draws_in_the_paper_presets(
         len(figure.scene.of_kind("node")) == 45
     )  # 60 buses, minus those only open switches reached
     assert figure.scene.width == pytest.approx(
-        {"ieee_1col": 252.0, "ieee_2col": 515.6}[style], abs=0.5
+        {"ieee_1col": 252.0, "ieee_2col": 515.6}[style.removesuffix("_gray")], abs=0.5
     )
 
 
