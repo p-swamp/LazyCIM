@@ -131,3 +131,26 @@ def test_the_query_shortcut_takes_any_registered_kind(mini_repository, scratch_k
 def test_the_query_shortcut_names_the_known_kinds(mini_repository):
     with pytest.raises(ValueError, match=r"sld.*topology"):
         mini_repository.query(L.ACLineSegments).draw("hologram")
+
+
+@pytest.fixture
+def switching_kind():
+    """A kind that draws switches unless told not to."""
+    from lazycim.viz import kinds as module
+    from lazycim.viz.topology import build_topology_scene
+
+    register_kind("switching", switches=True)(build_topology_scene)
+    yield
+    del module._KINDS["switching"]
+
+
+def test_a_kind_decides_whether_switches_are_drawn_by_default(
+    small_grid, switching_kind
+):
+    assert "BF" in draw(small_grid, kind="switching").graph.branches
+    assert "BF" not in draw(small_grid).graph.branches
+
+
+def test_a_bad_option_is_reported_by_draw_itself(small_grid):
+    with pytest.raises(ValueError, match="labels"):
+        draw(small_grid, labels="everything")

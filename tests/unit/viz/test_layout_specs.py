@@ -136,3 +136,41 @@ def test_an_sld_keeps_given_positions_unsnapped(small_grid):
     figure = draw(small_grid, kind="sld", layout=Layout({"A": (0.3, 0.7)}))
 
     assert figure.layout["A"] == (0.3, 0.7)
+
+
+# ======================================================
+# The seed reaches every layout (found by mutation testing)
+# ======================================================
+
+
+def test_a_partial_layout_is_completed_the_same_way_for_the_same_seed(small_grid):
+    given = Layout({"A": (0.0, 0.0)})
+
+    first = draw(small_grid, layout=given, seed=4).layout.positions
+    again = draw(small_grid, layout=given, seed=4).layout.positions
+
+    assert first == again
+
+
+def test_a_model_layout_is_completed_the_same_way_for_the_same_seed(located_repository):
+    graph = draw(located_repository, level="node", layout="geographic", seed=2)
+    again = draw(located_repository, level="node", layout="geographic", seed=2)
+
+    assert graph.layout.positions == again.layout.positions
+
+
+def test_the_fallback_of_a_model_layout_is_reproducible(mini_repository):
+    first = draw(mini_repository, layout="geographic", seed=5).layout.positions
+    again = draw(mini_repository, layout="geographic", seed=5).layout.positions
+
+    assert first == again
+
+
+def test_a_radial_root_may_be_an_object(small_grid):
+    class Named:
+        mRID = "E"
+
+    assert draw(small_grid, layout=layout.radial(root=Named())).layout["E"] == (
+        0.0,
+        0.0,
+    )

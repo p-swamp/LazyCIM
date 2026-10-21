@@ -317,3 +317,149 @@ def test_a_notebook_shows_the_figure_at_the_style_resolution(small_grid):
 
     width = struct.unpack(">I", data[16:20])[0]
     assert width == pytest.approx(PRESETS["ieee_1col"].width_in * 72, abs=2)
+
+
+# ======================================================
+# Options reach the drawing (found by mutation testing)
+# ======================================================
+
+
+def test_targets_of_every_sort_add_up(small_grid):
+    figure = draw(small_grid).highlight("AB", select.voltage(max_kv=200))
+
+    assert {p.id for p in figure.scene.of_kind("highlight")} == {"AB", "D", "E", "DE"}
+
+
+def test_a_named_result_takes_its_own_scale_and_label(solved_repository):
+    figure = draw(solved_repository).values(
+        "voltage", label="U (kV)", cmap="viridis", vmin=390.0, vmax=410.0
+    )
+
+    (bar,) = figure.scene.of_kind("colorbar")
+    assert (bar.label, bar.cmap, bar.vmin, bar.vmax) == (
+        "U (kV)",
+        "viridis",
+        390.0,
+        410.0,
+    )
+
+
+def test_values_of_your_own_take_their_scale_and_target(small_grid):
+    figure = draw(small_grid).values(
+        {"A": 1.0, "AB": 2.0}, cmap="viridis", vmin=0.0, vmax=10.0, target="node"
+    )
+
+    (bar,) = figure.scene.of_kind("colorbar")
+    assert (bar.cmap, bar.vmin, bar.vmax) == ("viridis", 0.0, 10.0)
+    assert set(figure.scene.meta["values"]) == {"A"}
+
+
+def test_a_callout_can_do_without_its_arrowhead(small_grid):
+    figure = draw(small_grid).callout("P-POD", "C", to="T1", arrow=False)
+
+    assert figure.scene.of_kind("callout_link")
+    assert figure.scene.of_kind("callout_arrow") == []
+
+
+def test_a_callout_can_keep_below(small_grid):
+    figure = draw(small_grid).callout("Below", "C", side="below")
+
+    (note,) = figure.scene.of_kind("callout")
+    node = next(m for m in figure.scene.of_kind("node") if m.id == "C")
+    assert note.position[1] < node.position[1]
+
+
+def _width(region):
+    xs = [x for x, _ in region.points]
+    return max(xs) - min(xs)
+
+
+def test_a_region_margin_makes_it_stand_further_off(small_grid):
+    close = draw(small_grid).region("D", "E", margin=2.0).scene.of_type(Region)[0]
+    far = draw(small_grid).region("D", "E", margin=30.0).scene.of_type(Region)[0]
+
+    assert _width(far) - _width(close) == pytest.approx(56.0, abs=1.0)
+
+
+def test_an_outline_margin_makes_it_stand_further_off(small_grid):
+    close = draw(small_grid).region(margin=2.0).scene.of_type(Region)[0]
+    far = draw(small_grid).region(margin=30.0).scene.of_type(Region)[0]
+
+    assert _width(far) - _width(close) == pytest.approx(56.0, abs=1.0)
+
+
+def test_the_kept_matplotlib_figure_is_a_figure_again_after_a_change(small_grid):
+    from matplotlib.figure import Figure as MplFigure
+
+    figure = draw(small_grid)
+    figure.to_matplotlib()
+
+    figure.highlight("A")
+
+    assert isinstance(figure.to_matplotlib(), MplFigure)
+
+
+def test_show_in_a_notebook_displays_the_figure_inline(small_grid, monkeypatch):
+    import IPython
+    import IPython.display
+    import matplotlib.pyplot as plt
+
+    shown, windows = [], []
+
+    class Kernel:
+        kernel = object()
+
+    monkeypatch.setattr(IPython, "get_ipython", lambda: Kernel())
+    monkeypatch.setattr(IPython.display, "display", shown.append)
+    monkeypatch.setattr(plt, "show", lambda *a, **k: windows.append(True))
+
+    figure = draw(small_grid)
+    figure.show()
+
+    assert shown == [figure]
+    assert windows == []
+
+
+def test_show_outside_a_notebook_draws_into_a_window_the_size_of_the_page(
+    small_grid, monkeypatch
+):
+    import IPython
+    import matplotlib.pyplot as plt
+
+    opened = []
+    real_figure = plt.figure
+
+    def figure_of(*args, **kwargs):
+        opened.append(real_figure(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(IPython, "get_ipython", lambda: None)
+    monkeypatch.setattr(plt, "figure", figure_of)
+    monkeypatch.setattr(plt, "show", lambda *a, **k: None)
+
+    figure = draw(small_grid)
+    figure.show()
+
+    (window,) = opened
+    width, height = window.get_size_inches()
+    assert width == pytest.approx(figure.scene.width / 72.0)
+    assert height == pytest.approx(figure.scene.height / 72.0)
+    assert window.axes
+    plt.close(window)
+
+
+def test_the_interactive_figure_names_what_it_shows(small_grid):
+    hover = " ".join(
+        str(t)
+        for trace in draw(small_grid).to_plotly().data
+        for t in (trace.hovertext or ())
+    )
+
+    assert "AB" in hover and "A-B" in hover  # the branch's id and its name
+
+
+def test_tikz_is_the_bare_picture_unless_asked_for_a_document(small_grid):
+    figure = draw(small_grid)
+
+    assert figure.to_tikz().startswith("% LazyCIM figure")
+    assert figure.to_tikz(standalone=True).startswith(r"\documentclass")
