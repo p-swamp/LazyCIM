@@ -12,6 +12,7 @@ is needed, by :meth:`Figure.draw`, which saving and showing call for you.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -144,9 +145,12 @@ class Figure:
 
         Parameters
         ----------
-        data : Mapping | pandas.Series | Iterable[tuple[object, float]]
-            Values keyed by mRID, or pairs of ``(object, value)``. Missing
-            values (``None``, NaN) are skipped.
+        data : str | Mapping | pandas.Series | Iterable[tuple[object, float]]
+            One of the results the model holds: ``"voltage"`` (kV) or
+            ``"angle"`` (degrees) at each node, from ``SvVoltage``, or
+            ``"loading"``, each branch's current over its lowest current limit.
+            Or values of your own, keyed by mRID, or pairs of ``(object,
+            value)``. Missing values (``None``, NaN) are skipped.
         label : str, optional
             Names the quantity on the colour bar.
         cmap : str, optional
@@ -160,8 +164,24 @@ class Figure:
         Raises
         ------
         ValueError
-            For values that are not numbers.
+            For an unknown result name, a result read without a repository, or
+            values that are not numbers.
         """
+        if isinstance(data, str):
+            from lazycim.viz.results import read_values
+
+            found = read_values(self._repository, self.graph, data)
+            changes = {
+                key: value
+                for key, value in (
+                    ("label", label),
+                    ("cmap", cmap),
+                    ("vmin", vmin),
+                    ("vmax", vmax),
+                )
+                if value is not None
+            }
+            return self._add(replace(found, **changes))
         return self._add(
             overlays.values(
                 data,
@@ -173,15 +193,20 @@ class Figure:
             )
         )
 
-    def flows(self, data: Any) -> Figure:
+    def flows(self, data: Any = None) -> Figure:
         """An arrow along each branch, pointing the way power flows.
 
         Parameters
         ----------
-        data : Mapping | Iterable[tuple[object, float]]
+        data : Mapping | Iterable[tuple[object, float]] | None
             A signed number per branch, positive from its first node towards its
-            last.
+            last. ``None`` reads the active power of the solved case in the
+            model (``SvPowerFlow``).
         """
+        if data is None:
+            from lazycim.viz.results import read_flows
+
+            return self._add(read_flows(self._repository, self.graph))
         return self._add(overlays.flows(data))
 
     def highlight(self, *targets: Any, color: str | None = None) -> Figure:

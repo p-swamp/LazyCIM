@@ -96,7 +96,7 @@ def draw(
     -------
     Figure
         Add values, highlights, notes, regions and marks with its methods
-        (``figure.highlight(line)``, ``figure.callout("N-1", line)``, ...), then
+        (``figure.values("voltage")``, ``figure.highlight(line)``, ...), then
         call ``.save("grid.pdf")``, or let a notebook show it.
 
     Raises
