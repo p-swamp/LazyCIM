@@ -24,13 +24,14 @@ from lazycim.viz.select import Selection, _identifiers
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure as MplFigure
+    from plotly.graph_objects import Figure as PlotlyFigure
 
     from lazycim.repository import CIMRepository
 
 __all__ = ["Figure"]
 
 #: Every file extension :meth:`Figure.save` writes.
-FORMATS: tuple[str, ...] = (".pdf", ".png", ".svg", ".tex", ".tikz")
+FORMATS: tuple[str, ...] = (".html", ".pdf", ".png", ".svg", ".tex", ".tikz")
 
 #: Builds the scene from the overlays added so far.
 SceneBuilder = Callable[[tuple[overlays.Overlay, ...]], Scene]
@@ -291,8 +292,8 @@ class Figure:
         ----------
         path : str | Path
             Where to write: ``.pdf``, ``.svg`` or ``.png`` (matplotlib),
-            ``.tex`` (a standalone LaTeX document) or ``.tikz`` (the bare
-            TikZ picture).
+            ``.tex`` (a standalone LaTeX document), ``.tikz`` (the bare TikZ
+            picture) or ``.html`` (interactive Plotly).
         dpi : int | None
             Resolution of a PNG; the style's ``dpi`` when ``None``. PDF and SVG
             are vector and ignore it.
@@ -314,11 +315,14 @@ class Figure:
             raise ValueError(
                 f"Cannot write {extension} files; use one of {', '.join(FORMATS)}."
             )
-        if transparent and extension in (".tex", ".tikz"):
+        if transparent and extension in (".html", ".tex", ".tikz"):
             raise ValueError(
                 f"A {extension} file cannot be transparent; that is for PDF, SVG "
                 "and PNG."
             )
+        if extension == ".html":
+            self.to_plotly().write_html(target, include_plotlyjs="cdn")
+            return target
         if extension in (".tex", ".tikz"):
             text = self.to_tikz(standalone=extension == ".tex")
             target.write_bytes(text.encode("utf-8"))
@@ -352,6 +356,16 @@ class Figure:
         render_scene(scene, into=window)
         plt.show()
         return self
+
+    def to_plotly(self) -> PlotlyFigure:
+        """The drawing as an interactive Plotly figure.
+
+        Pan and zoom, and hover for the mRID, name, voltage and any values
+        drawn on a node or branch. For exploring, not editing.
+        """
+        from lazycim.viz.render.plotly import scene_to_plotly
+
+        return scene_to_plotly(self.scene, self.graph)
 
     def to_tikz(self, *, standalone: bool = False) -> str:
         r"""The drawing as TikZ, for a LaTeX document.
