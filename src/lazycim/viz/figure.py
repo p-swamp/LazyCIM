@@ -133,6 +133,41 @@ class Figure:
             raise ValueError(f"Expected one element, got {len(ids)} from {target!r}.")
         return ids[0]
 
+    def _drawn(self, identifier: str) -> bool:
+        """Whether an id stands for something in the drawing: a node, a branch,
+        an attachment or a container with nodes in it."""
+        return identifier in self.graph.branches or bool(self.graph.resolve(identifier))
+
+    def _warn_missing(
+        self,
+        method: str,
+        ids: Iterable[str],
+        drawn: Callable[[str], bool] | None = None,
+        what: str = "in the drawing",
+    ) -> None:
+        """Warn once, from the caller's line, about ids that name nothing drawn.
+
+        They are left out rather than refused: a list of equipment gathered from
+        the whole model is fine to pass to a drawing of part of it. A typo would
+        be left out the same way, which is why it is said.
+        """
+        unique = list(dict.fromkeys(ids))
+        missing = [i for i in unique if not (drawn or self._drawn)(i)]
+        if not missing:
+            return
+        import warnings
+
+        if len(unique) == 1:
+            message = f"{method}: {missing[0]!r} is not {what}; it is left out."
+        else:
+            shown = ", ".join(repr(i) for i in missing[:3])
+            more = ", ..." if len(missing) > 3 else ""
+            message = (
+                f"{method}: {len(missing)} of {len(unique)} are not {what} "
+                f"({shown}{more}); they are left out."
+            )
+        warnings.warn(message, UserWarning, stacklevel=3)
+
     # ------------------------------------------------------
     # What to add
     # ------------------------------------------------------
@@ -170,8 +205,17 @@ class Figure:
         Raises
         ------
         ValueError
-            For an unknown result name, a result read without a repository, or
-            values that are not numbers.
+            For an unknown result name, a result read without a repository, an
+            unknown colormap or target, or a colour scale whose ends are the
+            wrong way round.
+        TypeError
+            For values that are not numbers.
+
+        Warns
+        -----
+        UserWarning
+            For values on elements the drawing does not have, or not of the
+            ``target`` kind; they are left out.
         """
         if isinstance(data, str):
             from lazycim.viz.results import read_values
@@ -184,12 +228,13 @@ class Figure:
                     ("cmap", cmap),
                     ("vmin", vmin),
                     ("vmax", vmax),
+                    ("target", None if target == "auto" else target),
                 )
                 if value is not None
             }
-            return self._add(replace(found, **changes))
-        return self._add(
-            overlays.values(
+            made = replace(found, **changes)
+        else:
+            made = overlays.values(
                 data,
                 label=label or "",
                 cmap=cmap or "cividis",
@@ -197,7 +242,28 @@ class Figure:
                 vmax=vmax,
                 target=target,
             )
+
+        def coloured(identifier: str) -> bool:
+            return (
+                made.target in ("auto", "node") and identifier in self.graph.nodes
+            ) or (
+                made.target in ("auto", "branch") and identifier in self.graph.branches
+            )
+
+        kind = (
+            "a node"
+            if made.target == "node"
+            else "a branch"
+            if made.target == "branch"
+            else None
         )
+        self._warn_missing(
+            "values",
+            made.data,
+            coloured,
+            f"{kind} in the drawing" if kind else "a node or branch in the drawing",
+        )
+        return self._add(made)
 
     def flows(self, data: Any = None) -> Figure:
         """An arrow along each branch, pointing the way power flows.
@@ -213,15 +279,27 @@ class Figure:
             from lazycim.viz.results import read_flows
 
             return self._add(read_flows(self._repository, self.graph))
-        return self._add(overlays.flows(data))
+        made = overlays.flows(data)
+        self._warn_missing(
+            "flows",
+            made.flows,
+            self.graph.branches.__contains__,
+            "a branch in the drawing",
+        )
+        return self._add(made)
 
     def highlight(self, *targets: Any, color: str | None = None) -> Figure:
         """Emphasise elements with a soft halo; yellow, or gray in grayscale."""
-        return self._add(overlays.highlight(self._ids(targets), color=color))
+        ids = self._ids(targets)
+        self._warn_missing("highlight", ids)
+        return self._add(overlays.highlight(ids, color=color))
 
     def mark(self, *targets: Any, kind: str = "fault") -> Figure:
         """Flag elements as faulted (``"fault"``) or out of service (``"outage"``)."""
-        return self._add(*(overlays.mark(i, kind) for i in self._ids(targets)))
+        ids = self._ids(targets)
+        marks = [overlays.mark(i, kind) for i in ids]
+        self._warn_missing("mark", ids)
+        return self._add(*marks)
 
     def callout(
         self,
@@ -250,16 +328,18 @@ class Figure:
         box : bool
             Draw it in a box, or as plain text.
         """
-        return self._add(
-            overlays.callout(
-                text,
-                self._one(near),
-                to=None if to is None else self._one(to),
-                arrow=arrow,
-                side=side,
-                box=box,
-            )
+        made = overlays.callout(
+            text,
+            self._one(near),
+            to=None if to is None else self._one(to),
+            arrow=arrow,
+            side=side,
+            box=box,
         )
+        self._warn_missing("callout", [made.near])
+        if made.to is not None:
+            self._warn_missing("callout to=", [made.to])
+        return self._add(made)
 
     def region(
         self, *targets: Any, label: str | None = None, margin: float | None = None
@@ -270,15 +350,19 @@ class Figure:
         """
         if not targets:
             return self._add(overlays.outline(label, margin))
-        return self._add(
-            overlays.region(self._ids(targets), label=label, margin=margin)
-        )
+        ids = self._ids(targets)
+        made = overlays.region(ids, label=label, margin=margin)
+        self._warn_missing("region", ids)
+        return self._add(made)
 
     def brace(
         self, *targets: Any, label: str | None = None, side: str = "below"
     ) -> Figure:
         """A curly brace below (or ``side="above"``) a group, with a name: "Area 1"."""
-        return self._add(overlays.brace(self._ids(targets), label=label, side=side))
+        ids = self._ids(targets)
+        made = overlays.brace(ids, label=label, side=side)
+        self._warn_missing("brace", ids)
+        return self._add(made)
 
     # ------------------------------------------------------
     # Output

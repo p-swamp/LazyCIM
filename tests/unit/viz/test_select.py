@@ -124,6 +124,11 @@ def test_a_maximum_voltage_keeps_the_lower_nodes(small_grid):
     assert select.voltage(max_kv=200).nodes(small_grid) == {"D", "E"}
 
 
+def test_a_voltage_range_upside_down_is_refused():
+    with pytest.raises(ValueError, match="min_kv"):
+        select.voltage(min_kv=500, max_kv=100)
+
+
 def test_nodes_of_unknown_voltage_are_not_selected():
     graph = GridGraph("bus", {"x": GridNode("x", "x", "bus")}, {}, {})
 

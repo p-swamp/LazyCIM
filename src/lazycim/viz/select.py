@@ -176,7 +176,14 @@ def voltage(
         nearest node kept, so a distribution network behind a transformer still
         shows up as demand on the transmission bus. With ``False`` they are
         dropped with their nodes.
+
+    Raises
+    ------
+    ValueError
+        When ``min_kv`` is above ``max_kv``.
     """
+    if min_kv is not None and max_kv is not None and min_kv > max_kv:
+        raise ValueError(f"min_kv ({min_kv}) is above max_kv ({max_kv}).")
 
     def resolve(graph: GridGraph) -> set[str]:
         return {

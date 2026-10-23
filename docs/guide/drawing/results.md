@@ -35,7 +35,10 @@ print(figure.to_svg())
 
 A target is an mRID, a repository object, a query, or a
 [selection](select.md), which stands for its nodes and the branches between
-them. Targets the drawing does not contain are ignored.
+them. Targets the drawing does not contain are left out, with one warning per
+call that names them, so equipment gathered from the whole model can be passed
+to a drawing of part of it and a typo still shows. To turn the warnings into
+errors, use `warnings.simplefilter("error", UserWarning)`.
 
 ```python exec="on" source="above" html="1" session="results"
 lines = repo.query(L.ACLineSegments)

@@ -51,6 +51,24 @@ def test_non_numeric_values_are_refused():
         overlay.values({"A": "high"})
 
 
+def test_a_lower_end_above_all_the_data_is_refused():
+    """vmin=10 on data that tops out at 5 would turn the colour bar upside down."""
+    with pytest.raises(ValueError, match="vmin"):
+        overlay.values({"A": 1.0, "B": 5.0}, vmin=10.0)
+
+
+def test_a_value_overlay_checks_itself_however_it_is_made():
+    """dataclasses.replace, as a named result's options use, checks again."""
+    from dataclasses import replace
+
+    made = overlay.values({"A": 1.0})
+
+    with pytest.raises(ValueError, match="colormap"):
+        replace(made, cmap="no_such_map")
+    with pytest.raises(ValueError, match="target"):
+        replace(made, target="bus")
+
+
 def test_the_limits_default_to_the_data_range():
     assert overlay.values({"A": 2.0, "B": 6.0}).limits() == (2.0, 6.0)
 

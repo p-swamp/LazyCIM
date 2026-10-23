@@ -83,6 +83,25 @@ class ValueOverlay(Overlay):
     vmax: float | None = None
     target: str = "auto"
 
+    def __post_init__(self) -> None:
+        # Here rather than in values(), so that dataclasses.replace checks too.
+        import matplotlib
+
+        if self.target not in _TARGETS:
+            raise ValueError(f"Unknown target {self.target!r}; use one of {_TARGETS}.")
+        if self.cmap not in matplotlib.colormaps:
+            raise ValueError(f"Unknown colormap {self.cmap!r}.")
+        if self.vmin is not None and self.vmax is not None and self.vmin > self.vmax:
+            raise ValueError(f"vmin ({self.vmin}) must not exceed vmax ({self.vmax}).")
+        if self.data:
+            low, high = self.limits()
+            if low > high:
+                end = "vmin" if self.vmin is not None else "vmax"
+                raise ValueError(
+                    f"{end} puts the colour scale's ends the wrong way round: "
+                    f"{low} to {high}."
+                )
+
     def limits(self) -> tuple[float, float]:
         """The values at the two ends of the colour scale."""
         low = min(self.data.values()) if self.vmin is None else self.vmin
@@ -261,15 +280,6 @@ def values(
     TypeError
         For a value that is not a number.
     """
-    import matplotlib
-
-    if target not in _TARGETS:
-        raise ValueError(f"Unknown target {target!r}; use one of {_TARGETS}.")
-    if cmap not in matplotlib.colormaps:
-        raise ValueError(f"Unknown colormap {cmap!r}.")
-    if vmin is not None and vmax is not None and vmin > vmax:
-        raise ValueError(f"vmin ({vmin}) must not exceed vmax ({vmax}).")
-
     cleaned = _numbers(data, "Value")
     if not cleaned:
         raise ValueError("The overlay has no values.")

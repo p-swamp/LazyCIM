@@ -199,10 +199,45 @@ def test_a_highlight_colour_can_be_chosen(small_grid):
     assert halo.face == "#ff0000"
 
 
-def test_a_target_that_is_not_drawn_is_ignored(small_grid):
-    figure = draw(small_grid).highlight("NOT-THERE")
+def test_a_target_that_is_not_drawn_is_left_out_with_a_warning(small_grid):
+    figure = draw(small_grid)
 
+    with pytest.warns(UserWarning, match="NOT-THERE"):
+        figure.highlight("NOT-THERE")
     assert figure.scene.of_kind("highlight") == []
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "kwargs"),
+    [
+        ("highlight", ("A", "TYPO"), {}),
+        ("mark", ("TYPO",), {}),
+        ("region", ("A", "TYPO"), {}),
+        ("brace", ("A", "TYPO"), {}),
+        ("callout", ("note", "TYPO"), {}),
+        ("callout", ("note", "A"), {"to": "TYPO"}),
+    ],
+)
+def test_every_method_says_which_targets_are_not_drawn(
+    small_grid, method, args, kwargs
+):
+    with pytest.warns(UserWarning, match="'TYPO'"):
+        getattr(draw(small_grid), method)(*args, **kwargs)
+
+
+def test_targets_that_are_drawn_raise_no_warning(small_grid, recwarn):
+    """A node, a branch, an attachment or a container all stand for something drawn."""
+    draw(small_grid).highlight("A", "AB", "vl2").region("D", "E").callout("x", "A")
+
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_one_warning_sums_up_many_missing_targets(small_grid):
+    with pytest.warns(UserWarning) as caught:
+        draw(small_grid).highlight("A", *[f"X{i}" for i in range(10)])
+
+    (warning,) = [w for w in caught if issubclass(w.category, UserWarning)]
+    assert "10 of 11" in str(warning.message)
 
 
 def test_a_target_that_cannot_be_identified_is_refused(small_grid):
@@ -237,6 +272,34 @@ def test_loading_is_read_from_the_model(solved_repository):
 def test_an_unknown_result_name_lists_the_known_ones(solved_repository):
     with pytest.raises(ValueError, match=r"voltage.*angle.*loading"):
         draw(solved_repository).values("sv.voltage")
+
+
+def test_values_for_elements_not_drawn_say_so(small_grid):
+    with pytest.warns(UserWarning, match="NOPE"):
+        draw(small_grid).values({"A": 1.0, "NOPE": 2.0})
+
+
+def test_values_aimed_at_the_wrong_kind_of_element_say_so(small_grid):
+    """Branch values with target="node" colour nothing."""
+    with pytest.warns(UserWarning, match="node"):
+        draw(small_grid).values({"AB": 1.0, "BC": 2.0}, target="node")
+
+
+def test_a_named_result_honours_its_target(solved_repository):
+    figure = draw(solved_repository)
+
+    with pytest.warns(UserWarning, match="branch"):
+        figure.values("voltage", target="branch")
+    assert figure.scene.of_kind("colorbar") == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"cmap": "no_such_map"}, {"vmin": 500.0, "vmax": 300.0}, {"target": "bus"}],
+)
+def test_a_named_result_checks_its_options_at_once(solved_repository, options):
+    with pytest.raises(ValueError):
+        draw(solved_repository).values("voltage", **options)
 
 
 def test_a_named_result_needs_the_repository(small_grid):
@@ -397,9 +460,10 @@ def test_a_named_result_takes_its_own_scale_and_label(solved_repository):
 
 
 def test_values_of_your_own_take_their_scale_and_target(small_grid):
-    figure = draw(small_grid).values(
-        {"A": 1.0, "AB": 2.0}, cmap="viridis", vmin=0.0, vmax=10.0, target="node"
-    )
+    with pytest.warns(UserWarning, match="'AB'"):  # a branch, and target="node"
+        figure = draw(small_grid).values(
+            {"A": 1.0, "AB": 2.0}, cmap="viridis", vmin=0.0, vmax=10.0, target="node"
+        )
 
     (bar,) = figure.scene.of_kind("colorbar")
     assert (bar.cmap, bar.vmin, bar.vmax) == ("viridis", 0.0, 10.0)
