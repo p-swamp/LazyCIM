@@ -486,6 +486,8 @@ def mini_grid_graph(
     locations: bool = False,
     diagrams: bool = False,
     results: bool = False,
+    crs: str | None = None,
+    planar: bool = False,
 ) -> Graph:
     """A small CGMES-shaped bus-branch model for the drawing tests.
 
@@ -505,7 +507,9 @@ def mini_grid_graph(
     with ``PositionPoint``s (longitude, latitude): S1, S2 and S3 near Oslo,
     Bergen and Trondheim, L12 with a bend between them, L23 straight, L13 none.
     Substations are linked from the ``Location`` (as in Nordic44), L12 from the
-    line, so both directions of the association are exercised.
+    line, so both directions of the association are exercised. ``crs`` gives
+    every location a ``CoordinateSystem`` with that ``crsUrn``; ``planar`` puts
+    the same places in metres (roughly UTM zone 33N) instead of degrees.
 
     With ``diagrams`` two CIM diagrams are added, y pointing down as in Nordic44:
     "Overview" places S1, S2 and S3 (and bends L12), "Station 1" places the
@@ -666,10 +670,29 @@ def mini_grid_graph(
             "L12": [(10.75, 59.91), (8.0, 60.8), (5.32, 60.39)],
             "L23": [(5.32, 60.39), (10.40, 63.43)],
         }
+        if planar:  # the same places, roughly, in metres (UTM zone 33N)
+            points = {
+                "S1": [(597_000.0, 6_643_000.0)],
+                "S2": [(297_000.0, 6_700_000.0)],
+                "S3": [(569_000.0, 7_034_000.0)],
+                "L12": [
+                    (597_000.0, 6_643_000.0),
+                    (440_000.0, 6_740_000.0),
+                    (297_000.0, 6_700_000.0),
+                ],
+                "L23": [(297_000.0, 6_700_000.0), (569_000.0, 7_034_000.0)],
+            }
+        system = URIRef(f"{MINI}CRS")
+        if crs is not None:
+            graph.add((system, rdf_type, URIRef(f"{CIM}CoordinateSystem")))
+            graph.add((system, mrid, Literal("CRS")))
+            graph.add((system, URIRef(f"{CIM}CoordinateSystem.crsUrn"), Literal(crs)))
         for key, coordinates in points.items():
             location = URIRef(f"{MINI}LOC-{key}")
             graph.add((location, rdf_type, URIRef(f"{CIM}Location")))
             graph.add((location, mrid, Literal(f"LOC-{key}")))
+            if crs is not None:
+                graph.add((location, URIRef(f"{CIM}Location.CoordinateSystem"), system))
             if key.startswith("S"):
                 graph.add(
                     (

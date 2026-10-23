@@ -171,3 +171,88 @@ def test_a_position_point_without_a_sequence_number_is_still_read(make_store):
     graph = GridGraph.from_repository(with_order, level="substation")
 
     assert geo_layout(without, graph)["S1"] == geo_layout(with_order, graph)["S1"]
+
+
+# ======================================================
+# The coordinate system the positions are in
+# ======================================================
+
+
+def _located(make_store, **options):
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import mini_grid_graph
+
+    repo = CIMRepository(make_store(mini_grid_graph(locations=True, **options)))
+    return repo, GridGraph.from_repository(repo, level="substation")
+
+
+@pytest.mark.parametrize(
+    ("urn", "code"),
+    [
+        ("urn:ogc:def:crs:EPSG::4326", 4326),
+        ("urn:ogc:def:crs:EPSG:6.18:3:25833", 25833),
+        ("EPSG:25833", 25833),
+        ("http://www.opengis.net/def/crs/EPSG/0/3035", 3035),
+        ("urn:ogc:def:crs:OGC:1.3:CRS84", 4326),
+        ("something else", None),
+    ],
+)
+def test_a_crs_urn_names_its_epsg_code(urn, code):
+    from lazycim.viz.layout.geo import epsg_code
+
+    assert epsg_code(urn) == code
+
+
+def test_degrees_stated_as_wgs84_are_projected_as_before(make_store):
+    stated, graph = _located(make_store, crs="urn:ogc:def:crs:EPSG::4326")
+    unstated, _ = _located(make_store)
+
+    assert geo_layout(stated, graph).positions == geo_layout(unstated, graph).positions
+
+
+def test_metres_in_a_projected_crs_are_drawn_as_they_are(make_store):
+    """EPSG:25833 is UTM 33N: already a plane, in metres. No degrees to project."""
+    repo, graph = _located(make_store, crs="urn:ogc:def:crs:EPSG::25833", planar=True)
+
+    layout = geo_layout(repo, graph)
+
+    assert layout["S2"] == (297_000.0, 6_700_000.0)
+    assert layout.waypoints["L12"] == [(440_000.0, 6_740_000.0)]
+
+
+def test_metres_without_a_crs_are_taken_as_a_plane_with_a_warning(make_store):
+    repo, graph = _located(make_store, planar=True)
+
+    with pytest.warns(UserWarning, match="coordinate system"):
+        layout = geo_layout(repo, graph)
+
+    assert layout["S2"] == (297_000.0, 6_700_000.0)
+
+
+def test_degrees_without_a_crs_raise_no_warning(make_store, recwarn):
+    repo, graph = _located(make_store)
+
+    geo_layout(repo, graph)
+
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_positions_in_two_coordinate_systems_are_refused(make_store):
+    from rdflib import RDF, Literal, URIRef
+
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import CIM, MINI, mini_grid_graph
+
+    data = mini_grid_graph(locations=True, crs="urn:ogc:def:crs:EPSG::4326")
+    other = URIRef(f"{MINI}CRS-UTM")
+    data.add((other, RDF.type, URIRef(f"{CIM}CoordinateSystem")))
+    data.add((other, URIRef(f"{CIM}CoordinateSystem.crsUrn"), Literal("EPSG:25833")))
+    location = URIRef(f"{MINI}LOC-S3")
+    data.set((location, URIRef(f"{CIM}Location.CoordinateSystem"), other))
+    repo = CIMRepository(make_store(data))
+    graph = GridGraph.from_repository(repo, level="substation")
+
+    with pytest.raises(ValueError, match=r"4326.*25833"):
+        geo_layout(repo, graph)
