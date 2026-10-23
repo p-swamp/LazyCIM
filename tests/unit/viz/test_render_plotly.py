@@ -161,6 +161,65 @@ def test_a_marker_keeps_its_colours_and_shape():
     assert nodes.marker.line.color == ("#000000",)
 
 
+def _drawn(figure):
+    """Visible traces in the order Plotly paints them, by name and colour."""
+    found = []
+    for t in figure.data:
+        if t.mode == "lines":
+            found.append((t.name, t.line.color))
+        elif t.mode == "markers" and t.name in ("nodes", "markers"):
+            found.append((t.name, t.marker.color[0]))
+    return found
+
+
+def test_traces_are_painted_in_the_scene_s_drawing_order():
+    """Added front first, a line with a lower z must still be painted first."""
+    scene = Scene(
+        100,
+        60,
+        Style(),
+        [
+            Polyline(((0, 0), (10, 0)), "#000000", 1.0, z=1.0),
+            Polyline(((0, 0), (10, 0)), "#ff0000", 4.0, z=0.8, kind="highlight"),
+            SymbolRef("load", (5, 5), 6.0, z=3.5),
+            Marker((5, 5), 6.0, "o", "#00ff00", "#000000", z=3.0, id="n"),
+        ],
+    )
+
+    drawn = _drawn(scene_to_plotly(scene))
+
+    assert drawn.index(("lines", "#ff0000")) < drawn.index(("lines", "#000000"))
+    assert drawn.index(("nodes", "#00ff00")) < drawn.index(("symbols", "#000000"))
+
+
+def test_a_highlight_halo_is_painted_under_its_branch(small_grid):
+    scene = build_topology_scene(
+        small_grid, Layout(POSITIONS), overlays=[overlay.highlight("AB", color="red")]
+    )
+
+    drawn = _drawn(scene_to_plotly(scene, small_grid))
+    branch = next(p.color for p in scene.of_kind("branch") if p.id == "AB")
+
+    assert drawn.index(("lines", "#ff0000")) < drawn.index(("lines", branch))
+
+
+def test_each_marker_keeps_its_own_opacity():
+    """A faded marker must not fade the others that share its trace."""
+    scene = Scene(
+        100,
+        60,
+        Style(),
+        [
+            Marker((5, 5), 6.0, "o", "#ff0000", "#000000", alpha=1.0, kind="legend"),
+            Marker((9, 5), 6.0, "o", "#ff0000", "#000000", alpha=0.4, kind="halo"),
+        ],
+    )
+
+    markers = trace(scene_to_plotly(scene), "markers")
+
+    assert markers.marker.opacity == (1.0, 0.4)
+
+
 def test_a_symbol_is_drawn_as_filled_polygons_and_lines(plotly_figure):
     symbols = [t for t in plotly_figure.data if t.name == "symbols"]
 

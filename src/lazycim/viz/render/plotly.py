@@ -64,6 +64,26 @@ _RING_POINTS = 24
 _STOPS = 12
 
 
+class _Traces:
+    """Traces kept with the z of what they draw, then added back to front.
+
+    Plotly paints traces in the order they are added, whatever kind they are,
+    so this is what puts a halo under its line and a node under its symbol.
+    Traces of equal z keep the order they came in. Hover and scale traces draw
+    nothing and go on top.
+    """
+
+    def __init__(self) -> None:
+        self._kept: list[tuple[float, int, go.Scatter]] = []
+
+    def add_trace(self, trace: go.Scatter, *, z: float = math.inf) -> None:
+        self._kept.append((z, len(self._kept), trace))
+
+    def into(self, figure: go.Figure) -> None:
+        for _, _, trace in sorted(self._kept, key=lambda kept: kept[:2]):
+            figure.add_trace(trace)
+
+
 def _px(points: float) -> float:
     return round(points * _PX, 3)
 
@@ -148,20 +168,22 @@ def scene_to_plotly(scene: Scene, graph: GridGraph | None = None) -> go.Figure:
     plotly.graph_objects.Figure
     """
     figure = go.Figure()
+    traces = _Traces()
     hover = _Hover(scene, graph)
     annotations: list[dict[str, Any]] = []
 
     for region in scene.of_type(Region):
-        _region(figure, region)
-    _lines(figure, scene.of_type(Polyline))
-    _branch_hover(figure, scene.of_type(Polyline), hover)
-    _bar_hover(figure, scene.of_type(Polyline), hover)
-    _symbols(figure, scene, annotations)
-    _markers(figure, scene.of_type(Marker), hover)
+        _region(traces, region)
+    _lines(traces, scene.of_type(Polyline))
+    _branch_hover(traces, scene.of_type(Polyline), hover)
+    _bar_hover(traces, scene.of_type(Polyline), hover)
+    _symbols(traces, scene, annotations)
+    _markers(traces, scene.of_type(Marker), hover)
     for text in scene.of_type(Text):
         annotations.append(_annotation(text, scene))
     for bar in scene.of_type(Colorbar):
-        _colorbar(figure, bar, scene)
+        _colorbar(traces, bar, scene)
+    traces.into(figure)
 
     figure.update_layout(
         width=round(scene.width * _PX),
@@ -185,9 +207,9 @@ def scene_to_plotly(scene: Scene, graph: GridGraph | None = None) -> go.Figure:
     return figure
 
 
-def _region(figure: go.Figure, region: Region) -> None:
+def _region(traces: _Traces, region: Region) -> None:
     xs, ys = zip(*region.points, strict=True)
-    figure.add_trace(
+    traces.add_trace(
         go.Scatter(
             x=[*xs, xs[0]],
             y=[*ys, ys[0]],
@@ -201,7 +223,8 @@ def _region(figure: go.Figure, region: Region) -> None:
             },
             hoverinfo="skip",
             name="regions",
-        )
+        ),
+        z=region.z,
     )
 
 
@@ -210,18 +233,18 @@ def _with_alpha(color: str, alpha: float) -> str:
     return f"rgba({red},{green},{blue},{alpha})"
 
 
-def _lines(figure: go.Figure, lines: list[Polyline]) -> None:
+def _lines(traces: _Traces, lines: list[Polyline]) -> None:
     groups: dict[tuple, list[Polyline]] = defaultdict(list)
     for line in lines:
-        groups[(line.color, line.width, line.dashes, line.alpha)].append(line)
+        groups[(line.z, line.color, line.width, line.dashes, line.alpha)].append(line)
 
-    for (color, width, dashes, alpha), members in groups.items():
+    for (z, color, width, dashes, alpha), members in groups.items():
         xs: list[float | None] = []
         ys: list[float | None] = []
         for line in members:
             xs += [p[0] for p in line.points] + [None]
             ys += [p[1] for p in line.points] + [None]
-        figure.add_trace(
+        traces.add_trace(
             go.Scatter(
                 x=xs,
                 y=ys,
@@ -230,7 +253,8 @@ def _lines(figure: go.Figure, lines: list[Polyline]) -> None:
                 opacity=alpha,
                 hoverinfo="skip",
                 name="lines",
-            )
+            ),
+            z=z,
         )
 
 
@@ -247,7 +271,7 @@ def _middle(paths: list[list[Point]]) -> Point:
     return segments[-1][1]
 
 
-def _branch_hover(figure: go.Figure, lines: list[Polyline], hover: _Hover) -> None:
+def _branch_hover(traces: _Traces, lines: list[Polyline], hover: _Hover) -> None:
     by_branch: dict[str, list[list[Point]]] = defaultdict(list)
     for line in lines:
         if line.kind == "branch" and line.id is not None:
@@ -257,7 +281,7 @@ def _branch_hover(figure: go.Figure, lines: list[Polyline], hover: _Hover) -> No
 
     ids = list(by_branch)
     middles = [_middle(by_branch[i]) for i in ids]
-    figure.add_trace(
+    traces.add_trace(
         go.Scatter(
             x=[m[0] for m in middles],
             y=[m[1] for m in middles],
@@ -271,13 +295,13 @@ def _branch_hover(figure: go.Figure, lines: list[Polyline], hover: _Hover) -> No
     )
 
 
-def _bar_hover(figure: go.Figure, lines: list[Polyline], hover: _Hover) -> None:
+def _bar_hover(traces: _Traces, lines: list[Polyline], hover: _Hover) -> None:
     """Hover on busbars: the middle of each bar says what it is."""
     bars = [line for line in lines if line.kind == "bar" and line.id is not None]
     if not bars:
         return
     middles = [_middle([list(bar.points)]) for bar in bars]
-    figure.add_trace(
+    traces.add_trace(
         go.Scatter(
             x=[m[0] for m in middles],
             y=[m[1] for m in middles],
@@ -291,42 +315,48 @@ def _bar_hover(figure: go.Figure, lines: list[Polyline], hover: _Hover) -> None:
     )
 
 
-def _markers(figure: go.Figure, markers: list[Marker], hover: _Hover) -> None:
+def _markers(traces: _Traces, markers: list[Marker], hover: _Hover) -> None:
     nodes = [m for m in markers if m.kind == "node"]
     others = [m for m in markers if m.kind != "node"]
 
-    for group, name, texts in (
-        (others, "markers", None),
-        (nodes, "nodes", [hover.node(str(m.id)) for m in nodes]),
-    ):
-        if not group:
-            continue
-        figure.add_trace(
-            go.Scatter(
-                x=[m.position[0] for m in group],
-                y=[m.position[1] for m in group],
-                mode="markers",
-                marker={
-                    "symbol": [_SYMBOLS.get(m.shape, "circle") for m in group],
-                    "size": [_px(m.size) for m in group],
-                    "color": [m.face for m in group],
-                    "line": {
-                        "color": [m.edge for m in group],
-                        "width": [_px(m.edge_width) for m in group],
-                    },
-                    "opacity": min(m.alpha for m in group),
-                },
-                customdata=[m.id for m in group],
-                hovertext=texts,
-                hoverinfo="text" if texts else "skip",
-                name=name,
-            )
-        )
+    for members, name in ((others, "markers"), (nodes, "nodes")):
+        by_z: dict[float, list[Marker]] = defaultdict(list)
+        for marker in members:
+            by_z[marker.z].append(marker)
+        for z, group in by_z.items():
+            _marker_trace(traces, group, name, hover, z)
 
 
-def _symbols(
-    figure: go.Figure, scene: Scene, annotations: list[dict[str, Any]]
+def _marker_trace(
+    traces: _Traces, group: list[Marker], name: str, hover: _Hover, z: float
 ) -> None:
+    """One trace of markers at one z; each keeps its own opacity."""
+    texts = [hover.node(str(m.id)) for m in group] if name == "nodes" else None
+    traces.add_trace(
+        go.Scatter(
+            x=[m.position[0] for m in group],
+            y=[m.position[1] for m in group],
+            mode="markers",
+            marker={
+                "symbol": [_SYMBOLS.get(m.shape, "circle") for m in group],
+                "size": [_px(m.size) for m in group],
+                "color": [m.face for m in group],
+                "line": {
+                    "color": [m.edge for m in group],
+                    "width": [_px(m.edge_width) for m in group],
+                },
+                "opacity": [m.alpha for m in group],
+            },
+            customdata=[m.id for m in group],
+            hovertext=texts,
+            hoverinfo="text" if texts else "skip",
+            name=name,
+        ),
+        z=z,
+    )
+
+
+def _symbols(traces: _Traces, scene: Scene, annotations: list[dict[str, Any]]) -> None:
     strokes: dict[tuple, tuple[list, list]] = defaultdict(lambda: ([], []))
     fills: dict[tuple, tuple[list, list]] = defaultdict(lambda: ([], []))
 
@@ -337,7 +367,7 @@ def _symbols(
 
         for shape in symbol.shapes:
             if isinstance(shape, Stroke):
-                key = (ref.color, ref.width, ref.alpha)
+                key = (ref.z, ref.color, ref.width, ref.alpha)
                 xs, ys = strokes[key]
                 xs += [place(p)[0] for p in shape.points] + [None]
                 ys += [place(p)[1] for p in shape.points] + [None]
@@ -358,7 +388,7 @@ def _symbols(
                         )
                         for i in range(_RING_POINTS)
                     ]
-                key = (face(ref, shape.filled), ref.color, ref.width, ref.alpha)
+                key = (ref.z, face(ref, shape.filled), ref.color, ref.width, ref.alpha)
                 xs, ys = fills[key]
                 xs += [p[0] for p in [*outline, outline[0]]] + [None]
                 ys += [p[1] for p in [*outline, outline[0]]] + [None]
@@ -381,8 +411,8 @@ def _symbols(
                     }
                 )
 
-    for (inside, edge, width, alpha), (xs, ys) in fills.items():
-        figure.add_trace(
+    for (z, inside, edge, width, alpha), (xs, ys) in fills.items():
+        traces.add_trace(
             go.Scatter(
                 x=xs,
                 y=ys,
@@ -393,10 +423,11 @@ def _symbols(
                 opacity=alpha,
                 hoverinfo="skip",
                 name="symbols",
-            )
+            ),
+            z=z,
         )
-    for (color, width, alpha), (xs, ys) in strokes.items():
-        figure.add_trace(
+    for (z, color, width, alpha), (xs, ys) in strokes.items():
+        traces.add_trace(
             go.Scatter(
                 x=xs,
                 y=ys,
@@ -405,7 +436,8 @@ def _symbols(
                 opacity=alpha,
                 hoverinfo="skip",
                 name="symbols",
-            )
+            ),
+            z=z + 1e-9,
         )
 
 
@@ -432,9 +464,9 @@ def _annotation(text: Text, scene: Scene) -> dict[str, Any]:
     return note
 
 
-def _colorbar(figure: go.Figure, bar: Colorbar, scene: Scene) -> None:
+def _colorbar(traces: _Traces, bar: Colorbar, scene: Scene) -> None:
     stops = [[i / (_STOPS - 1), bar.color_at(i / (_STOPS - 1))] for i in range(_STOPS)]
-    figure.add_trace(
+    traces.add_trace(
         go.Scatter(
             x=[0, 0],
             y=[0, 0],
