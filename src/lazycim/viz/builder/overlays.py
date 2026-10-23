@@ -6,18 +6,27 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from itertools import pairwise
+from typing import Any
 
 from lazycim.viz.builder.ink import (
+    COAST,
+    COAST_GRAY,
     EDGE,
     FADED,
+    LAND,
+    LAND_GRAY,
     REGION_COLORS,
+    Z_COAST,
     Z_HALO,
+    Z_LAND,
     Z_MARK,
     Z_NODE_HALO,
     Z_REGION,
+    Z_SEA,
     Z_SYMBOL,
 )
-from lazycim.viz.geometry import along, centroid, hull_around, square
+from lazycim.viz.geometry import Box, along, centroid, clip_polygon, hull_around, square
 from lazycim.viz.scene import Marker, Point, Polyline, Region, Text
 from lazycim.viz.style import OKABE_ITO
 
@@ -253,3 +262,130 @@ class OverlayLayer:
             placed = text((low[0], low[1] - 1.0), "top")
         self.primitives.append(placed)
         self.obstacles.append(placed.bbox())
+
+    # ------------------------------------------------------
+    # Land under a map
+    # ------------------------------------------------------
+
+    def _land(self) -> None:
+        """Sea, then land, then coasts, under everything, in the layout's projection."""
+        projection = self.layout.projection
+        if not self.lands or projection is None or projection.name == "native":
+            return
+        margin = self.style.margin_pt
+        frame = (margin, self.bottom, self.width - margin, self.height - self.top)
+        x0, y0, x1, y1 = frame
+        corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+        gray = self.style.grayscale
+
+        for land in self.lands:
+            if land.sea is not None:
+                self.primitives.append(
+                    Region(
+                        corners,
+                        _tone(land.sea, gray),
+                        1.0,
+                        Z_SEA,
+                        kind="sea",
+                        outline=False,
+                    )
+                )
+            fill = _tone(land.fill or (LAND_GRAY if gray else LAND), gray)
+            edge = _tone(land.edge or (COAST_GRAY if gray else COAST), gray)
+            colors = {name: _tone(c, gray) for name, c in land.colors}
+            for name, rings in land.countries:
+                for ring in rings:
+                    outline = self._on_the_map(ring, projection, frame)
+                    if len(outline) < 3:
+                        continue
+                    self.primitives.append(
+                        Region(
+                            tuple(outline),
+                            colors.get(name, fill),
+                            1.0,
+                            Z_LAND,
+                            id=name,
+                            kind="land",
+                            outline=False,
+                        )
+                    )
+                    for run in _coast_runs(outline, frame):
+                        self.primitives.append(
+                            Polyline(
+                                tuple(run),
+                                edge,
+                                self.style.line_width * 0.4,
+                                z=Z_COAST,
+                                id=name,
+                                kind="coast",
+                            )
+                        )
+
+    def _on_the_map(
+        self, ring: tuple[Point, ...], projection: Any, frame: Box
+    ) -> list[Point]:
+        """A ring of longitude and latitude, projected, placed and cut to the frame.
+
+        Its bounding box is tried first, from a handful of points: most of the
+        world is off any one map, and need not be projected point by point.
+        """
+        lons = [lon for lon, _ in ring]
+        lats = [lat for _, lat in ring]
+        west, east, south, north = min(lons), max(lons), min(lats), max(lats)
+        samples = [
+            (lon, lat)
+            for lon in (west, (west + east) / 2, east)
+            for lat in (south, (south + north) / 2, north)
+        ]
+        rough = [self._page(projection.forward(*p)) for p in samples]
+        slack = max(frame[2] - frame[0], frame[3] - frame[1])
+        if (
+            max(x for x, _ in rough) < frame[0] - slack
+            or min(x for x, _ in rough) > frame[2] + slack
+            or max(y for _, y in rough) < frame[1] - slack
+            or min(y for _, y in rough) > frame[3] + slack
+        ):
+            return []
+        placed = [self._page(projection.forward(lon, lat)) for lon, lat in ring]
+        return clip_polygon(placed, frame)
+
+
+def _tone(color: str, gray: bool) -> str:
+    """A colour, or in grayscale the gray of the same lightness."""
+    if not gray:
+        return color
+    red, green, blue = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    level = round(0.299 * red + 0.587 * green + 0.114 * blue)
+    return f"#{level:02x}{level:02x}{level:02x}"
+
+
+def _coast_runs(outline: list[Point], frame: Box) -> list[list[Point]]:
+    """The outline of a clipped ring without the stretches along the frame.
+
+    Those are where the land runs off the map, not its coast.
+    """
+    x0, y0, x1, y1 = frame
+
+    def on_edge(a: Point, b: Point) -> bool:
+        return (a[0] == b[0] and a[0] in (x0, x1)) or (
+            a[1] == b[1] and a[1] in (y0, y1)
+        )
+
+    closed = [*outline, outline[0]]
+    runs: list[list[Point]] = []
+    current: list[Point] = []
+    for a, b in pairwise(closed):
+        if on_edge(a, b):
+            if len(current) > 1:
+                runs.append(current)
+            current = []
+            continue
+        if not current:
+            current = [a]
+        current.append(b)
+    if len(current) > 1:
+        runs.append(current)
+    # A run that wraps past the start belongs to the first one.
+    if len(runs) > 1 and runs[0][0] == runs[-1][-1]:
+        runs[0] = runs.pop()[:-1] + runs[0]
+    return runs

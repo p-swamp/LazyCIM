@@ -31,6 +31,11 @@ SIDE_DIRECTIONS = {
 SWATCH = 16.0
 BAR_HEIGHT = 6.0
 
+#: Land under a map, its coasts and borders, in colour and in grayscale.
+LAND, LAND_GRAY = "#e9e8e3", "#e8e8e8"
+COAST, COAST_GRAY = "#a19f96", "#a0a0a0"
+
 # Drawing order: back to front.
+Z_SEA, Z_LAND, Z_COAST = 0.0, 0.05, 0.1
 Z_REGION, Z_HALO, Z_LINE, Z_STUB = 0.2, 0.8, 1.0, 1.2
 Z_NODE_HALO, Z_NODE, Z_SYMBOL, Z_MARK = 2.5, 3.0, 3.5, 4.0

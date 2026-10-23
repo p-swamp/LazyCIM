@@ -65,6 +65,11 @@ def fake_corpus(monkeypatch, tmp_path):
     monkeypatch.setattr(demo._corpora, "nordic44_files", lambda *a, **k: [instances])
     monkeypatch.setattr(demo._corpora, "microgrid_files", lambda *a, **k: [instances])
     monkeypatch.setattr(demo._corpora, "cgmes_rdfs_files", lambda *a, **k: [ontology])
+    monkeypatch.setattr(
+        demo._corpora,
+        "natural_earth_countries",
+        lambda *a, **k: tmp_path / "ne.geojson",
+    )
     return instances, ontology
 
 

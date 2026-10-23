@@ -11,7 +11,7 @@ is needed, by :meth:`Figure.draw`, which saving and showing call for you.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -363,6 +363,64 @@ class Figure:
         made = overlays.brace(ids, label=label, side=side)
         self._warn_missing("brace", ids)
         return self._add(made)
+
+    def land(
+        self,
+        source: Any = None,
+        *,
+        by: str = "NAME",
+        fill: Any = None,
+        edge: Any = None,
+        sea: Any = None,
+        colors: Mapping[str, Any] | None = None,
+    ) -> Figure:
+        """Draw land, and optionally sea, under a map.
+
+        The outlines go through the projection the geographic layout was drawn
+        with, so they always match the grid, and are cut to the map.
+
+        Parameters
+        ----------
+        source : str | Path | dict, optional
+            GeoJSON: a file, or the parsed object. Natural Earth's country
+            outlines (public domain), downloaded once, by default; see
+            :func:`lazycim.demo.natural_earth_countries`.
+        by : str
+            The property that names each feature, as ``colors`` keys them:
+            ``"NAME"`` in Natural Earth.
+        fill, edge : colour, optional
+            The land, and its coasts and borders; light grays by default.
+        sea : colour, optional
+            Fill the map behind the land; left blank by default.
+        colors : Mapping[str, colour], optional
+            A fill per country, by name: ``{"Norway": "#cfe3d4"}``.
+
+        Raises
+        ------
+        ValueError
+            When the figure is not on a map, or on a plane whose coordinate
+            system is not known; for a colour that cannot be drawn.
+        """
+        projection = self.layout.projection
+        if projection is None:
+            raise ValueError(
+                "Land is drawn under a map: draw with layout='geographic' (or "
+                "layout.geographic(...))."
+            )
+        if projection.name == "native":
+            raise ValueError(
+                "The map is on a plane in a coordinate system that cannot be "
+                "named, so land in longitude and latitude cannot be placed on it. "
+                "State the model's CoordinateSystem, and install pyproj (pip "
+                "install 'LazyCIM[geo]')."
+            )
+        if source is None:
+            from lazycim.demo import natural_earth_countries
+
+            source = natural_earth_countries()
+        return self._add(
+            overlays.land(source, by=by, fill=fill, edge=edge, sea=sea, colors=colors)
+        )
 
     # ------------------------------------------------------
     # Output

@@ -37,6 +37,7 @@ A `Figure`'s methods change it in place and return it:
 | `callout(text, near, to=, side=, arrow=, box=)` | a note |
 | `region(*targets, label=, margin=)` | an outline; no targets: the whole drawing |
 | `brace(*targets, label=, side=)` | a labelled brace |
+| `land(source=None, sea=, fill=, edge=, colors=, by=)` | land and sea under a map |
 | `mark(*targets, kind="fault")` | a fault or outage symbol |
 | `draw()` | builds the drawing now |
 | `save(path, dpi=, transparent=)` | writes `.pdf`, `.svg`, `.png`, `.tex`, `.tikz` or `.html` |

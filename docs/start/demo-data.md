@@ -256,6 +256,16 @@ and
 [`examples/Drawing Svedala.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Drawing%20Svedala.ipynb),
 or start with [Drawing in five minutes](../guide/drawing/index.md).
 
+## Country outlines
+
+`natural_earth_countries()` returns Natural Earth's country outlines at
+1:50 million, as GeoJSON, downloading them once into the cache. They are what
+`figure.land()` draws under a map by default.
+
+| Part | Source | Licence |
+| --- | --- | --- |
+| Admin-0 countries, 1:50m (release v5.1.2) | [nvkelso/natural-earth-vector](https://github.com/nvkelso/natural-earth-vector) | public domain |
+
 ## Licensing
 
 !!! warning "Nordic44 is non-commercial"

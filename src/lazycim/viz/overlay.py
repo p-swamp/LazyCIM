@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from os import PathLike
 from typing import Any
 
 from lazycim.viz.select import _identifiers
@@ -31,6 +32,7 @@ __all__ = [
     "Callout",
     "FlowArrows",
     "Highlight",
+    "Land",
     "Mark",
     "Outline",
     "Overlay",
@@ -40,11 +42,14 @@ __all__ = [
     "callout",
     "flows",
     "highlight",
+    "land",
     "mark",
     "outline",
     "region",
     "values",
 ]
+
+Point = tuple[float, float]
 
 _MARK_KINDS: tuple[str, ...] = ("fault", "outage")
 _CALLOUT_SIDES: tuple[str, ...] = ("above", "below", "left", "right")
@@ -201,6 +206,23 @@ class FlowArrows(Overlay):
 
 
 @dataclass(frozen=True)
+class Land(Overlay):
+    """Land, and optionally sea, under a map.
+
+    ``countries`` holds each country's name and the outer rings of its outline,
+    in longitude and latitude; the scene builder projects them through the
+    layout's own projection, so the land always matches the grid. Colours are
+    ``#rrggbb``; ``None`` takes the style's.
+    """
+
+    countries: tuple[tuple[str, tuple[tuple[Point, ...], ...]], ...]
+    fill: str | None = None
+    edge: str | None = None
+    sea: str | None = None
+    colors: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class Mark(Overlay):
     """A symbol flagging an element: ``"fault"`` or ``"outage"``."""
 
@@ -286,6 +308,22 @@ def values(
     return ValueOverlay(cleaned, label, cmap, vmin, vmax, target)
 
 
+def _colour(value: Any) -> str:
+    """A colour as ``#rrggbb``, from anything matplotlib reads.
+
+    Raises
+    ------
+    ValueError
+        For anything else.
+    """
+    from matplotlib.colors import to_hex
+
+    try:
+        return str(to_hex(value, keep_alpha=False))
+    except ValueError:
+        raise ValueError(f"{value!r} is not a colour.") from None
+
+
 def highlight(*objects: Any, color: str | None = None) -> Highlight:
     """Emphasise nodes, branches or attachments.
 
@@ -294,14 +332,83 @@ def highlight(*objects: Any, color: str | None = None) -> Highlight:
     ValueError
         For a colour matplotlib cannot read; any it can is kept as ``#rrggbb``.
     """
-    if color is not None:
-        from matplotlib.colors import to_hex
+    return Highlight(
+        tuple(_identifiers(objects)), None if color is None else _colour(color)
+    )
 
-        try:
-            color = to_hex(color, keep_alpha=False)
-        except ValueError:
-            raise ValueError(f"{color!r} is not a colour.") from None
-    return Highlight(tuple(_identifiers(objects)), color)
+
+def _outer_rings(geometry: dict[str, Any]) -> list[tuple[Point, ...]]:
+    """The outer ring of each polygon in a GeoJSON geometry; holes are left out."""
+    kind, coordinates = geometry.get("type"), geometry.get("coordinates") or []
+    if kind == "Polygon":
+        polygons = [coordinates]
+    elif kind == "MultiPolygon":
+        polygons = coordinates
+    elif kind == "GeometryCollection":
+        return [r for g in geometry.get("geometries", []) for r in _outer_rings(g)]
+    else:
+        return []
+    rings = []
+    for polygon in polygons:
+        if not polygon:
+            continue
+        ring = [(float(p[0]), float(p[1])) for p in polygon[0]]
+        if len(ring) > 1 and ring[0] == ring[-1]:
+            ring.pop()
+        if len(ring) >= 3:
+            rings.append(tuple(ring))
+    return rings
+
+
+def land(
+    source: Any,
+    *,
+    by: str = "NAME",
+    fill: Any = None,
+    edge: Any = None,
+    sea: Any = None,
+    colors: Mapping[str, Any] | None = None,
+) -> Land:
+    """Land from GeoJSON: a path to a file, or the parsed object.
+
+    A ``FeatureCollection``, a ``Feature`` or a bare geometry; ``Polygon`` and
+    ``MultiPolygon`` outlines are kept, anything else is skipped. Each feature
+    is named by its ``by`` property, which ``colors`` keys its colours by.
+
+    Raises
+    ------
+    ValueError
+        For a colour that cannot be drawn, or a source with no outlines.
+    """
+    if isinstance(source, str | PathLike):
+        import json
+        from pathlib import Path
+
+        source = json.loads(Path(source).read_text(encoding="utf-8"))
+    if source.get("type") == "FeatureCollection":
+        features = source.get("features", [])
+    elif source.get("type") == "Feature":
+        features = [source]
+    else:
+        features = [{"type": "Feature", "properties": {}, "geometry": source}]
+
+    countries = []
+    for number, feature in enumerate(features):
+        properties = feature.get("properties") or {}
+        name = str(properties.get(by) or f"land {number + 1}")
+        rings = _outer_rings(feature.get("geometry") or {})
+        if rings:
+            countries.append((name, tuple(rings)))
+    if not countries:
+        raise ValueError("The land source has no Polygon or MultiPolygon outlines.")
+
+    return Land(
+        tuple(countries),
+        None if fill is None else _colour(fill),
+        None if edge is None else _colour(edge),
+        None if sea is None else _colour(sea),
+        tuple(sorted((str(k), _colour(v)) for k, v in (colors or {}).items())),
+    )
 
 
 def region(

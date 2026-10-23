@@ -116,6 +116,35 @@ print(lambert.layout.projection)
 print(lambert.to_svg())
 ```
 
+### Land and sea
+
+`figure.land()` draws land under a map: Natural Earth's country outlines
+(public domain, downloaded once) by default, or any GeoJSON file or object. The
+outlines go through the layout's own projection, so they always match the grid,
+and are cut to the map. `sea=` fills behind them, `fill=` and `edge=` change the
+land and its coasts, and `colors=` gives countries a fill of their own, by the
+property `by=` names them with (`"NAME"` in Natural Earth).
+
+```python exec="on" source="above" html="1" session="layout"
+on_land = draw(
+    nordic44,
+    level="substation",
+    layout=layout.geographic(projection="lambert"),
+    attachments=False,
+    style="ieee_1col",
+    title="Nordic44 on its land",
+).land(
+    sea="#dbe8f0",
+    colors={"Norway": "#e3ecdf", "Sweden": "#ece6d8", "Finland": "#e6e1ec"},
+)
+assert on_land.scene.of_kind("land")
+print(on_land.to_svg())
+```
+
+*Country outlines made with Natural Earth.* A map on a plane, such as UTM metres,
+takes land too when the model states its coordinate system and the `geo` extra
+is installed.
+
 ## Positions of your own
 
 `figure.layout` is where everything went: a mapping from mRID to position. Move

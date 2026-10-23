@@ -42,6 +42,7 @@ from lazycim.viz.overlay import (
     Callout,
     FlowArrows,
     Highlight,
+    Land,
     Mark,
     Outline,
     Overlay,
@@ -151,6 +152,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         self.outlines = [o for o in overlays if isinstance(o, Outline)]
         self.callouts = [o for o in overlays if isinstance(o, Callout)]
         self.braces = [o for o in overlays if isinstance(o, Brace)]
+        self.lands = [o for o in overlays if isinstance(o, Land)]
         self.flows: dict[str, float] = {}
         for item in overlays:
             if isinstance(item, FlowArrows):
@@ -217,6 +219,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
     def build(self) -> Scene:
         legend_items = self._legend_items() if self.show_legend else []
         self._frame(legend_items)
+        self._land()
         self._nodes()
         self._branches()
         if self.show_attachments:

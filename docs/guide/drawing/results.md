@@ -31,6 +31,7 @@ print(figure.to_svg())
 | `callout(text, near, to=, side=, box=True)` | a note, boxed or plain, optionally pointing elsewhere |
 | `region(*targets, label=, margin=)` | an outline around a group; with no targets, the whole drawing |
 | `brace(*targets, label=, side="below")` | a curly brace under or over a group: "Area 1" |
+| `land(source=None, sea=, fill=, edge=, colors=, by=)` | land, and sea, under a map; see [Placing it](layout.md#land-and-sea) |
 | `mark(*targets, kind="fault")` | a fault or outage symbol |
 
 A target is an mRID, a repository object, a query, or a

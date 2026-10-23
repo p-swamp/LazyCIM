@@ -525,3 +525,22 @@ def test_an_unknown_network_code_shape_set_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="Unknown NCP SHACL"):
         ncp_shacl_file("nonsense", tmp_path)
+
+
+def test_natural_earth_is_cached_under_its_pinned_revision(downloads, tmp_path):
+    path = _corpora.natural_earth_countries(tmp_path)
+
+    assert path.name == "ne_50m_admin_0_countries.geojson"
+    assert _corpora.NATURAL_EARTH_REF[:12] in path.parts
+    url = (
+        "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/"
+        f"{_corpora.NATURAL_EARTH_REF}/geojson/ne_50m_admin_0_countries.geojson"
+    )
+    assert downloads.calls == [url]
+
+
+def test_natural_earth_is_read_from_the_cache_once_there(downloads, tmp_path):
+    _corpora.natural_earth_countries(tmp_path)
+    _corpora.natural_earth_countries(tmp_path)
+
+    assert len(downloads.calls) == 1

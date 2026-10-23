@@ -47,6 +47,19 @@ NORDIC44_LICENSE_URL = "https://creativecommons.org/licenses/by-nc-sa/4.0/"
 NORDIC44_ATTRIBUTION = "Nordic44 test model, Statnett SF (github.com/statnett/Nordic44)"
 
 # ======================================================
+# Natural Earth country outlines
+# ======================================================
+
+#: Country outlines at 1:50 million, for drawing land under a map. Natural Earth
+#: is in the public domain; the pinned revision is release v5.1.2.
+NATURAL_EARTH_REPO = "nvkelso/natural-earth-vector"
+NATURAL_EARTH_REF = "f1890d9f152c896d250a77557a5751a93d494776"
+NATURAL_EARTH_PATH = "geojson"
+NATURAL_EARTH_FILE = "ne_50m_admin_0_countries.geojson"
+NATURAL_EARTH_LICENSE = "public domain"
+NATURAL_EARTH_ATTRIBUTION = "Made with Natural Earth (naturalearthdata.com)"
+
+# ======================================================
 # MicroGrid instance model
 # ======================================================
 
@@ -435,6 +448,27 @@ def nordic44_profile_file(suffix: str, cache_dir: Path | None = None) -> Path:
         if path.name.endswith(suffix):
             return path
     raise CorpusUnavailable(f"Nordic44 has no profile file ending in {suffix!r}")
+
+
+def natural_earth_countries(cache_dir: Path | None = None) -> Path:
+    """Return the cached Natural Earth country outlines, downloading if needed."""
+    target = (
+        _resolve(cache_dir, "natural-earth", NATURAL_EARTH_REF) / NATURAL_EARTH_FILE
+    )
+    if not _is_cached(target) and downloads_allowed():
+        _announce_once(
+            "natural-earth",
+            f"Downloading Natural Earth's country outlines into {target.parent}. "
+            f"They are in the {NATURAL_EARTH_LICENSE}; "
+            f"{NATURAL_EARTH_ATTRIBUTION}.",
+        )
+    return fetch(
+        NATURAL_EARTH_REPO,
+        NATURAL_EARTH_REF,
+        NATURAL_EARTH_PATH,
+        NATURAL_EARTH_FILE,
+        target,
+    )
 
 
 def microgrid_files(cache_dir: Path | None = None) -> list[Path]:
