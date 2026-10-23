@@ -397,6 +397,33 @@ def test_everything_stays_on_the_page(small_grid, layout):
             assert x1 <= scene.width + 0.5 and y1 <= scene.height + 0.5
 
 
+@pytest.mark.parametrize(
+    "bar", [("horizontal", 30.0), ("vertical", 12.0)], ids=["horizontal", "vertical"]
+)
+def test_a_bar_longer_than_the_layout_still_fits_on_the_page(small_grid, bar):
+    """The page is sized to the bars' ends, not only to where the nodes sit."""
+    graph = small_grid.subgraph(set(POSITIONS) - {"F"})
+    scene = build(graph, Layout(POSITIONS, bars={"A": bar}))
+
+    for x, y in by_id(scene, "bar", Polyline)["A"].points:
+        assert 0.0 <= x <= scene.width
+        assert 0.0 <= y <= scene.height
+
+
+def test_a_topology_drawing_is_not_sized_by_bars_it_does_not_draw(small_grid):
+    from lazycim.viz.topology import build_topology_scene
+
+    graph = small_grid.subgraph(set(POSITIONS) - {"F"})
+    plain = build_topology_scene(graph, Layout(POSITIONS), style=resolve_style(None))
+    with_bars = build_topology_scene(
+        graph,
+        Layout(POSITIONS, bars={"A": ("horizontal", 30.0)}),
+        style=resolve_style(None),
+    )
+
+    assert with_bars.meta["scale"] == plain.meta["scale"]
+
+
 def test_the_scene_is_reproducible(small_grid, layout):
     graph = small_grid.subgraph(set(POSITIONS) - {"F"})
 

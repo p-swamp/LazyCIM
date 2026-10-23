@@ -257,19 +257,9 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         brace_room = style.node_size * 7 if self.braces else 0.0
         inset_x, inset_y = reserve + label_x, reserve + label_y + brace_room
 
-        coordinates = [self.layout[n] for n in self.graph.nodes]
-        coordinates += [
-            p
-            for b in self.graph.branches
-            if b in self.layout.waypoints
-            for p in self.layout.waypoints[b]
-        ]
-        coordinates += [self.layout[b] for b in self.graph.branches if b in self.layout]
-        xs = [x for x, _ in coordinates]
-        ys = [y for _, y in coordinates]
-        self.x0, self.y0 = min(xs), min(ys)
-        span_x = max(xs) - self.x0 or 1.0
-        span_y = max(ys) - self.y0 or 1.0
+        self.x0, self.y0, x1, y1 = self._bounds()
+        span_x = x1 - self.x0 or 1.0
+        span_y = y1 - self.y0 or 1.0
 
         area_w = width - 2 * margin - 2 * inset_x
         extras = self.legend_height + self.colorbar_height + self.title_height
@@ -290,6 +280,22 @@ class SceneBuilder(OverlayLayer, LegendLayer):
         self.width, self.height = width, height
         self.bottom = margin + self.legend_height + self.colorbar_height
         self.top = margin + self.title_height
+
+    def _shown_layout(self) -> Layout:
+        """The part of the layout this drawing uses: its nodes, junctions and bends."""
+        branches = list(self.graph.branches)
+        return self.layout.restricted(
+            [*self.graph.nodes, *branches], waypoints=branches
+        )
+
+    def _bounds(self) -> tuple[float, float, float, float]:
+        """``(xmin, ymin, xmax, ymax)`` in layout units of what the page must hold.
+
+        Where the nodes sit and the bends of the branches; a kind that draws
+        more of the layout, such as bars, adds it.
+        """
+        shown = self._shown_layout()
+        return Layout(shown.positions, shown.waypoints).bounds()
 
     def _extra_inset(self) -> float:
         """Room to leave round the drawing beyond what the node positions need."""

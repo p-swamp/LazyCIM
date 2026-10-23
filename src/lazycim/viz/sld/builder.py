@@ -151,8 +151,14 @@ class _SldBuilder(SceneBuilder):
             len(kinds) if self.show_attachments else 0
         )
 
+    def _bounds(self) -> tuple[float, float, float, float]:
+        # A bar given a length in the layout reaches that far from its node.
+        return self._shown_layout().bounds()
+
     def _extra_inset(self) -> float:
-        busiest = max((self._ports_estimate(n) for n in self.graph.nodes), default=0)
+        # Bars the layout gives a length are in the bounds; leave room for the rest.
+        sized_here = [n for n in self.graph.nodes if n not in self.layout.bars]
+        busiest = max((self._ports_estimate(n) for n in sized_here), default=0)
         half = max(2 * self.pitch, (math.ceil(busiest / 2) + 1) * self.pitch) / 2
         stub = self.style.node_size * 1.6 + self.style.node_size * 1.9
         return half + (stub if self.show_attachments else 0.0) + 2.0

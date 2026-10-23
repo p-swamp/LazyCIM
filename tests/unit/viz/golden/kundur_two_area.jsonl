@@ -1,70 +1,70 @@
-{"width": 515.62, "height": 288.01}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "1", "kind": "bar", "points": [[101.81, 152.9], [101.81, 169.92]], "type": "Polyline", "width": 2.4, "z": 3.0}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "2", "kind": "bar", "points": [[164.21, 125.95], [181.23, 125.95]], "type": "Polyline", "width": 2.4, "z": 3.0}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "3", "kind": "bar", "points": [[413.82, 152.9], [413.82, 169.92]], "type": "Polyline", "width": 2.4, "z": 3.0}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "4", "kind": "bar", "points": [[334.4, 125.95], [351.41, 125.95]], "type": "Polyline", "width": 2.4, "z": 3.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "5", "kind": "bar", "points": [[137.26, 152.9], [137.26, 169.92]], "type": "Polyline", "width": 3.9, "z": 3.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "6", "kind": "bar", "points": [[172.72, 152.9], [172.72, 169.92]], "type": "Polyline", "width": 3.9, "z": 3.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "7", "kind": "bar", "points": [[215.26, 142.97], [215.26, 179.84]], "type": "Polyline", "width": 3.9, "z": 3.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "8", "kind": "bar", "points": [[257.81, 142.97], [257.81, 179.84]], "type": "Polyline", "width": 3.9, "z": 3.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "9", "kind": "bar", "points": [[300.36, 142.97], [300.36, 179.84]], "type": "Polyline", "width": 3.9, "z": 3.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "10", "kind": "bar", "points": [[342.9, 152.9], [342.9, 169.92]], "type": "Polyline", "width": 3.9, "z": 3.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "11", "kind": "bar", "points": [[378.36, 152.9], [378.36, 169.92]], "type": "Polyline", "width": 3.9, "z": 3.0}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T1", "kind": "branch", "points": [[101.81, 161.41], [119.53, 161.41]], "type": "Polyline", "width": 0.8, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T1", "kind": "branch", "points": [[119.53, 161.41], [137.26, 161.41]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T1", "kind": "branch_symbol", "position": [119.53, 161.41], "rotation": 0.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T2", "kind": "branch", "points": [[172.72, 125.95], [172.72, 139.42]], "type": "Polyline", "width": 0.8, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T2", "kind": "branch", "points": [[172.72, 139.42], [172.72, 152.9]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T2", "kind": "branch_symbol", "position": [172.72, 139.42], "rotation": 90.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T3", "kind": "branch", "points": [[413.82, 161.41], [396.09, 161.41]], "type": "Polyline", "width": 0.8, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T3", "kind": "branch", "points": [[396.09, 161.41], [378.36, 161.41]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T3", "kind": "branch_symbol", "position": [396.09, 161.41], "rotation": 180.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T4", "kind": "branch", "points": [[342.9, 125.95], [342.9, 139.42]], "type": "Polyline", "width": 0.8, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T4", "kind": "branch", "points": [[342.9, 139.42], [342.9, 152.9]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T4", "kind": "branch_symbol", "position": [342.9, 139.42], "rotation": 90.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L5-6", "kind": "branch", "points": [[137.26, 161.41], [172.72, 161.41]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L6-7", "kind": "branch", "points": [[172.72, 161.41], [194.0, 161.41], [194.0, 170.62], [215.26, 170.62]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L7-8a", "kind": "branch", "points": [[215.26, 155.26], [257.81, 155.26]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L7-8b", "kind": "branch", "points": [[215.26, 167.55], [257.81, 167.55]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L8-9a", "kind": "branch", "points": [[257.81, 155.26], [300.36, 155.26]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L8-9b", "kind": "branch", "points": [[257.81, 167.55], [300.36, 167.55]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L9-10", "kind": "branch", "points": [[300.36, 170.62], [321.65, 170.62], [321.65, 161.41], [342.9, 161.41]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L10-11", "kind": "branch", "points": [[342.9, 161.41], [378.36, 161.41]], "type": "Polyline", "width": 1.3, "z": 1.0}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G1", "kind": "stub", "points": [[101.81, 161.41], [92.21, 161.41]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G1", "kind": "attachment", "position": [86.51, 161.41], "rotation": 270.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G2", "kind": "stub", "points": [[172.72, 125.95], [172.72, 116.35]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G2", "kind": "attachment", "position": [172.72, 110.65], "rotation": 0.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G3", "kind": "stub", "points": [[413.82, 161.41], [423.42, 161.41]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G3", "kind": "attachment", "position": [429.12, 161.41], "rotation": 90.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G4", "kind": "stub", "points": [[342.9, 125.95], [342.9, 116.35]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G4", "kind": "attachment", "position": [342.9, 110.65], "rotation": 0.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "L7", "kind": "stub", "points": [[215.26, 152.19], [205.66, 152.19]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "L7", "kind": "attachment", "position": [199.96, 152.19], "rotation": 270.0, "size": 11.4, "symbol": "load", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "C7", "kind": "stub", "points": [[215.26, 161.41], [205.66, 161.41]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "C7", "kind": "attachment", "position": [199.96, 161.41], "rotation": 270.0, "size": 11.4, "symbol": "shunt", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "L9", "kind": "stub", "points": [[300.36, 152.19], [309.96, 152.19]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "L9", "kind": "attachment", "position": [315.66, 152.19], "rotation": 90.0, "size": 11.4, "symbol": "load", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "C9", "kind": "stub", "points": [[300.36, 161.41], [309.96, 161.41]], "type": "Polyline", "width": 0.8, "z": 1.2}
-{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "C9", "kind": "attachment", "position": [315.66, 161.41], "rotation": 90.0, "size": 11.4, "symbol": "shunt", "type": "SymbolRef", "width": 0.8, "z": 3.5}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "Area 1", "kind": "brace", "points": [[100.31, 101.65], [108.95, 94.45], [132.88, 94.45], [141.52, 87.25], [150.16, 94.45], [174.09, 94.45], [182.73, 101.65]], "type": "Polyline", "width": 1.0, "z": 3.5}
-{"bold": true, "boxed": false, "color": "#262626", "ha": "center", "halo": true, "id": "Area 1", "kind": "brace_label", "position": [141.52, 85.75], "size": 8.0, "text": "Area 1", "type": "Text", "va": "top", "z": 5.0}
-{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "Area 2", "kind": "brace", "points": [[332.9, 101.65], [341.54, 94.45], [365.47, 94.45], [374.11, 87.25], [382.75, 94.45], [406.68, 94.45], [415.32, 101.65]], "type": "Polyline", "width": 1.0, "z": 3.5}
-{"bold": true, "boxed": false, "color": "#262626", "ha": "center", "halo": true, "id": "Area 2", "kind": "brace_label", "position": [374.11, 85.75], "size": 8.0, "text": "Area 2", "type": "Text", "va": "top", "z": 5.0}
-{"bold": false, "boxed": true, "color": "#000000", "ha": "center", "halo": true, "id": "callout:0", "kind": "callout", "position": [279.08, 143.8], "size": 7.6, "text": "TCSC", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": true, "color": "#000000", "ha": "center", "halo": true, "id": "callout:1", "kind": "callout", "position": [282.06, 161.41], "size": 7.6, "text": "P-POD", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "10", "kind": "label", "position": [351.7, 169.92], "size": 8.0, "text": "10", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "6", "kind": "label", "position": [179.12, 169.92], "size": 8.0, "text": "6", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "11", "kind": "label", "position": [378.36, 178.72], "size": 8.0, "text": "11", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "5", "kind": "label", "position": [143.66, 169.92], "size": 8.0, "text": "5", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "7", "kind": "label", "position": [221.66, 179.84], "size": 8.0, "text": "7", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "8", "kind": "label", "position": [264.21, 179.84], "size": 8.0, "text": "8", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "9", "kind": "label", "position": [306.76, 179.84], "size": 8.0, "text": "9", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "1", "kind": "label", "position": [108.21, 169.92], "size": 8.0, "text": "1", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "2", "kind": "label", "position": [187.63, 125.95], "size": 8.0, "text": "2", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "3", "kind": "label", "position": [420.22, 169.92], "size": 8.0, "text": "3", "type": "Text", "va": "center", "z": 5.0}
-{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "4", "kind": "label", "position": [357.81, 125.95], "size": 8.0, "text": "4", "type": "Text", "va": "center", "z": 5.0}
-{"alpha": 1.0, "color": "#444444", "dashes": [1.5, 2.0], "id": "callout:1", "kind": "callout_link", "points": [[293.46, 165.97], [321.65, 166.03]], "type": "Polyline", "width": 0.8, "z": 2.0}
-{"alpha": 1.0, "color": "#444444", "fill": "#444444", "id": "callout:1", "kind": "callout_arrow", "position": [321.65, 166.03], "rotation": 0.14, "size": 7.2, "symbol": "arrow", "type": "SymbolRef", "width": 0.6, "z": 3.5}
+{"width": 515.62, "height": 284.6}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "1", "kind": "bar", "points": [[88.61, 141.98], [88.61, 160.44]], "type": "Polyline", "width": 2.4, "z": 3.0}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "2", "kind": "bar", "points": [[156.29, 112.75], [174.75, 112.75]], "type": "Polyline", "width": 2.4, "z": 3.0}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "3", "kind": "bar", "points": [[427.02, 141.98], [427.02, 160.44]], "type": "Polyline", "width": 2.4, "z": 3.0}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "4", "kind": "bar", "points": [[340.88, 112.75], [359.33, 112.75]], "type": "Polyline", "width": 2.4, "z": 3.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "5", "kind": "bar", "points": [[127.06, 141.98], [127.06, 160.44]], "type": "Polyline", "width": 3.9, "z": 3.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "6", "kind": "bar", "points": [[165.52, 141.98], [165.52, 160.44]], "type": "Polyline", "width": 3.9, "z": 3.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "7", "kind": "bar", "points": [[211.66, 131.21], [211.66, 171.2]], "type": "Polyline", "width": 3.9, "z": 3.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "8", "kind": "bar", "points": [[257.81, 131.21], [257.81, 171.2]], "type": "Polyline", "width": 3.9, "z": 3.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "9", "kind": "bar", "points": [[303.96, 131.21], [303.96, 171.2]], "type": "Polyline", "width": 3.9, "z": 3.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "10", "kind": "bar", "points": [[350.1, 141.98], [350.1, 160.44]], "type": "Polyline", "width": 3.9, "z": 3.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "11", "kind": "bar", "points": [[388.56, 141.98], [388.56, 160.44]], "type": "Polyline", "width": 3.9, "z": 3.0}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T1", "kind": "branch", "points": [[88.61, 151.21], [107.83, 151.21]], "type": "Polyline", "width": 0.8, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T1", "kind": "branch", "points": [[107.83, 151.21], [127.06, 151.21]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T1", "kind": "branch_symbol", "position": [107.83, 151.21], "rotation": 0.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T2", "kind": "branch", "points": [[165.52, 112.75], [165.52, 127.36]], "type": "Polyline", "width": 0.8, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T2", "kind": "branch", "points": [[165.52, 127.36], [165.52, 141.98]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T2", "kind": "branch_symbol", "position": [165.52, 127.36], "rotation": 90.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T3", "kind": "branch", "points": [[427.02, 151.21], [407.79, 151.21]], "type": "Polyline", "width": 0.8, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T3", "kind": "branch", "points": [[407.79, 151.21], [388.56, 151.21]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T3", "kind": "branch_symbol", "position": [407.79, 151.21], "rotation": 180.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#56B4E9", "dashes": null, "id": "T4", "kind": "branch", "points": [[350.1, 112.75], [350.1, 127.36]], "type": "Polyline", "width": 0.8, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "T4", "kind": "branch", "points": [[350.1, 127.36], [350.1, 141.98]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": "T4", "kind": "branch_symbol", "position": [350.1, 127.36], "rotation": 90.0, "size": 10.8, "symbol": "transformer", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L5-6", "kind": "branch", "points": [[127.06, 151.21], [165.52, 151.21]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L6-7", "kind": "branch", "points": [[165.52, 151.21], [188.6, 151.21], [188.6, 161.2], [211.66, 161.2]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L7-8a", "kind": "branch", "points": [[211.66, 144.54], [257.81, 144.54]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L7-8b", "kind": "branch", "points": [[211.66, 157.87], [257.81, 157.87]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L8-9a", "kind": "branch", "points": [[257.81, 144.54], [303.96, 144.54]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L8-9b", "kind": "branch", "points": [[257.81, 157.87], [303.96, 157.87]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L9-10", "kind": "branch", "points": [[303.96, 161.2], [327.05, 161.2], [327.05, 151.21], [350.1, 151.21]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": "L10-11", "kind": "branch", "points": [[350.1, 151.21], [388.56, 151.21]], "type": "Polyline", "width": 1.3, "z": 1.0}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G1", "kind": "stub", "points": [[88.61, 151.21], [79.01, 151.21]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G1", "kind": "attachment", "position": [73.31, 151.21], "rotation": 270.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G2", "kind": "stub", "points": [[165.52, 112.75], [165.52, 103.15]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G2", "kind": "attachment", "position": [165.52, 97.45], "rotation": 0.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G3", "kind": "stub", "points": [[427.02, 151.21], [436.62, 151.21]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G3", "kind": "attachment", "position": [442.32, 151.21], "rotation": 90.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "G4", "kind": "stub", "points": [[350.1, 112.75], [350.1, 103.15]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "G4", "kind": "attachment", "position": [350.1, 97.45], "rotation": 0.0, "size": 11.4, "symbol": "generator_ac", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "L7", "kind": "stub", "points": [[211.66, 141.21], [202.06, 141.21]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "L7", "kind": "attachment", "position": [196.36, 141.21], "rotation": 270.0, "size": 11.4, "symbol": "load", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "C7", "kind": "stub", "points": [[211.66, 151.21], [202.06, 151.21]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "C7", "kind": "attachment", "position": [196.36, 151.21], "rotation": 270.0, "size": 11.4, "symbol": "shunt", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "L9", "kind": "stub", "points": [[303.96, 141.21], [313.56, 141.21]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "L9", "kind": "attachment", "position": [319.26, 141.21], "rotation": 90.0, "size": 11.4, "symbol": "load", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "C9", "kind": "stub", "points": [[303.96, 151.21], [313.56, 151.21]], "type": "Polyline", "width": 0.8, "z": 1.2}
+{"alpha": 1.0, "color": "#262626", "fill": "#ffffff", "id": "C9", "kind": "attachment", "position": [319.26, 151.21], "rotation": 90.0, "size": 11.4, "symbol": "shunt", "type": "SymbolRef", "width": 0.8, "z": 3.5}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "Area 1", "kind": "brace", "points": [[87.11, 88.45], [95.75, 81.25], [123.04, 81.25], [131.68, 74.05], [140.32, 81.25], [167.61, 81.25], [176.25, 88.45]], "type": "Polyline", "width": 1.0, "z": 3.5}
+{"bold": true, "boxed": false, "color": "#262626", "ha": "center", "halo": true, "id": "Area 1", "kind": "brace_label", "position": [131.68, 72.55], "size": 8.0, "text": "Area 1", "type": "Text", "va": "top", "z": 5.0}
+{"alpha": 1.0, "color": "#262626", "dashes": null, "id": "Area 2", "kind": "brace", "points": [[339.38, 88.45], [348.02, 81.25], [375.31, 81.25], [383.95, 74.05], [392.59, 81.25], [419.88, 81.25], [428.52, 88.45]], "type": "Polyline", "width": 1.0, "z": 3.5}
+{"bold": true, "boxed": false, "color": "#262626", "ha": "center", "halo": true, "id": "Area 2", "kind": "brace_label", "position": [383.95, 72.55], "size": 8.0, "text": "Area 2", "type": "Text", "va": "top", "z": 5.0}
+{"bold": false, "boxed": true, "color": "#000000", "ha": "center", "halo": true, "id": "callout:0", "kind": "callout", "position": [280.88, 133.08], "size": 7.6, "text": "TCSC", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": true, "color": "#000000", "ha": "center", "halo": true, "id": "callout:1", "kind": "callout", "position": [285.66, 151.21], "size": 7.6, "text": "P-POD", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "10", "kind": "label", "position": [358.9, 160.44], "size": 8.0, "text": "10", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "6", "kind": "label", "position": [171.92, 160.44], "size": 8.0, "text": "6", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "11", "kind": "label", "position": [388.56, 169.24], "size": 8.0, "text": "11", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "5", "kind": "label", "position": [133.46, 160.44], "size": 8.0, "text": "5", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "7", "kind": "label", "position": [218.06, 171.2], "size": 8.0, "text": "7", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "8", "kind": "label", "position": [264.21, 171.2], "size": 8.0, "text": "8", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "9", "kind": "label", "position": [310.36, 171.2], "size": 8.0, "text": "9", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "1", "kind": "label", "position": [95.01, 160.44], "size": 8.0, "text": "1", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "2", "kind": "label", "position": [181.15, 112.75], "size": 8.0, "text": "2", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "3", "kind": "label", "position": [433.42, 160.44], "size": 8.0, "text": "3", "type": "Text", "va": "center", "z": 5.0}
+{"bold": false, "boxed": false, "color": "#000000", "ha": "center", "halo": true, "id": "4", "kind": "label", "position": [365.73, 112.75], "size": 8.0, "text": "4", "type": "Text", "va": "center", "z": 5.0}
+{"alpha": 1.0, "color": "#444444", "dashes": [1.5, 2.0], "id": "callout:1", "kind": "callout_link", "points": [[297.06, 155.77], [327.05, 156.22]], "type": "Polyline", "width": 0.8, "z": 2.0}
+{"alpha": 1.0, "color": "#444444", "fill": "#444444", "id": "callout:1", "kind": "callout_arrow", "position": [327.05, 156.22], "rotation": 0.87, "size": 7.2, "symbol": "arrow", "type": "SymbolRef", "width": 0.6, "z": 3.5}
 {"alpha": 1.0, "color": "#0072B2", "dashes": null, "id": null, "kind": "legend", "points": [[6.0, 12.38], [22.0, 12.38]], "type": "Polyline", "width": 1.3, "z": 1.0}
 {"alpha": 1.0, "edge": "#1a1a1a", "edge_width": 0.5, "face": "#0072B2", "id": null, "kind": "legend", "position": [14.0, 12.38], "shape": "o", "size": 4.8, "type": "Marker", "z": 3.0}
 {"bold": false, "boxed": false, "color": "#000000", "ha": "left", "halo": false, "id": null, "kind": "legend", "position": [25.0, 12.38], "size": 7.5, "text": "230 kV", "type": "Text", "va": "center", "z": 5.0}
@@ -79,4 +79,4 @@
 {"bold": false, "boxed": false, "color": "#000000", "ha": "left", "halo": false, "id": null, "kind": "legend", "position": [254.0, 12.38], "size": 7.5, "text": "Generator", "type": "Text", "va": "center", "z": 5.0}
 {"alpha": 1.0, "color": "#1a1a1a", "fill": "#ffffff", "id": null, "kind": "legend", "position": [311.5, 12.38], "rotation": 90.0, "size": 11.25, "symbol": "shunt", "type": "SymbolRef", "width": 0.8, "z": 3.5}
 {"bold": false, "boxed": false, "color": "#000000", "ha": "left", "halo": false, "id": null, "kind": "legend", "position": [322.5, 12.38], "size": 7.5, "text": "Shunt", "type": "Text", "va": "center", "z": 5.0}
-{"bold": true, "boxed": false, "color": "#000000", "ha": "center", "halo": false, "id": null, "kind": "title", "position": [257.81, 275.71], "size": 9.0, "text": "Two-area system", "type": "Text", "va": "center", "z": 5.0}
+{"bold": true, "boxed": false, "color": "#000000", "ha": "center", "halo": false, "id": null, "kind": "title", "position": [257.81, 272.3], "size": 9.0, "text": "Two-area system", "type": "Text", "va": "center", "z": 5.0}
