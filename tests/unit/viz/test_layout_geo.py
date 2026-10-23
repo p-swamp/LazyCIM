@@ -66,7 +66,15 @@ def test_an_unknown_projection_is_refused():
 
 
 def test_the_projections_are_listed():
-    assert set(PROJECTIONS) == {"equirectangular", "mercator"}
+    assert set(PROJECTIONS) == {
+        "auto",
+        "equirectangular",
+        "mercator",
+        "lambert",
+        "transverse_mercator",
+        "utm",
+        "native",
+    }
 
 
 # ======================================================

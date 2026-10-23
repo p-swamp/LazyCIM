@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lazycim.viz.layout.projection import Projection
+
 __all__ = ["Layout"]
 
 Point = tuple[float, float]
@@ -62,6 +64,10 @@ class Layout:
         Node id to ``("horizontal" or "vertical", length)``: a node drawn as a
         busbar, its orientation and its length in layout units. Optional; a
         single-line diagram sizes the bars it is not told about.
+    projection : Projection | None
+        For a layout read from geographic positions, the map projection it was
+        drawn with, parameters and all, so what is drawn on the map later goes
+        through the same formula.
 
     Examples
     --------
@@ -73,6 +79,7 @@ class Layout:
     positions: dict[str, Point] = field(default_factory=dict)
     waypoints: dict[str, list[Point]] = field(default_factory=dict)
     bars: dict[str, tuple[str, float]] = field(default_factory=dict)
+    projection: Projection | None = None
 
     def __post_init__(self) -> None:
         self.positions = {key: _point(value) for key, value in self.positions.items()}
@@ -105,6 +112,7 @@ class Layout:
             dict(self.positions),
             {key: list(points) for key, points in self.waypoints.items()},
             dict(self.bars),
+            self.projection,
         )
 
     def restricted(
@@ -117,6 +125,7 @@ class Layout:
             {k: v for k, v in self.positions.items() if k in keep},
             {k: list(v) for k, v in self.waypoints.items() if k in keep_branches},
             {k: v for k, v in self.bars.items() if k in keep},
+            self.projection,
         )
 
     def missing(self, node_ids: Iterable[str]) -> list[str]:
@@ -162,6 +171,8 @@ class Layout:
             },
             "bars": {k: list(self.bars[k]) for k in sorted(self.bars)},
         }
+        if self.projection is not None:
+            document["projection"] = self.projection.to_dict()
         text = json.dumps(document, indent=2, sort_keys=True) + "\n"
         target = Path(path)
         target.write_bytes(text.encode("utf-8"))
@@ -189,4 +200,10 @@ class Layout:
             key: (_SHORT_ORIENTATIONS.get(orientation, orientation), length)
             for key, (orientation, length) in document.get("bars", {}).items()
         }
-        return cls(document["positions"], document.get("waypoints", {}), bars)
+        projection = document.get("projection")
+        return cls(
+            document["positions"],
+            document.get("waypoints", {}),
+            bars,
+            None if projection is None else Projection.from_dict(projection),
+        )

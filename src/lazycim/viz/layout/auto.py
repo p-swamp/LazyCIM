@@ -181,7 +181,7 @@ def complete_layout(
         for key, (x, y) in placed.positions.items():
             positions[key] = (right + (x - left) * unit, y * unit)
 
-    return Layout(positions, waypoints, bars)
+    return Layout(positions, waypoints, bars, layout.projection)
 
 
 # ======================================================

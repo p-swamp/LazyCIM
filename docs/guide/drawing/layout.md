@@ -41,7 +41,7 @@ When a name is not enough, a spec from `lazycim.viz.layout` carries the options:
 | Spec | Options |
 | --- | --- |
 | `layout.radial(root=...)` | the node or container at the centre |
-| `layout.geographic(projection=...)` | `"equirectangular"` (default) or `"mercator"` |
+| `layout.geographic(projection=..., center=, parallels=)` | `"equirectangular"`, `"mercator"`, `"lambert"`, `"transverse_mercator"`, `"utm"` or `"native"`; see below |
 | `layout.diagram(name)` | which diagram, by name or mRID; `layout.diagrams(repo)` lists them |
 
 ```python exec="on" source="above" html="1" session="layout"
@@ -74,6 +74,39 @@ print(on_a_map.to_svg(), schematic.to_svg())
 geographic layout keeps a line's bends as waypoints; a diagram layout turns a
 diagram whose y axis points down the right way up, and takes a busbar's length
 and direction for a single-line diagram's bar.
+
+### Map projections
+
+A geographic layout reads the coordinate system each `Location` states
+(`CoordinateSystem.crsUrn`). Longitude and latitude are projected; positions
+already on a plane, such as UTM metres, are drawn as they are. The projection is
+chosen once, on the layout, and kept in it with every parameter filled in, so
+whatever is drawn on the map later goes through the same formula.
+
+| `projection=` | Keeps | Good for |
+| --- | --- | --- |
+| `"auto"` (default) | equirectangular for degrees, `"native"` for a plane | |
+| `"equirectangular"` | true scale along the centre latitude | a quick map |
+| `"mercator"` | shapes, everywhere | web-map look |
+| `"lambert"` | shapes, and scale between two standard parallels | a country in mid latitudes |
+| `"transverse_mercator"`, `"utm"` | shapes, and scale along a central meridian | a grid that runs north to south |
+| `"native"` | the positions as stated | data already projected |
+
+`center=(lon, lat)` and Lambert's `parallels=(lat1, lat2)` default to the middle
+of the grid and to a sixth of the way into its span of latitude.
+
+```python exec="on" source="above" html="1" session="layout"
+lambert = draw(
+    nordic44,
+    level="substation",
+    layout=layout.geographic(projection="lambert"),
+    attachments=False,
+    style="ieee_1col",
+    title="Nordic44, Lambert conformal conic",
+)
+print(lambert.layout.projection)
+print(lambert.to_svg())
+```
 
 ## Positions of your own
 

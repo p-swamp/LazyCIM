@@ -13,7 +13,6 @@ drawn as they are.
 
 from __future__ import annotations
 
-import math
 import re
 import warnings
 from typing import TYPE_CHECKING
@@ -23,6 +22,7 @@ from lazycim.viz._read import ordered_points, table
 from lazycim.viz.geometry import centroid
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout.core import Layout, Point
+from lazycim.viz.layout.projection import PROJECTIONS, Projection
 from lazycim.viz.layout.stations import spread_shared
 
 if TYPE_CHECKING:
@@ -30,16 +30,14 @@ if TYPE_CHECKING:
 
 __all__ = ["PROJECTIONS", "epsg_code", "geo_layout", "project"]
 
-PROJECTIONS: tuple[str, ...] = ("equirectangular", "mercator")
-
-#: The latitude a Mercator map stops at, as web maps do (degrees).
-_MERCATOR_EDGE = 85.05
-
 
 def project(
     lon: float, lat: float, *, lat0: float, projection: str = "equirectangular"
 ) -> Point:
     """Project a longitude and latitude, in degrees, onto a plane.
+
+    A shortcut for :meth:`Projection.forward
+    <lazycim.viz.layout.projection.Projection.forward>` centred on ``lat0``.
 
     Parameters
     ----------
@@ -49,26 +47,14 @@ def project(
         The latitude the map is centred on. For ``"equirectangular"`` it sets how
         much a degree of longitude shrinks.
     projection : str
-        ``"equirectangular"``: ``x = lon * cos(lat0)``, ``y = lat``, with true
-        distances at ``lat0``. ``"mercator"``: ``x = lon``, ``y`` the Mercator
-        ordinate in degrees, so shapes are kept everywhere and high latitudes
-        are drawn larger; ``lat0`` plays no part, and latitudes beyond
-        ±85.05° are drawn at that edge.
+        One of :data:`PROJECTIONS` other than ``"auto"``.
 
     Returns
     -------
     tuple[float, float]
-        ``(x, y)`` in degrees of the projected plane, ``y`` pointing north.
+        ``(x, y)`` on the projected plane, ``y`` pointing north.
     """
-    if projection == "equirectangular":
-        return (lon * math.cos(math.radians(lat0)), lat)
-    if projection == "mercator":
-        # Its y already stretches by sec(lat), so x must not shrink as well.
-        # The poles are infinitely far; draw them at the usual edge instead.
-        clamped = max(-_MERCATOR_EDGE, min(_MERCATOR_EDGE, lat))
-        y = math.degrees(math.log(math.tan(math.pi / 4 + math.radians(clamped) / 2)))
-        return (lon, y)
-    raise ValueError(f"Unknown projection {projection!r}; use one of {PROJECTIONS}.")
+    return Projection(projection, center=(0.0, lat0)).forward(lon, lat)
 
 
 def epsg_code(urn: object) -> int | None:
@@ -183,7 +169,9 @@ def geo_layout(
     repo: CIMRepository,
     graph: GridGraph,
     *,
-    projection: str = "equirectangular",
+    projection: str = "auto",
+    center: Point | None = None,
+    parallels: Point | None = None,
 ) -> Layout:
     """Place a graph by the coordinates in the model.
 
@@ -199,19 +187,24 @@ def geo_layout(
     graph : GridGraph
         The graph to place.
     projection : str
-        One of :data:`PROJECTIONS`.
+        One of :data:`PROJECTIONS`. ``"auto"`` projects longitude and latitude
+        equirectangular, and draws positions already on a plane as they are.
+    center, parallels : tuple[float, float], optional
+        The projection's centre ``(longitude, latitude)`` and Lambert's
+        standard parallels; taken from the grid when not given.
 
     Returns
     -------
     Layout
+        Its ``projection`` is the one used, with every parameter filled in.
         Nodes whose substation has no coordinates are left out;
         :func:`~lazycim.viz.layout.auto.complete_layout` places them.
 
     Raises
     ------
     ValueError
-        For an unknown projection, or positions in more than one coordinate
-        system.
+        For an unknown projection, positions in more than one coordinate
+        system, or a projection asked of positions already on a plane.
 
     Warns
     -----
@@ -238,18 +231,22 @@ def geo_layout(
         return Layout()
 
     used = [located[s] for s in stations.values()] + [located[b] for b in bent]
+    centres = {n: centroid(located[s][0]) for n, s in stations.items()}
     if _flat(used):
-
-        def place(point: Point) -> Point:
-            return point
+        if projection not in ("auto", "native"):
+            codes = sorted({c for _, c in used if c is not None})
+            system = f"EPSG:{codes[0]}" if codes else "an unstated coordinate system"
+            raise ValueError(
+                f"The positions are in {system}, already on a plane; projecting "
+                f"them with {projection!r} needs pyproj (pip install "
+                "'LazyCIM[geo]'). Use projection='native' to draw them as they are."
+            )
+        chosen = Projection("native")
     else:
-        lats = [centroid(located[s][0])[1] for s in stations.values()]
-        lat0 = (min(lats) + max(lats)) / 2
+        name = "equirectangular" if projection == "auto" else projection
+        chosen = Projection(name, center, parallels).fitted(centres.values())
 
-        def place(point: Point) -> Point:
-            return project(*point, lat0=lat0, projection=projection)
-
-    anchors = {n: place(centroid(located[s][0])) for n, s in stations.items()}
+    anchors = {n: chosen.forward(*c) for n, c in centres.items()}
     positions = spread_shared(graph, anchors)
-    waypoints = {b: [place(p) for p in located[b][0][1:-1]] for b in bent}
-    return Layout(positions, waypoints)
+    waypoints = {b: [chosen.forward(*p) for p in located[b][0][1:-1]] for b in bent}
+    return Layout(positions, waypoints, projection=chosen)

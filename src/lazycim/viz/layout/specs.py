@@ -142,11 +142,13 @@ class _FromModel:
 
 @dataclass(frozen=True)
 class _Geographic(_FromModel):
-    projection: str = "equirectangular"
+    projection: str = "auto"
+    center: tuple[float, float] | None = None
+    parallels: tuple[float, float] | None = None
     label = "geographic"
 
     def __post_init__(self) -> None:
-        from lazycim.viz.layout.geo import PROJECTIONS
+        from lazycim.viz.layout.projection import PROJECTIONS
 
         if self.projection not in PROJECTIONS:
             raise ValueError(
@@ -156,7 +158,13 @@ class _Geographic(_FromModel):
     def read(self, repository: CIMRepository, graph: GridGraph) -> Layout:
         from lazycim.viz.layout.geo import geo_layout
 
-        return geo_layout(repository, graph, projection=self.projection)
+        return geo_layout(
+            repository,
+            graph,
+            projection=self.projection,
+            center=self.center,
+            parallels=self.parallels,
+        )
 
 
 @dataclass(frozen=True)
@@ -170,21 +178,35 @@ class _Diagram(_FromModel):
         return dl_layout(repository, graph, self.name)
 
 
-def geographic(projection: str = "equirectangular") -> LayoutSpec:
+def geographic(
+    projection: str = "auto",
+    *,
+    center: tuple[float, float] | None = None,
+    parallels: tuple[float, float] | None = None,
+) -> LayoutSpec:
     """Place nodes on the coordinates in the model (the GL profile).
 
     Parameters
     ----------
     projection : str
-        ``"equirectangular"`` (true distances at the middle latitude) or
-        ``"mercator"``.
+        One of :data:`~lazycim.viz.layout.projection.PROJECTIONS`:
+        ``"equirectangular"``, ``"mercator"``, ``"lambert"``,
+        ``"transverse_mercator"``, ``"utm"`` or ``"native"``. ``"auto"``, the
+        default, projects longitude and latitude equirectangular and draws
+        positions already on a plane as they are.
+    center : tuple[float, float], optional
+        ``(longitude, latitude)`` to centre the projection on; the middle of the
+        grid by default.
+    parallels : tuple[float, float], optional
+        Lambert's standard parallels; a sixth of the way into the grid's span of
+        latitude by default.
 
     Raises
     ------
     ValueError
         For an unknown projection.
     """
-    return _Geographic(projection)
+    return _Geographic(projection, center, parallels)
 
 
 def diagram(name: str | None = None) -> LayoutSpec:

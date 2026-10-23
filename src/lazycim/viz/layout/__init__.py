@@ -8,8 +8,8 @@ need nothing beyond the core dependencies; the automatic layouts in
 Examples
 --------
 >>> from lazycim.viz import layout
->>> layout.geographic(projection="mercator")
-_Geographic(projection='mercator')
+>>> layout.geographic(projection="lambert").projection
+'lambert'
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>

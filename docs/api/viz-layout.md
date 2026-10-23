@@ -14,6 +14,12 @@ Where things go.
     options:
       show_root_heading: false
 
+## Map projections
+
+::: lazycim.viz.layout.projection
+    options:
+      show_root_heading: false
+
 ## Diagram layout
 
 ::: lazycim.viz.layout.dl
