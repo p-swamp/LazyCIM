@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 __all__ = ["Figure"]
 
 #: Every file extension :meth:`Figure.save` writes.
-FORMATS: tuple[str, ...] = (".pdf", ".png", ".svg")
+FORMATS: tuple[str, ...] = (".pdf", ".png", ".svg", ".tex", ".tikz")
 
 #: Builds the scene from the overlays added so far.
 SceneBuilder = Callable[[tuple[overlays.Overlay, ...]], Scene]
@@ -290,12 +290,14 @@ class Figure:
         Parameters
         ----------
         path : str | Path
-            Where to write: ``.pdf``, ``.svg`` or ``.png``.
+            Where to write: ``.pdf``, ``.svg`` or ``.png`` (matplotlib),
+            ``.tex`` (a standalone LaTeX document) or ``.tikz`` (the bare
+            TikZ picture).
         dpi : int | None
             Resolution of a PNG; the style's ``dpi`` when ``None``. PDF and SVG
             are vector and ignore it.
         transparent : bool
-            Leave the background transparent.
+            Leave the background transparent; PDF, SVG and PNG only.
 
         Returns
         -------
@@ -312,6 +314,16 @@ class Figure:
             raise ValueError(
                 f"Cannot write {extension} files; use one of {', '.join(FORMATS)}."
             )
+        if transparent and extension in (".tex", ".tikz"):
+            raise ValueError(
+                f"A {extension} file cannot be transparent; that is for PDF, SVG "
+                "and PNG."
+            )
+        if extension in (".tex", ".tikz"):
+            text = self.to_tikz(standalone=extension == ".tex")
+            target.write_bytes(text.encode("utf-8"))
+            return target
+
         from lazycim.viz.render.mpl import write_scene
 
         write_scene(self.scene, target, extension[1:], dpi=dpi, transparent=transparent)
@@ -340,6 +352,20 @@ class Figure:
         render_scene(scene, into=window)
         plt.show()
         return self
+
+    def to_tikz(self, *, standalone: bool = False) -> str:
+        r"""The drawing as TikZ, for a LaTeX document.
+
+        Parameters
+        ----------
+        standalone : bool
+            A complete document that compiles on its own. Otherwise the bare
+            ``tikzpicture``, which needs ``\usepackage{tikz}`` and
+            ``\usetikzlibrary{shapes.geometric}``.
+        """
+        from lazycim.viz.render.tikz import scene_to_tikz
+
+        return scene_to_tikz(self.scene, standalone=standalone)
 
     def to_matplotlib(self) -> MplFigure:
         """The drawing as a matplotlib figure, kept until something is added."""
