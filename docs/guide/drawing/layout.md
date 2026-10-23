@@ -91,9 +91,13 @@ whatever is drawn on the map later goes through the same formula.
 | `"lambert"` | shapes, and scale between two standard parallels | a country in mid latitudes |
 | `"transverse_mercator"`, `"utm"` | shapes, and scale along a central meridian | a grid that runs north to south |
 | `"native"` | the positions as stated | data already projected |
+| `"EPSG:3035"`, a `pyproj.CRS` | whatever that system keeps | a national or European grid (needs the `geo` extra) |
 
 `center=(lon, lat)` and Lambert's `parallels=(lat1, lat2)` default to the middle
-of the grid and to a sixth of the way into its span of latitude.
+of the grid and to a sixth of the way into its span of latitude. Positions
+stated in a projected system, such as UTM metres, are drawn as they are by
+default; with the `geo` extra they can be drawn in any other projection, and
+positions in several systems are brought onto one map.
 
 ```python exec="on" source="above" html="1" session="layout"
 lambert = draw(

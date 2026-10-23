@@ -246,7 +246,9 @@ def test_degrees_without_a_crs_raise_no_warning(make_store, recwarn):
     assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
 
 
-def test_positions_in_two_coordinate_systems_are_refused(make_store):
+def test_positions_in_two_coordinate_systems_are_refused_without_pyproj(
+    make_store, no_pyproj
+):
     from rdflib import RDF, Literal, URIRef
 
     from lazycim import CIMRepository

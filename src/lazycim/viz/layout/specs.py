@@ -142,18 +142,16 @@ class _FromModel:
 
 @dataclass(frozen=True)
 class _Geographic(_FromModel):
-    projection: str = "auto"
+    projection: Any = "auto"
     center: tuple[float, float] | None = None
     parallels: tuple[float, float] | None = None
     label = "geographic"
 
     def __post_init__(self) -> None:
-        from lazycim.viz.layout.projection import PROJECTIONS
+        from lazycim.viz.layout.projection import Projection
 
-        if self.projection not in PROJECTIONS:
-            raise ValueError(
-                f"Unknown projection {self.projection!r}; use one of {PROJECTIONS}."
-            )
+        if self.projection != "auto":
+            Projection.of(self.projection)  # refuses what cannot be drawn, at once
 
     def read(self, repository: CIMRepository, graph: GridGraph) -> Layout:
         from lazycim.viz.layout.geo import geo_layout
@@ -179,7 +177,7 @@ class _Diagram(_FromModel):
 
 
 def geographic(
-    projection: str = "auto",
+    projection: Any = "auto",
     *,
     center: tuple[float, float] | None = None,
     parallels: tuple[float, float] | None = None,
@@ -193,7 +191,9 @@ def geographic(
         ``"equirectangular"``, ``"mercator"``, ``"lambert"``,
         ``"transverse_mercator"``, ``"utm"`` or ``"native"``. ``"auto"``, the
         default, projects longitude and latitude equirectangular and draws
-        positions already on a plane as they are.
+        positions already on a plane as they are. With the ``geo`` extra
+        (pyproj), any coordinate system it knows: ``"EPSG:3035"``, a
+        ``pyproj.CRS``.
     center : tuple[float, float], optional
         ``(longitude, latitude)`` to centre the projection on; the middle of the
         grid by default.

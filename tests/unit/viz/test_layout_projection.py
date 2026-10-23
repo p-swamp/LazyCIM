@@ -130,7 +130,9 @@ def test_a_geographic_layout_records_its_projection_with_its_parameters(
     assert placed["S2"] == placed.projection.forward(5.32, 60.39)
 
 
-def test_auto_projects_degrees_equirectangular_and_leaves_a_plane_as_it_is(make_store):
+def test_auto_projects_degrees_equirectangular_and_leaves_a_plane_as_it_is(
+    make_store, no_pyproj
+):
     degrees, graph = _located(make_store)
     metres, _ = _located(make_store, crs="EPSG:25833", planar=True)
 
@@ -138,19 +140,7 @@ def test_auto_projects_degrees_equirectangular_and_leaves_a_plane_as_it_is(make_
     assert geo_layout(metres, graph).projection.name == "native"
 
 
-def test_a_projection_cannot_be_applied_to_metres_without_pyproj(
-    make_store, monkeypatch
-):
-    import builtins
-
-    real_import = builtins.__import__
-
-    def no_pyproj(name, *args, **kwargs):
-        if name.split(".")[0] == "pyproj":
-            raise ImportError("no pyproj here")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", no_pyproj)
+def test_a_projection_cannot_be_applied_to_metres_without_pyproj(make_store, no_pyproj):
     repo, graph = _located(make_store, crs="EPSG:25833", planar=True)
 
     with pytest.raises(ValueError, match=r"geo.*native"):
@@ -201,3 +191,100 @@ def test_the_projection_is_chosen_with_the_layout_spec(make_store):
 def test_an_unknown_projection_is_refused_by_the_spec():
     with pytest.raises(ValueError, match="sinusoidal"):
         layout.geographic(projection="sinusoidal")
+
+
+# ======================================================
+# Any coordinate system pyproj knows (the 'geo' extra)
+# ======================================================
+
+
+def test_a_crs_names_a_projection_of_its_own():
+    pyproj = pytest.importorskip("pyproj")
+
+    projection = Projection.of("EPSG:3035")
+    expected = pyproj.Transformer.from_crs(4326, 3035, always_xy=True).transform(10, 52)
+
+    assert projection.name == "crs" and projection.crs == "EPSG:3035"
+    assert projection.forward(10.0, 52.0) == pytest.approx(expected)
+    assert Projection.of(pyproj.CRS.from_epsg(3035)) == projection
+
+
+def test_a_built_in_name_is_a_projection_too():
+    assert Projection.of("lambert") == Projection("lambert")
+    assert Projection.of(Projection("utm")) == Projection("utm")
+
+
+def test_a_crs_needs_pyproj(no_pyproj):
+    with pytest.raises(ValueError, match=r"LazyCIM\[geo\]"):
+        Projection.of("EPSG:3035")
+
+
+def test_a_layout_is_drawn_in_any_crs(make_store, tmp_path):
+    pytest.importorskip("pyproj")
+    repo, _ = _located(make_store)
+
+    figure = draw(
+        repo, level="substation", layout=layout.geographic(projection="EPSG:3035")
+    )
+
+    assert figure.layout.projection == Projection.of("EPSG:3035")
+    assert figure.layout["S2"] == pytest.approx(
+        Projection.of("EPSG:3035").forward(5.32, 60.39)
+    )
+    again = Layout.load(figure.layout.save(tmp_path / "laea.layout.json"))
+    assert again.projection == figure.layout.projection
+
+
+def test_metres_can_be_drawn_in_another_projection(make_store):
+    pyproj = pytest.importorskip("pyproj")
+    repo, graph = _located(make_store, crs="EPSG:25833", planar=True)
+    lon, lat = pyproj.Transformer.from_crs(25833, 4326, always_xy=True).transform(
+        297_000.0, 6_700_000.0
+    )
+
+    placed = geo_layout(repo, graph, projection="lambert")
+
+    assert placed.projection.name == "lambert"
+    assert placed["S2"] == pytest.approx(placed.projection.forward(lon, lat))
+
+
+def test_metres_drawn_natively_stay_as_stated_and_keep_their_crs(make_store):
+    """So that land, in degrees, can later be drawn in the same metres."""
+    pytest.importorskip("pyproj")
+    repo, graph = _located(make_store, crs="EPSG:25833", planar=True)
+
+    placed = geo_layout(repo, graph)
+
+    assert placed["S2"] == (297_000.0, 6_700_000.0)
+    assert placed.projection == Projection.of("EPSG:25833")
+
+
+def test_positions_in_two_coordinate_systems_are_drawn_in_one(make_store):
+    pyproj = pytest.importorskip("pyproj")
+    from rdflib import RDF, Literal, URIRef
+
+    from lazycim import CIMRepository
+
+    from ...fixtures.graphs import CIM, MINI, mini_grid_graph
+
+    data = mini_grid_graph(locations=True, crs="urn:ogc:def:crs:EPSG::4326")
+    other = URIRef(f"{MINI}CRS-UTM")
+    data.add((other, RDF.type, URIRef(f"{CIM}CoordinateSystem")))
+    data.add((other, URIRef(f"{CIM}CoordinateSystem.crsUrn"), Literal("EPSG:25833")))
+    data.set(
+        (URIRef(f"{MINI}LOC-S3"), URIRef(f"{CIM}Location.CoordinateSystem"), other)
+    )
+    x, y = pyproj.Transformer.from_crs(4326, 25833, always_xy=True).transform(
+        10.40, 63.43
+    )
+    point = URIRef(f"{MINI}PT-S3-1")
+    data.set((point, URIRef(f"{CIM}PositionPoint.xPosition"), Literal(x)))
+    data.set((point, URIRef(f"{CIM}PositionPoint.yPosition"), Literal(y)))
+    repo = CIMRepository(make_store(data))
+    graph = GridGraph.from_repository(repo, level="substation")
+
+    placed = geo_layout(repo, graph, projection="mercator")
+
+    assert placed["S3"] == pytest.approx(
+        placed.projection.forward(10.40, 63.43), abs=1e-6
+    )

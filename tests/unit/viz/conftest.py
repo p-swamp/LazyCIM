@@ -123,3 +123,18 @@ def solved_repository(make_store):
     from ...fixtures.graphs import mini_grid_graph
 
     return CIMRepository(make_store(mini_grid_graph(results=True)))
+
+
+@pytest.fixture
+def no_pyproj(monkeypatch):
+    """Run as if the optional pyproj were not installed."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def without(name, *args, **kwargs):
+        if name.split(".")[0] == "pyproj":
+            raise ImportError("pyproj is not installed (in this test)")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without)

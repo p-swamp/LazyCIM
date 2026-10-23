@@ -50,6 +50,10 @@ viz = [
     "plotly>=5.18",
 ]
 
+# Map projections and coordinate systems beyond the built-in ones, for
+# lazycim.viz's geographic layouts.
+geo = ["pyproj>=3.6"]
+
 # markdown-exec runs the drawing guide's code at build time, so its figures are
 # the ones the code really produces; that needs the viz extra too.
 docs = [
@@ -65,6 +69,7 @@ tests = [
     "requests-mock>=1.12.0",
     "LazyCIM[graphdb]",
     "LazyCIM[viz]",
+    "LazyCIM[geo]",
 ]
 
 # Pinned so CI and local runs report the same mutants. mutmut needs fork(), so
@@ -83,6 +88,7 @@ dev = [
     "LazyCIM[lint]",
     "LazyCIM[docs]",
     "LazyCIM[viz]",
+    "LazyCIM[geo]",
 ]
 
 

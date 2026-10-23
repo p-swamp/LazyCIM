@@ -15,14 +15,20 @@ from __future__ import annotations
 
 import re
 import warnings
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from lazycim.expressions import F
 from lazycim.viz._read import ordered_points, table
 from lazycim.viz.geometry import centroid
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.layout.core import Layout, Point
-from lazycim.viz.layout.projection import PROJECTIONS, Projection
+from lazycim.viz.layout.projection import (
+    _GEO_HINT,
+    PROJECTIONS,
+    Projection,
+    transformer,
+)
 from lazycim.viz.layout.stations import spread_shared
 
 if TYPE_CHECKING:
@@ -135,41 +141,67 @@ def _points_by_resource(
     return by_resource
 
 
-def _flat(used: list[tuple[list[Point], int | None]]) -> bool:
-    """Whether the positions drawn are on a plane already, rather than degrees.
+def _has_pyproj() -> bool:
+    try:
+        import pyproj  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _in_lonlat(
+    located: dict[str, tuple[list[Point], int | None]], used: list[str]
+) -> tuple[dict[str, list[Point]], int | None]:
+    """The positions of ``used``, in longitude and latitude where they are.
+
+    Returns the points by resource, and what they are in: ``None`` for
+    degrees, the EPSG code of the plane they are on, or ``0`` for a plane in
+    no stated system.
 
     Raises
     ------
     ValueError
-        When they are in more than one coordinate system.
+        For positions in more than one coordinate system without pyproj.
     """
-    codes = sorted({code for _, code in used if code is not None})
+    codes = sorted({located[r][1] for r in used if located[r][1] is not None})
     if len(codes) > 1:
-        named = " and ".join(f"EPSG:{code}" for code in codes)
-        raise ValueError(
-            f"The positions are in several coordinate systems ({named}); a map "
-            "is drawn from one."
-        )
+        if not _has_pyproj():
+            named = " and ".join(f"EPSG:{code}" for code in codes)
+            raise ValueError(
+                f"The positions are in several coordinate systems ({named}); "
+                f"drawing them on one map needs pyproj ({_GEO_HINT})."
+            )
+        points: dict[str, list[Point]] = {}
+        for r in used:
+            found, code = located[r]
+            if code is not None and not _in_degrees(code):
+                convert = transformer(f"EPSG:{code}", "EPSG:4326")
+                found = [convert(*p) for p in found]
+            points[r] = found
+        return points, None
+
+    points = {r: located[r][0] for r in used}
     if codes:
-        return not _in_degrees(codes[0])
+        return points, (None if _in_degrees(codes[0]) else codes[0])
     degrees = all(
-        abs(x) <= 180 and abs(y) <= 90 for points, _ in used for x, y in points
+        abs(x) <= 180 and abs(y) <= 90 for found in points.values() for x, y in found
     )
-    if not degrees:
-        warnings.warn(
-            "The positions state no coordinate system and are not longitude and "
-            "latitude; they are drawn as a plane, as they are.",
-            UserWarning,
-            stacklevel=3,
-        )
-    return not degrees
+    if degrees:
+        return points, None
+    warnings.warn(
+        "The positions state no coordinate system and are not longitude and "
+        "latitude; they are drawn as a plane, as they are.",
+        UserWarning,
+        stacklevel=3,
+    )
+    return points, 0
 
 
 def geo_layout(
     repo: CIMRepository,
     graph: GridGraph,
     *,
-    projection: str = "auto",
+    projection: Any = "auto",
     center: Point | None = None,
     parallels: Point | None = None,
 ) -> Layout:
@@ -186,8 +218,9 @@ def geo_layout(
         The model the graph was extracted from.
     graph : GridGraph
         The graph to place.
-    projection : str
-        One of :data:`PROJECTIONS`. ``"auto"`` projects longitude and latitude
+    projection : str | Projection | pyproj.CRS
+        One of :data:`PROJECTIONS`, or with pyproj any coordinate system it
+        knows (``"EPSG:3035"``). ``"auto"`` projects longitude and latitude
         equirectangular, and draws positions already on a plane as they are.
     center, parallels : tuple[float, float], optional
         The projection's centre ``(longitude, latitude)`` and Lambert's
@@ -197,14 +230,16 @@ def geo_layout(
     -------
     Layout
         Its ``projection`` is the one used, with every parameter filled in.
-        Nodes whose substation has no coordinates are left out;
+        For positions drawn as they are on a plane, that is the plane's
+        coordinate system when pyproj is installed, else ``"native"``. Nodes
+        whose substation has no coordinates are left out;
         :func:`~lazycim.viz.layout.auto.complete_layout` places them.
 
     Raises
     ------
     ValueError
-        For an unknown projection, positions in more than one coordinate
-        system, or a projection asked of positions already on a plane.
+        For an unknown projection; or, without pyproj, positions in several
+        coordinate systems or a projection asked of positions on a plane.
 
     Warns
     -----
@@ -212,10 +247,7 @@ def geo_layout(
         When the model states no coordinate system and the positions are not
         longitude and latitude; they are then drawn as a plane.
     """
-    if projection not in PROJECTIONS:
-        raise ValueError(
-            f"Unknown projection {projection!r}; use one of {PROJECTIONS}."
-        )
+    wanted = None if projection == "auto" else Projection.of(projection)
 
     located = _points_by_resource(repo)
 
@@ -230,23 +262,36 @@ def geo_layout(
     if not stations:
         return Layout()
 
-    used = [located[s] for s in stations.values()] + [located[b] for b in bent]
-    centres = {n: centroid(located[s][0]) for n, s in stations.items()}
-    if _flat(used):
-        if projection not in ("auto", "native"):
-            codes = sorted({c for _, c in used if c is not None})
-            system = f"EPSG:{codes[0]}" if codes else "an unstated coordinate system"
-            raise ValueError(
-                f"The positions are in {system}, already on a plane; projecting "
-                f"them with {projection!r} needs pyproj (pip install "
-                "'LazyCIM[geo]'). Use projection='native' to draw them as they are."
-            )
-        chosen = Projection("native")
-    else:
-        name = "equirectangular" if projection == "auto" else projection
-        chosen = Projection(name, center, parallels).fitted(centres.values())
+    points, plane = _in_lonlat(located, [*stations.values(), *bent])
+    if plane is not None and (wanted is None or wanted.name == "native"):
+        # Already on a plane: drawn as stated, with the plane kept for later.
+        named = bool(plane) and _has_pyproj()
+        chosen = Projection.of(f"EPSG:{plane}") if named else Projection("native")
 
-    anchors = {n: chosen.forward(*c) for n, c in centres.items()}
+        def place(point: Point) -> Point:
+            return point
+    else:
+        if plane is not None:
+            if not plane or not _has_pyproj():
+                system = f"EPSG:{plane}" if plane else "an unstated coordinate system"
+                raise ValueError(
+                    f"The positions are in {system}, already on a plane; projecting "
+                    f"them needs pyproj ({_GEO_HINT}) and a stated system. Use "
+                    "projection='native' to draw them as they are."
+                )
+            convert = transformer(f"EPSG:{plane}", "EPSG:4326")
+            points = {r: [convert(*p) for p in found] for r, found in points.items()}
+        base = wanted or Projection("equirectangular")
+        chosen = replace(
+            base,
+            center=center or base.center,
+            parallels=parallels or base.parallels,
+        ).fitted(centroid(points[s]) for s in stations.values())
+
+        def place(point: Point) -> Point:
+            return chosen.forward(*point)
+
+    anchors = {n: place(centroid(points[s])) for n, s in stations.items()}
     positions = spread_shared(graph, anchors)
-    waypoints = {b: [chosen.forward(*p) for p in located[b][0][1:-1]] for b in bent}
+    waypoints = {b: [place(p) for p in points[b][1:-1]] for b in bent}
     return Layout(positions, waypoints, projection=chosen)

@@ -27,6 +27,7 @@ Extras exist for the backends and tooling that need more than the core.
 | `oxigraph` | `pip install 'LazyCIM[oxigraph]'` | [`OxigraphBackend`](../guide/backends.md#oxigraph), an embedded Oxigraph store, and `OxigraphServerBackend`, a client for an Oxigraph server. Pulls in `pyoxigraph` and `requests`. |
 | `tops` | `pip install 'LazyCIM[tops]'` | The [TOPS](https://github.com/hallvar-h/TOPS) simulator, which `lazycim.sim` exports to and the TOPS notebooks run. |
 | `viz` | `pip install 'LazyCIM[viz]'` | [Drawing](../guide/drawing/index.md): topology graphs, maps and single-line diagrams as PDF, SVG, PNG, TikZ or HTML. Pulls in networkx, matplotlib and plotly, all pure Python. |
+| `geo` | `pip install 'LazyCIM[geo]'` | Map projections and coordinate systems beyond the built-in ones for drawings on a map, such as `"EPSG:3035"`, and positions in a projected system drawn in another. Pulls in pyproj. |
 | `validation` | `pip install 'LazyCIM[validation]'` | SHACL validation through KGVerifyPy. |
 | `docs` | `pip install 'LazyCIM[docs]'` | Builds this site. |
 

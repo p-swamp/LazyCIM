@@ -16,6 +16,9 @@ on a sphere, which is all a schematic map of a grid needs:
   that runs north to south. ``"utm"`` is the same, on the central meridian of
   the UTM zone the grid's centre falls in.
 * ``"native"``: the positions as the model states them, unprojected.
+
+With the optional ``geo`` extra (pyproj), any coordinate system pyproj knows is a
+projection too: ``Projection.of("EPSG:3035")``.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -24,8 +27,9 @@ on a sphere, which is all a schematic map of a grid needs:
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from functools import cache
 from typing import Any
 
 __all__ = ["PROJECTIONS", "Projection"]
@@ -52,6 +56,38 @@ _MERCATOR_EDGE = 85.05
 _PARALLEL_INSET = 1 / 6
 
 
+#: What to install for coordinate systems beyond the built-ins.
+_GEO_HINT = "pip install 'LazyCIM[geo]'"
+
+
+@cache
+def transformer(source: str, target: str) -> Callable[[float, float], Point]:
+    """``(x, y)`` in one coordinate system to ``(x, y)`` in another, by pyproj.
+
+    Coordinates are taken and given as ``(x, y)``: longitude first for
+    geographic systems, whatever order their definition states.
+
+    Raises
+    ------
+    ValueError
+        When pyproj is not installed, or does not know a system.
+    """
+    try:
+        from pyproj import Transformer
+        from pyproj.exceptions import CRSError
+    except ImportError:
+        raise ValueError(
+            f"Converting {source} to {target} needs pyproj ({_GEO_HINT})."
+        ) from None
+    try:
+        convert = Transformer.from_crs(source, target, always_xy=True).transform
+    except CRSError as error:
+        raise ValueError(
+            f"pyproj cannot convert {source} to {target}: {error}"
+        ) from None
+    return lambda x, y: tuple(convert(x, y))  # type: ignore[return-value]
+
+
 def _isometric(lat: float) -> float:
     """``tan(π/4 + φ/2)`` for a latitude in degrees, kept off the poles."""
     clamped = max(-_MERCATOR_EDGE, min(_MERCATOR_EDGE, lat))
@@ -71,6 +107,9 @@ class Projection:
         until :meth:`fitted` takes it from the data.
     parallels : tuple[float, float] | None
         Lambert's two standard parallels, in degrees.
+    crs : str | None
+        For ``name="crs"``: the coordinate system to draw in, as pyproj names it
+        (``"EPSG:3035"``). Make one with :meth:`of`.
 
     Examples
     --------
@@ -81,11 +120,54 @@ class Projection:
     name: str
     center: Point | None = None
     parallels: Point | None = None
+    crs: str | None = None
 
     def __post_init__(self) -> None:
+        if self.name == "crs":
+            if not self.crs:
+                raise ValueError("A 'crs' projection names its coordinate system.")
+            return
         if self.name not in PROJECTIONS or self.name == "auto":
             choices = [p for p in PROJECTIONS if p != "auto"]
-            raise ValueError(f"Unknown projection {self.name!r}; use one of {choices}.")
+            raise ValueError(
+                f"Unknown projection {self.name!r}; use one of {choices}, or a "
+                f"coordinate system such as 'EPSG:3035' ({_GEO_HINT})."
+            )
+
+    @classmethod
+    def of(cls, value: Any) -> Projection:
+        """A projection from a built-in name, a coordinate system, or a projection.
+
+        A coordinate system is anything pyproj reads: ``"EPSG:3035"``, a WKT or
+        PROJ string, a ``pyproj.CRS``.
+
+        Raises
+        ------
+        ValueError
+            For a name that is neither, or a coordinate system without pyproj.
+        """
+        if isinstance(value, Projection):
+            return value
+        if isinstance(value, str) and value in PROJECTIONS:
+            return cls(value)
+        try:
+            from pyproj import CRS
+            from pyproj.exceptions import CRSError
+        except ImportError:
+            raise ValueError(
+                f"Unknown projection {value!r}. Built in are "
+                f"{[p for p in PROJECTIONS if p != 'auto']}; a coordinate system "
+                f"needs pyproj ({_GEO_HINT})."
+            ) from None
+        try:
+            crs = CRS.from_user_input(value)
+        except CRSError:
+            raise ValueError(
+                f"Unknown projection {value!r}; use one of "
+                f"{[p for p in PROJECTIONS if p != 'auto']}, or a coordinate system "
+                "pyproj knows."
+            ) from None
+        return cls("crs", crs=crs.to_string())
 
     # ------------------------------------------------------
     # Fitting to the data
@@ -98,7 +180,7 @@ class Projection:
         sixth of the way in from each end of their span of latitude.
         """
         points = list(points)
-        if not points or self.name == "native":
+        if not points or self.name in ("native", "crs"):
             return self
         lons = [lon for lon, _ in points]
         lats = [lat for _, lat in points]
@@ -126,6 +208,8 @@ class Projection:
         """
         if self.name == "native":
             return (lon, lat)
+        if self.name == "crs":
+            return transformer("EPSG:4326", str(self.crs))(lon, lat)
         lon0, lat0 = self.center or (0.0, 0.0)
         if self.name == "equirectangular":
             return (lon * math.cos(math.radians(lat0)), lat)
@@ -178,6 +262,8 @@ class Projection:
             found["center"] = list(self.center)
         if self.parallels is not None:
             found["parallels"] = list(self.parallels)
+        if self.crs is not None:
+            found["crs"] = self.crs
         return found
 
     @classmethod
@@ -188,4 +274,5 @@ class Projection:
             data["name"],
             None if center is None else (float(center[0]), float(center[1])),
             None if parallels is None else (float(parallels[0]), float(parallels[1])),
+            data.get("crs"),
         )
