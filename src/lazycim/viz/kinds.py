@@ -25,7 +25,10 @@ from typing import Any
 
 from lazycim.viz.scene import Scene
 
-__all__ = ["DrawingKind", "get_kind", "kinds", "register_kind"]
+__all__ = ["DrawingKind", "get_kind", "kinds", "register_kind", "unregister_kind"]
+
+#: The kinds LazyCIM registers itself; they cannot be unregistered.
+_BUILT_IN = frozenset({"topology", "sld"})
 
 #: Builds a scene: ``build(graph, layout, *, style, overlays, labels, overlap,
 #: title, legend, attachments)``.
@@ -72,13 +75,29 @@ class DrawingKind:
 _KINDS: dict[str, DrawingKind] = {}
 
 
-def register_kind(name: str, **defaults: Any) -> Callable[[Builder], Builder]:
+def _same_function(a: Builder, b: Builder) -> bool:
+    """Whether two builders are one definition, run again (as a notebook cell is)."""
+    return (getattr(a, "__module__", None), getattr(a, "__qualname__", None)) == (
+        getattr(b, "__module__", None),
+        getattr(b, "__qualname__", None),
+    )
+
+
+def register_kind(
+    name: str, *, replace: bool = False, **defaults: Any
+) -> Callable[[Builder], Builder]:
     """Register a function that builds a scene as a kind of drawing.
+
+    Registering the same function again, as running a notebook cell twice
+    does, replaces the earlier registration.
 
     Parameters
     ----------
     name : str
         What ``kind=`` will call it.
+    replace : bool
+        Put this function in place of a different one already registered under
+        the name.
     **defaults
         Any of the :class:`DrawingKind` attributes other than ``name`` and
         ``build``.
@@ -86,26 +105,52 @@ def register_kind(name: str, **defaults: Any) -> Callable[[Builder], Builder]:
     Raises
     ------
     ValueError
-        When the name is taken.
+        When another function is registered under the name and ``replace`` is
+        not set, or the name is a built-in kind.
 
     Examples
     --------
-    >>> from lazycim.viz import register_kind
+    >>> from lazycim.viz import register_kind, unregister_kind
     >>> from lazycim.viz.topology import build_topology_scene
     >>> @register_kind("bare", labels="none")
     ... def build_bare(graph, layout, **options):
     ...     return build_topology_scene(graph, layout, **{**options, "legend": False})
-    >>> from lazycim.viz.kinds import _KINDS
-    >>> del _KINDS["bare"]
+    >>> unregister_kind("bare")
     """
 
     def register(build: Builder) -> Builder:
-        if name in _KINDS:
-            raise ValueError(f"A kind of drawing named {name!r} is already registered.")
+        current = _KINDS.get(name)
+        if current is not None and not _same_function(current.build, build):
+            if name in _BUILT_IN:
+                raise ValueError(
+                    f"{name!r} is a kind built in to LazyCIM; pick another name."
+                )
+            if not replace:
+                raise ValueError(
+                    f"A kind of drawing named {name!r} is already registered; pass "
+                    "replace=True to put this one in its place."
+                )
         _KINDS[name] = DrawingKind(name, build, **defaults)
         return build
 
     return register
+
+
+def unregister_kind(name: str) -> None:
+    """Remove a kind of drawing registered with :func:`register_kind`.
+
+    Raises
+    ------
+    ValueError
+        For a built-in kind, or a name nothing is registered under; the message
+        lists the kinds.
+    """
+    _load_builtins()
+    if name in _BUILT_IN:
+        raise ValueError(f"{name!r} is built in to LazyCIM and cannot be removed.")
+    if name not in _KINDS:
+        raise ValueError(f"No kind of drawing is named {name!r}; there are {kinds()}.")
+    del _KINDS[name]
 
 
 def get_kind(name: str) -> DrawingKind:

@@ -48,6 +48,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "layout": ("lazycim.viz.layout", None),
     "register_kind": ("lazycim.viz.kinds", None),
     "select": ("lazycim.viz.select", None),
+    "unregister_kind": ("lazycim.viz.kinds", None),
 }
 
 #: The names above that are submodules, exported as themselves.
@@ -69,6 +70,7 @@ __all__ = [
     "layout",
     "register_kind",
     "select",
+    "unregister_kind",
 ]
 
 

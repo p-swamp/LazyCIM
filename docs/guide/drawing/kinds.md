@@ -42,8 +42,13 @@ the short way to one.
 | `switches` | draw switches by default; `False` means never |
 | `check` | a function that raises for options the kind cannot draw, called by `draw` at once |
 
-```python exec="on" session="kinds"
-from lazycim.viz.kinds import _KINDS
+Running the cell that registers a kind again, after an edit, replaces it. A
+different function under a name already taken is refused unless you pass
+`replace=True`, and `unregister_kind` takes a kind away again:
 
-del _KINDS["sketch"]  # leave the registry as the other pages expect
+```python exec="on" source="above" session="kinds"
+from lazycim.viz import unregister_kind
+
+unregister_kind("sketch")
+assert "sketch" not in kinds()
 ```

@@ -51,6 +51,7 @@ def test_the_public_surface_is_what_a_drawing_needs():
         "layout",
         "register_kind",
         "select",
+        "unregister_kind",
     ]
 
 

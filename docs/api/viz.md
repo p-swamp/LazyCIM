@@ -63,6 +63,7 @@ A `Figure`'s methods change it in place and return it:
       show_root_heading: false
       members:
         - register_kind
+        - unregister_kind
         - kinds
         - DrawingKind
 

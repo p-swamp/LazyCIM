@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from lazycim import F, L
-from lazycim.viz import draw, draw_sld, draw_topology, register_kind
+from lazycim.viz import draw, draw_sld, draw_topology, register_kind, unregister_kind
 from lazycim.viz.kinds import DrawingKind, get_kind, kinds
 from lazycim.viz.scene import Scene
 
@@ -37,8 +37,6 @@ def test_each_kind_carries_its_own_defaults():
 @pytest.fixture
 def scratch_kind():
     """Register a throwaway kind and remove it afterwards."""
-    from lazycim.viz import kinds as module
-
     calls: list[dict] = []
 
     @register_kind("scratch", labels="none")
@@ -47,7 +45,7 @@ def scratch_kind():
         return Scene(10.0, 10.0, options["style"])
 
     yield calls
-    del module._KINDS["scratch"]
+    unregister_kind("scratch")
 
 
 def test_a_registered_kind_is_drawn_by_draw(small_grid, scratch_kind):
@@ -68,6 +66,55 @@ def test_a_registered_kind_is_a_plain_drawing_kind(scratch_kind):
 def test_a_kind_cannot_be_registered_twice(scratch_kind):
     with pytest.raises(ValueError, match="scratch"):
         register_kind("scratch")(lambda graph, layout, **options: None)
+
+
+def _sketch_cell():
+    """What running a notebook cell gives each time: a new function, one name."""
+
+    def build_sketch(graph, layout, **options):
+        return Scene(20.0, 20.0, options["style"])
+
+    return build_sketch
+
+
+def test_running_the_cell_that_registers_a_kind_again_is_fine(small_grid):
+    first, again = _sketch_cell(), _sketch_cell()
+    try:
+        register_kind("sketch", labels="none")(first)
+        register_kind("sketch", labels="nodes")(again)
+
+        assert get_kind("sketch").build is again
+        assert get_kind("sketch").labels == "nodes"
+    finally:
+        unregister_kind("sketch")
+
+
+def test_replace_puts_another_builder_under_a_taken_name(scratch_kind):
+    def other(graph, layout, **options):
+        return Scene(30.0, 30.0, options["style"])
+
+    register_kind("scratch", replace=True)(other)
+
+    assert get_kind("scratch").build is other
+
+
+def test_a_kind_can_be_unregistered():
+    register_kind("brief")(_sketch_cell())
+
+    unregister_kind("brief")
+
+    assert "brief" not in kinds()
+
+
+def test_unregistering_an_unknown_kind_names_the_known_ones():
+    with pytest.raises(ValueError, match="topology"):
+        unregister_kind("nothing")
+
+
+@pytest.mark.parametrize("name", ["topology", "sld"])
+def test_the_built_in_kinds_stay(name):
+    with pytest.raises(ValueError, match="built in"):
+        unregister_kind(name)
 
 
 # ======================================================
@@ -136,12 +183,11 @@ def test_the_query_shortcut_names_the_known_kinds(mini_repository):
 @pytest.fixture
 def switching_kind():
     """A kind that draws switches unless told not to."""
-    from lazycim.viz import kinds as module
     from lazycim.viz.topology import build_topology_scene
 
     register_kind("switching", switches=True)(build_topology_scene)
     yield
-    del module._KINDS["switching"]
+    unregister_kind("switching")
 
 
 def test_a_kind_decides_whether_switches_are_drawn_by_default(
