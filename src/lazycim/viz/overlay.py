@@ -202,6 +202,31 @@ def _pairs(data: Any) -> Iterable[tuple[Any, Any]]:
     return data
 
 
+def _numbers(data: Any, what: str) -> dict[str, float]:
+    """A finite number per id, from mRIDs or objects and anything ``float`` reads.
+
+    Missing values (``None``, NaN, and text that reads as NaN) and infinite ones
+    are skipped: neither has a place on a colour scale or an arrow.
+    """
+    cleaned: dict[str, float] = {}
+    for key, value in _pairs(data):
+        if value is None:
+            continue
+        try:
+            if isinstance(value, bool):
+                raise TypeError
+            number = float(value)
+        except (TypeError, ValueError):
+            raise TypeError(
+                f"{what} for {key!r} must be a number, got {value!r}."
+            ) from None
+        if not math.isfinite(number):
+            continue
+        (identifier,) = _identifiers([key])
+        cleaned[identifier] = number
+    return cleaned
+
+
 def values(
     data: Any,
     *,
@@ -217,7 +242,8 @@ def values(
     ----------
     data : Mapping | pandas.Series | Iterable[tuple[object, float]]
         Values keyed by mRID, or pairs of ``(object, value)`` -- repository
-        objects cannot be dict keys. Missing (``None``, NaN) values are skipped.
+        objects cannot be dict keys. Missing (``None``, NaN) and infinite
+        values are skipped.
     label : str
         Names the quantity on the colour bar.
     cmap : str
@@ -244,22 +270,7 @@ def values(
     if vmin is not None and vmax is not None and vmin > vmax:
         raise ValueError(f"vmin ({vmin}) must not exceed vmax ({vmax}).")
 
-    cleaned: dict[str, float] = {}
-    for key, value in _pairs(data):
-        if value is None or (isinstance(value, float) and math.isnan(value)):
-            continue
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            try:
-                value = float(value)
-            except (TypeError, ValueError):
-                raise TypeError(
-                    f"Value for {key!r} must be a number, got {value!r}."
-                ) from None
-        if math.isnan(value):
-            continue
-        (identifier,) = _identifiers([key])
-        cleaned[identifier] = float(value)
-
+    cleaned = _numbers(data, "Value")
     if not cleaned:
         raise ValueError("The overlay has no values.")
     return ValueOverlay(cleaned, label, cmap, vmin, vmax, target)
@@ -288,18 +299,15 @@ def region(
 def flows(data: Any) -> FlowArrows:
     """Arrows along branches from a signed number each, keyed by mRID or object.
 
+    Missing (``None``, NaN) and infinite flows get no arrow, as values are
+    skipped by :func:`values`.
+
     Raises
     ------
     TypeError
         For a value that is not a number.
     """
-    found: dict[str, float] = {}
-    for key, value in _pairs(data):
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise TypeError(f"Flow for {key!r} must be a number, got {value!r}.")
-        (identifier,) = _identifiers([key])
-        found[identifier] = float(value)
-    return FlowArrows(found)
+    return FlowArrows(_numbers(data, "Flow"))
 
 
 def mark(obj: Any, kind: str) -> Mark:

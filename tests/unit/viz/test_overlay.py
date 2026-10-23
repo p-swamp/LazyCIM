@@ -235,6 +235,35 @@ def test_a_flow_must_be_a_number():
         overlay.flows({"AB": "lots"})
 
 
+def test_infinite_values_are_dropped_like_missing_ones():
+    """An infinite value would stretch the colour scale to infinity."""
+    data = {"A": 1.0, "B": math.inf, "C": -math.inf, "D": 3.0}
+
+    assert overlay.values(data).data == {"A": 1.0, "D": 3.0}
+
+
+def test_missing_and_infinite_flows_get_no_arrow():
+    data = {"AB": 5.0, "BC": math.nan, "CD": None, "DE": math.inf, "EF": "nan"}
+
+    assert overlay.flows(data).flows == {"AB": 5.0}
+
+
+def test_flows_take_any_number_values_take():
+    np = pytest.importorskip("numpy")
+    from decimal import Decimal
+
+    data = {"AB": np.float32(2.5), "BC": Decimal("-1.5"), "CD": np.int64(3)}
+
+    assert overlay.flows(data).flows == {"AB": 2.5, "BC": -1.5, "CD": 3.0}
+    assert overlay.values(data).data == {"AB": 2.5, "BC": -1.5, "CD": 3.0}
+
+
+@pytest.mark.parametrize("build", [overlay.values, overlay.flows])
+def test_a_truth_value_is_not_a_number(build):
+    with pytest.raises(TypeError, match="number"):
+        build({"AB": True})
+
+
 def test_a_callout_needs_text():
     with pytest.raises(ValueError, match="text"):
         overlay.callout("", near="A")

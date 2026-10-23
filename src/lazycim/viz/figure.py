@@ -151,7 +151,7 @@ class Figure:
             ``"angle"`` (degrees) at each node, from ``SvVoltage``, or
             ``"loading"``, each branch's current over its lowest current limit.
             Or values of your own, keyed by mRID, or pairs of ``(object,
-            value)``. Missing values (``None``, NaN) are skipped.
+            value)``. Missing (``None``, NaN) and infinite values are skipped.
         label : str, optional
             Names the quantity on the colour bar.
         cmap : str, optional
