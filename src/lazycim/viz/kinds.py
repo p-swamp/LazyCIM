@@ -2,7 +2,7 @@
 
 A kind is a function that turns a graph and its layout into a
 :class:`~lazycim.viz.scene.Scene`, registered under a name with the defaults
-that suit it. ``"topology"`` comes built in; register another with
+that suit it. ``"topology"`` and ``"sld"`` come built in; register another with
 :func:`register_kind` and it is drawn like them, by :func:`lazycim.viz.draw`,
 :meth:`CIMQuery.draw <lazycim.query.CIMQuery.draw>` and every
 :class:`~lazycim.viz.figure.Figure` method.
@@ -11,7 +11,7 @@ Examples
 --------
 >>> from lazycim.viz.kinds import kinds
 >>> kinds()
-['topology']
+['sld', 'topology']
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -133,4 +133,5 @@ def kinds() -> list[str]:
 
 def _load_builtins() -> None:
     """Import the modules that register the built-in kinds."""
+    import lazycim.viz.sld.builder
     import lazycim.viz.topology  # noqa: F401
