@@ -21,6 +21,7 @@ Built on top of RDF knowledge graphs, LazyCIM provides a modern, ontology-driven
 - 🧩 [Named graphs](https://p-swamp.github.io/LazyCIM/guide/named-graphs/): read and write a store that keeps data in several graphs (`graphs=` layouts)
 - 🏷️ [Namespaces and aliases](https://p-swamp.github.io/LazyCIM/guide/namespaces/): models that mix CIM and extension namespaces, and data stated under a different IRI than its ontology
 - ⚙️ [Simulator export](https://p-swamp.github.io/LazyCIM/guide/simulation/): `lazycim.sim` exports a model to [TOPS](https://github.com/hallvar-h/TOPS) and refreshes it from live data
+- 🗺️ [Drawing](https://p-swamp.github.io/LazyCIM/guide/drawing/): topology graphs, maps and single-line diagrams for papers, with results and notes on top (`pip install 'LazyCIM[viz]'`); see the [Nordic44](https://github.com/p-swamp/LazyCIM/blob/main/examples/Drawing%20Nordic44.ipynb) and [Svedala](https://github.com/p-swamp/LazyCIM/blob/main/examples/Drawing%20Svedala.ipynb) notebooks
 
 ## Install
 
