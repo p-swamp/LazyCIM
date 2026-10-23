@@ -10,6 +10,7 @@ from lazycim.viz.geometry import (
     along,
     box,
     centroid,
+    clip_polygon,
     hull,
     hull_around,
     overlaps,
@@ -141,3 +142,40 @@ def test_the_hull_of_a_triangle_is_all_three_corners():
 
 def test_the_hull_of_one_point_twice_is_that_point():
     assert hull([(1, 1), (1, 1)]) == [(1, 1)]
+
+
+# ======================================================
+# Clipping a polygon to a box
+# ======================================================
+
+FRAME = (0.0, 0.0, 10.0, 10.0)
+
+
+def test_a_polygon_inside_the_box_is_kept_as_it_is():
+    square_inside = [(2.0, 2.0), (4.0, 2.0), (4.0, 4.0), (2.0, 4.0)]
+
+    assert clip_polygon(square_inside, FRAME) == square_inside
+
+
+def test_a_polygon_across_the_edge_is_cut_along_it():
+    across = [(5.0, 5.0), (15.0, 5.0), (15.0, 8.0), (5.0, 8.0)]
+
+    clipped = clip_polygon(across, FRAME)
+
+    assert max(x for x, _ in clipped) == 10.0
+    assert sorted(set(clipped)) == [(5.0, 5.0), (5.0, 8.0), (10.0, 5.0), (10.0, 8.0)]
+
+
+def test_a_polygon_outside_the_box_is_gone():
+    assert clip_polygon([(20.0, 20.0), (30.0, 20.0), (25.0, 30.0)], FRAME) == []
+
+
+def test_a_polygon_round_the_box_becomes_the_box():
+    around = [(-5.0, -5.0), (15.0, -5.0), (15.0, 15.0), (-5.0, 15.0)]
+
+    assert sorted(set(clip_polygon(around, FRAME))) == [
+        (0.0, 0.0),
+        (0.0, 10.0),
+        (10.0, 0.0),
+        (10.0, 10.0),
+    ]

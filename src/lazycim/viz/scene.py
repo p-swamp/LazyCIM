@@ -125,7 +125,8 @@ class Text:
 
 @dataclass(frozen=True)
 class Region:
-    """A filled, dash-edged outline around a group."""
+    """A filled polygon: round a group, dash-edged; or, with ``outline=False``,
+    only filled, as land on a map is."""
 
     points: tuple[Point, ...]
     color: str
@@ -133,6 +134,7 @@ class Region:
     z: float = 0.2
     id: str | None = None
     kind: str = "region"
+    outline: bool = True
 
 
 @dataclass(frozen=True)

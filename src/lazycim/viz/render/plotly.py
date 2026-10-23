@@ -216,11 +216,15 @@ def _region(traces: _Traces, region: Region) -> None:
             mode="lines",
             fill="toself",
             fillcolor=_with_alpha(region.color, region.alpha),
-            line={
-                "color": region.color,
-                "width": _px(REGION_EDGE_WIDTH),
-                "dash": _dash(REGION_DASHES),
-            },
+            line=(
+                {
+                    "color": region.color,
+                    "width": _px(REGION_EDGE_WIDTH),
+                    "dash": _dash(REGION_DASHES),
+                }
+                if region.outline
+                else {"width": 0}
+            ),
             hoverinfo="skip",
             name="regions",
         ),

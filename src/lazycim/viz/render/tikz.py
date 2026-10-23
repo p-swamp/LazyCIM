@@ -175,6 +175,13 @@ class _Writer:
 
     def region(self, region: Region) -> None:
         color = self.color(region.color)
+        path = " -- ".join(_point(p) for p in region.points)
+        if not region.outline:
+            opacity = (
+                "" if region.alpha == 1.0 else f", fill opacity={_n(region.alpha)}"
+            )
+            self.emit(f"\\fill[fill={color}{opacity}] {path} -- cycle;")
+            return
         on, off = REGION_DASHES
         options = [
             f"fill={color}",

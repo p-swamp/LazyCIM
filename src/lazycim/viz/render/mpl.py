@@ -261,6 +261,8 @@ def _region(axes: Any, region: Region, z: float) -> None:
             zorder=z,
         )
     )
+    if not region.outline:
+        return
     axes.add_patch(
         Polygon(
             list(region.points),

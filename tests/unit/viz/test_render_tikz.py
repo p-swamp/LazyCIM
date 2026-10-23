@@ -168,6 +168,14 @@ def test_a_region_is_a_dashed_translucent_polygon():
     )
 
 
+def test_a_region_without_an_outline_is_only_filled():
+    scene = scene_of(
+        Region(((0, 0), (10, 0), (5, 8)), "#0072B2", alpha=1.0, outline=False)
+    )
+
+    assert "\\fill[fill=lc0] (0,0) -- (10,0) -- (5,8) -- cycle;" in scene_to_tikz(scene)
+
+
 def test_a_symbol_is_drawn_from_its_shapes_in_place():
     scene = scene_of(
         SymbolRef("switch_closed", (50, 30), 10.0, 0.0, "#000000", "#ffffff")

@@ -10,7 +10,7 @@ from lazycim.viz import overlay
 from lazycim.viz.figure import Figure
 from lazycim.viz.layout import Layout
 from lazycim.viz.render.plotly import scene_to_plotly
-from lazycim.viz.scene import Marker, Polyline, Scene, SymbolRef, Text
+from lazycim.viz.scene import Marker, Polyline, Region, Scene, SymbolRef, Text
 from lazycim.viz.style import Style
 from lazycim.viz.topology import build_topology_scene
 
@@ -256,6 +256,19 @@ def test_a_region_is_a_filled_dashed_polygon(plotly_figure):
 
     assert region.fill == "toself"
     assert region.line.dash
+
+
+def test_a_region_without_an_outline_has_no_edge():
+    scene = Scene(
+        100,
+        60,
+        Style(),
+        [Region(((0, 0), (10, 0), (5, 8)), "#0072B2", 1.0, outline=False)],
+    )
+
+    region = trace(scene_to_plotly(scene), "regions")
+
+    assert region.fill == "toself" and region.line.width == 0
 
 
 def test_a_colour_bar_is_a_hidden_trace_carrying_the_scale(plotly_figure):

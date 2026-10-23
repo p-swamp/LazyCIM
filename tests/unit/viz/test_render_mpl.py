@@ -215,3 +215,18 @@ def test_to_svg_gives_markup_ready_to_embed_in_a_page(figure):
 
 def test_to_svg_is_reproducible(figure):
     assert figure.to_svg() == figure.to_svg()
+
+
+def test_a_region_without_an_outline_is_one_filled_patch():
+    from lazycim.viz.render.mpl import render_scene
+    from lazycim.viz.scene import Region, Scene
+
+    scene = Scene(
+        100,
+        60,
+        Style(),
+        [Region(((0, 0), (10, 0), (5, 8)), "#0072B2", 1.0, outline=False)],
+    )
+
+    (patch,) = render_scene(scene).axes[0].patches
+    assert patch.get_fill() and patch.get_linewidth() == 0.0
