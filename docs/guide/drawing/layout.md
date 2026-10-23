@@ -25,7 +25,11 @@ repo = load_toy()
 | `"geographic"` | the model's coordinates (GL profile) | maps |
 | `"diagram"` | a CIM diagram in the model (DL profile) | the authors' own drawing |
 
-Automatic layouts are reproducible: the same `seed=` gives the same picture.
+Automatic layouts are reproducible: the same `seed=` gives the same picture, on
+any machine, and each island is laid out on its own, so editing one does not
+move the others. A stress layout of an island larger than 300 nodes uses sparse
+stress, in which a hundred pivots stand in for every pair: a 10,000-bus model is
+laid out in seconds rather than not at all.
 
 ```python exec="on" source="above" html="1" session="layout"
 print('<div style="display: flex; flex-wrap: wrap; gap: 1rem">')

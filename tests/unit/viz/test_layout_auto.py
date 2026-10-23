@@ -169,9 +169,16 @@ def lattice(side: int) -> GridGraph:
     """A square mesh, side x side, with two chords: no tree, no symmetry to luck into."""
     ids = [f"n{r}_{c}" for r in range(side) for c in range(side)]
     nodes = {n: GridNode(n, n, "bus", 420.0) for n in ids}
-    pairs = [(f"n{r}_{c}", f"n{r}_{c + 1}") for r in range(side) for c in range(side - 1)]
-    pairs += [(f"n{r}_{c}", f"n{r + 1}_{c}") for r in range(side - 1) for c in range(side)]
-    pairs += [("n0_0", f"n{side - 1}_{side - 1}"), (f"n0_{side - 1}", f"n{side // 2}_0")]
+    pairs = [
+        (f"n{r}_{c}", f"n{r}_{c + 1}") for r in range(side) for c in range(side - 1)
+    ]
+    pairs += [
+        (f"n{r}_{c}", f"n{r + 1}_{c}") for r in range(side - 1) for c in range(side)
+    ]
+    pairs += [
+        ("n0_0", f"n{side - 1}_{side - 1}"),
+        (f"n0_{side - 1}", f"n{side // 2}_0"),
+    ]
     branches = {
         f"{a}-{b}": GridBranch(f"{a}-{b}", "", "line", "ACLineSegment", (a, b))
         for a, b in pairs
@@ -193,10 +200,67 @@ def test_the_stress_solver_runs_until_the_drawing_settles():
 
     placed = auto._stress(component, 0)
     final = np.array([placed[n] for n in order])
-    further, now = auto._stress_step(final, distances, weights, lambda rhs: inverse @ rhs)
+    further, now = auto._stress_step(
+        final, distances, weights, lambda rhs: inverse @ rhs
+    )
     _, then = auto._stress_step(further, distances, weights, lambda rhs: inverse @ rhs)
 
     assert now - then < 1e-3 * now
+
+
+def _full_stress(layout: Layout, graph: GridGraph) -> float:
+    """Normalised stress against every pair's hop distance: lower is better."""
+    import networkx as nx
+
+    from lazycim.viz.layout import auto
+
+    component = auto._simple(graph)
+    total, pairs = 0.0, 0
+    for a, lengths in nx.all_pairs_shortest_path_length(component):
+        for b, hops in lengths.items():
+            if a < b:
+                drawn = distance(layout, a, b)
+                total += (drawn - hops) ** 2 / hops**2
+                pairs += 1
+    return total / pairs
+
+
+def test_a_large_island_is_drawn_almost_as_well_by_the_sparse_model(monkeypatch):
+    """Above the dense limit, pivots stand in for all pairs: nearly as good."""
+    from lazycim.viz.layout import auto
+
+    graph = lattice(14)
+    dense = auto_layout(graph, "stress")
+    monkeypatch.setattr(auto, "_DENSE_LIMIT", 50)
+    sparse = auto_layout(graph, "stress")
+
+    assert sparse.positions != dense.positions  # the sparse model did run
+    assert _full_stress(sparse, graph) < 1.3 * _full_stress(dense, graph)
+
+
+def test_the_sparse_model_is_reproducible(monkeypatch):
+    from lazycim.viz.layout import auto
+
+    monkeypatch.setattr(auto, "_DENSE_LIMIT", 20)
+    graph = lattice(8)
+
+    assert auto_layout(graph, "stress", seed=4) == auto_layout(graph, "stress", seed=4)
+
+
+def test_the_sparse_model_draws_hops_as_distance(monkeypatch):
+    """On average, neighbours sit close and nodes five or more hops apart far."""
+    import networkx as nx
+
+    from lazycim.viz.layout import auto
+
+    monkeypatch.setattr(auto, "_DENSE_LIMIT", 20)
+    graph = lattice(8)
+    layout = auto_layout(graph, "stress")
+
+    hops = dict(nx.all_pairs_shortest_path_length(auto._simple(graph)))
+    near = [distance(layout, a, b) for a in hops for b, h in hops[a].items() if h == 1]
+    far = [distance(layout, a, b) for a in hops for b, h in hops[a].items() if h >= 5]
+    assert sum(near) / len(near) < (sum(far) / len(far)) / 3
 
 
 def test_the_layout_does_not_depend_on_the_signs_linear_algebra_picks(monkeypatch):

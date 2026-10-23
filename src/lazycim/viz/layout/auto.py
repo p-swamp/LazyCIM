@@ -300,6 +300,12 @@ def _snap(positions: dict[str, Point]) -> dict[str, Point]:
 # ======================================================
 
 _STRESS_ITERATIONS = 300
+#: Above this many nodes an island is laid out by sparse stress: every pair's
+#: distance costs n^2 memory and n^3 time, which a full transmission model
+#: cannot afford.
+_DENSE_LIMIT = 300
+#: How many pivots stand in for all pairs in sparse stress.
+_PIVOTS = 100
 #: Stop once an iteration lowers the stress by less than this share of it.
 _STRESS_TOLERANCE = 1e-5
 
@@ -313,25 +319,37 @@ def _island_rng(seed: int, component: nx.Graph) -> np.random.Generator:
     return np.random.default_rng([seed, zlib.crc32(min(component).encode("utf-8"))])
 
 
+class _Adjacency:
+    """An island's edges as index arrays, both ways, grouped by the node reached."""
+
+    def __init__(self, component: nx.Graph, order: list[str]) -> None:
+        self.index = {node: i for i, node in enumerate(order)}
+        self.size = len(order)
+        edges = np.array(
+            [(self.index[a], self.index[b]) for a, b in component.edges if a != b],
+            dtype=np.int64,
+        ).reshape(-1, 2)
+        heads = np.concatenate([edges[:, 1], edges[:, 0]])
+        tails = np.concatenate([edges[:, 0], edges[:, 1]])
+        by_head = np.argsort(heads, kind="stable")
+        self.tails = tails[by_head]
+        self.reached, self.starts = np.unique(heads[by_head], return_index=True)
+
+
 def _hop_matrix(
-    component: nx.Graph, order: list[str], sources: list[str] | None = None
+    component: nx.Graph,
+    order: list[str],
+    sources: list[str] | None = None,
+    adjacency: _Adjacency | None = None,
 ) -> np.ndarray:
     """Hops from each source (every node by default) to every node, in ``order``.
 
     A breadth-first search from all the sources at once, a level at a time, in
     numpy: each level ORs, for every node, the frontiers of its neighbours.
     """
-    index = {node: i for i, node in enumerate(order)}
-    rows = [index[s] for s in (order if sources is None else sources)]
-    edges = np.array(
-        [(index[a], index[b]) for a, b in component.edges if a != b], dtype=np.int64
-    ).reshape(-1, 2)
-    # Both directions, grouped by the node reached, for reduceat.
-    heads = np.concatenate([edges[:, 1], edges[:, 0]])
-    tails = np.concatenate([edges[:, 0], edges[:, 1]])
-    by_head = np.argsort(heads, kind="stable")
-    heads, tails = heads[by_head], tails[by_head]
-    reached, starts = np.unique(heads, return_index=True)
+    adjacency = adjacency or _Adjacency(component, order)
+    rows = [adjacency.index[s] for s in (order if sources is None else sources)]
+    reached, starts, tails = adjacency.reached, adjacency.starts, adjacency.tails
 
     distances = np.full((len(rows), len(order)), -1.0)
     frontier = np.zeros((len(order), len(rows)), dtype=np.uint8)  # node x source
@@ -365,11 +383,9 @@ def _classical_start(distances: np.ndarray, rng: np.random.Generator) -> np.ndar
     values, vectors = np.linalg.eigh(gram)
     top = np.argsort(values)[::-1][:2]
     scale = np.sqrt(np.clip(values[top], 0.0, None))
-    start = vectors[:, top] * scale
     # An eigenvector's sign is arbitrary, and LAPACK builds differ on it: fix it,
     # so one seed gives one layout on every machine, not its mirror image.
-    largest = np.argmax(np.abs(start), axis=0)
-    start *= np.where(start[largest, [0, 1]] < 0, -1.0, 1.0)
+    start = _fix_signs(vectors[:, top] * scale)
     # Tiny jitter, so a path or a symmetric star does not start exactly flat or
     # stack nodes on one point.
     return start + rng.normal(scale=1e-3, size=start.shape)
@@ -427,6 +443,8 @@ def _stress(component: nx.Graph, seed: int) -> dict[str, Point]:
         return {order[0]: (0.0, 0.0)}
     if len(order) == 2:
         return {order[0]: (-0.5, 0.0), order[1]: (0.5, 0.0)}
+    if len(order) > _DENSE_LIMIT:
+        return _sparse_stress(component, order, seed)
 
     distances = _hop_matrix(component, order)
     weights = _weights(distances)
@@ -449,6 +467,118 @@ def _stress(component: nx.Graph, seed: int) -> dict[str, Point]:
             break
         before = stress
 
+    return {
+        node: (float(x), float(y))
+        for node, (x, y) in zip(order, positions, strict=True)
+    }
+
+
+def _fix_signs(vectors: np.ndarray) -> np.ndarray:
+    """Each column with its largest entry positive: one answer on every machine."""
+    largest = np.argmax(np.abs(vectors), axis=0)
+    return vectors * np.where(
+        vectors[largest, np.arange(vectors.shape[1])] < 0, -1.0, 1.0
+    )
+
+
+def _choose_pivots(
+    component: nx.Graph, order: list[str], k: int, rng: np.random.Generator
+) -> tuple[list[int], np.ndarray]:
+    """Max-min pivots: each the node furthest from those chosen so far.
+
+    Returns the pivots' indices in ``order`` and their hops to every node.
+    """
+    adjacency = _Adjacency(component, order)
+    first = int(rng.integers(len(order)))
+    pivots = [first]
+    rows = [_hop_matrix(component, order, [order[first]], adjacency)[0]]
+    nearest = rows[0].copy()
+    while len(pivots) < min(k, len(order)):
+        nxt = int(np.argmax(nearest))
+        if nearest[nxt] <= 0:
+            break
+        pivots.append(nxt)
+        rows.append(_hop_matrix(component, order, [order[nxt]], adjacency)[0])
+        nearest = np.minimum(nearest, rows[-1])
+    return pivots, np.array(rows)
+
+
+def _pivot_start(hops: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Pivot MDS (Brandes and Pich): classical scaling on the pivots' distances."""
+    squared = hops**2
+    centred = (
+        squared
+        - squared.mean(axis=0)[None, :]
+        - squared.mean(axis=1)[:, None]
+        + squared.mean()
+    )
+    values, vectors = np.linalg.eigh(centred @ centred.T)  # k x k only
+    top = np.argsort(values)[::-1][:2]
+    start = (
+        -0.5
+        * centred.T
+        @ vectors[:, top]
+        / np.sqrt(np.maximum(values[top], 1e-12)) ** 0.5
+    )
+    start = _fix_signs(start)
+    return start + rng.normal(scale=1e-3, size=start.shape)
+
+
+def _sparse_stress(
+    component: nx.Graph, order: list[str], seed: int
+) -> dict[str, Point]:
+    """Sparse stress (Ortmann, Klimenta and Brandes, 2016).
+
+    Each node is pulled towards its neighbours at one hop, and towards every
+    pivot at its hop distance, weighted by how many nodes that pivot stands
+    for. Memory and time per iteration grow with n times the pivots, not n^2.
+    """
+    rng = _island_rng(seed, component)
+    n = len(order)
+    index = {node: i for i, node in enumerate(order)}
+    pivots, hops = _choose_pivots(component, order, _PIVOTS, rng)
+
+    # The nodes each pivot stands for: those nearer to it than to any other.
+    region = np.argmin(hops, axis=0)
+    share = np.bincount(region, minlength=len(pivots)).astype(float)
+
+    edges = np.array(
+        [(index[a], index[b]) for a, b in component.edges if a != b], dtype=np.int64
+    ).reshape(-1, 2)
+    own = [np.concatenate([edges[:, 0], edges[:, 1]])]
+    other = [np.concatenate([edges[:, 1], edges[:, 0]])]
+    wanted = [np.ones(2 * len(edges))]
+    weight = [np.ones(2 * len(edges))]
+    for p, pivot in enumerate(pivots):
+        far = np.flatnonzero(hops[p] > 1)  # neighbours are already edges
+        own.append(far)
+        other.append(np.full(len(far), pivot))
+        wanted.append(hops[p][far])
+        weight.append(share[p] / hops[p][far] ** 2)
+    i, j = np.concatenate(own), np.concatenate(other)
+    d, w = np.concatenate(wanted), np.concatenate(weight)
+    total = np.bincount(i, weights=w, minlength=n)
+
+    positions = _pivot_start(hops, rng)
+    before = math.inf
+    for _ in range(_STRESS_ITERATIONS):
+        apart = positions[i] - positions[j]
+        drawn = np.maximum(np.hypot(apart[:, 0], apart[:, 1]), 1e-9)
+        stress = float((w * (drawn - d) ** 2).sum())
+        if _settled(before, stress):
+            break
+        before = stress
+        target = positions[j] + apart * (d / drawn)[:, None]
+        positions = (
+            np.column_stack(
+                [
+                    np.bincount(i, weights=w * target[:, 0], minlength=n),
+                    np.bincount(i, weights=w * target[:, 1], minlength=n),
+                ]
+            )
+            / np.maximum(total, 1e-12)[:, None]
+        )
+    positions -= positions.mean(axis=0)
     return {
         node: (float(x), float(y))
         for node, (x, y) in zip(order, positions, strict=True)
