@@ -32,6 +32,34 @@ def test_mercator_stretches_high_latitudes():
     assert (high - low) > 50.0  # more than the 50 degrees of plain latitude
 
 
+def _local_ratio(projection, lon, lat, lat0, step=1e-4):
+    """Drawn east-west length over drawn north-south length, for equal ground steps."""
+    x0, y0 = project(lon, lat, lat0=lat0, projection=projection)
+    x1, _ = project(lon + step, lat, lat0=lat0, projection=projection)
+    _, y1 = project(lon, lat + step, lat0=lat0, projection=projection)
+    # On the ground a degree of longitude is cos(lat) degrees of latitude long.
+    return ((x1 - x0) / math.cos(math.radians(lat))) / (y1 - y0)
+
+
+@pytest.mark.parametrize("lat", [0.0, 30.0, 60.0, 70.0])
+def test_mercator_keeps_shapes_at_every_latitude(lat):
+    """Conformal: a small square on the ground is a square on the map."""
+    assert _local_ratio("mercator", 10.0, lat, lat0=lat) == pytest.approx(1.0, rel=1e-3)
+    assert _local_ratio("mercator", 10.0, lat, lat0=0.0) == pytest.approx(1.0, rel=1e-3)
+
+
+def test_equirectangular_keeps_shapes_at_its_centre_latitude():
+    assert _local_ratio("equirectangular", 10.0, 60.0, lat0=60.0) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("lat", [-90.0, 90.0])
+def test_mercator_draws_the_poles_at_its_edge_instead_of_failing(lat):
+    _, y = project(0.0, lat, lat0=0.0, projection="mercator")
+    _, edge = project(0.0, math.copysign(85.05, lat), lat0=0.0, projection="mercator")
+
+    assert y == pytest.approx(edge, abs=0.1)
+
+
 def test_an_unknown_projection_is_refused():
     with pytest.raises(ValueError, match="projection"):
         project(0, 0, lat0=0, projection="sinusoidal")

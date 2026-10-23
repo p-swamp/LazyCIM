@@ -28,6 +28,9 @@ __all__ = ["PROJECTIONS", "geo_layout", "project"]
 
 PROJECTIONS: tuple[str, ...] = ("equirectangular", "mercator")
 
+#: The latitude a Mercator map stops at, as web maps do (degrees).
+_MERCATOR_EDGE = 85.05
+
 
 def project(
     lon: float, lat: float, *, lat0: float, projection: str = "equirectangular"
@@ -43,8 +46,10 @@ def project(
         much a degree of longitude shrinks.
     projection : str
         ``"equirectangular"``: ``x = lon * cos(lat0)``, ``y = lat``, with true
-        distances at ``lat0``. ``"mercator"``: conformal, stretching high
-        latitudes.
+        distances at ``lat0``. ``"mercator"``: ``x = lon``, ``y`` the Mercator
+        ordinate in degrees, so shapes are kept everywhere and high latitudes
+        are drawn larger; ``lat0`` plays no part, and latitudes beyond
+        ±85.05° are drawn at that edge.
 
     Returns
     -------
@@ -54,8 +59,11 @@ def project(
     if projection == "equirectangular":
         return (lon * math.cos(math.radians(lat0)), lat)
     if projection == "mercator":
-        y = math.degrees(math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)))
-        return (lon * math.cos(math.radians(lat0)), y)
+        # Its y already stretches by sec(lat), so x must not shrink as well.
+        # The poles are infinitely far; draw them at the usual edge instead.
+        clamped = max(-_MERCATOR_EDGE, min(_MERCATOR_EDGE, lat))
+        y = math.degrees(math.log(math.tan(math.pi / 4 + math.radians(clamped) / 2)))
+        return (lon, y)
     raise ValueError(f"Unknown projection {projection!r}; use one of {PROJECTIONS}.")
 
 
