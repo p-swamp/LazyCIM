@@ -397,6 +397,28 @@ def test_everything_stays_on_the_page(small_grid, layout):
             assert x1 <= scene.width + 0.5 and y1 <= scene.height + 0.5
 
 
+def test_a_link_does_not_pass_through_a_bar_it_does_not_join():
+    """Three bars stacked: A-C must go round B, or it reads as joined to it."""
+    graph = small(
+        {"a": 420.0, "b": 420.0, "c": 420.0},
+        [line("ab", "a", "b"), line("bc", "b", "c"), line("ac", "a", "c")],
+    )
+    scene = build(graph, Layout({"a": (0, 0), "b": (0, 1), "c": (0, 2)}))
+
+    bar = by_id(scene, "bar", Polyline)["b"]
+    (bx0, by), (bx1, _) = sorted(bar.points)
+    half = bar.width / 2
+    route = by_id(scene, "branch", Polyline)["ac"].points
+
+    for (ax, ay), (cx, cy) in itertools.pairwise(route):
+        if ax == cx:  # a vertical run must not cross bar b
+            assert not (
+                bx0 <= ax <= bx1 and min(ay, cy) < by + half and by - half < max(ay, cy)
+            )
+        else:  # nor may a horizontal one run along it
+            assert not (abs(ay - by) < half and min(ax, cx) < bx1 and bx0 < max(ax, cx))
+
+
 @pytest.mark.parametrize(
     "bar", [("horizontal", 30.0), ("vertical", 12.0)], ids=["horizontal", "vertical"]
 )

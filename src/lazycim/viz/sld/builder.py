@@ -309,7 +309,8 @@ class _SldBuilder(SceneBuilder):
                     ),
                 )
             )
-        routes = route_links(requests, stub=stub, gap=gap)
+        bars = {node_id: self._node_extent(node_id) for node_id in self.plans}
+        routes = route_links(requests, stub=stub, gap=gap, bars=bars)
 
         for branch in self.graph.branches.values():
             alpha = 1.0 if branch.in_service else FADED

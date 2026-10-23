@@ -306,3 +306,75 @@ def test_nested_links_in_one_direction_cross_once_which_a_single_jog_cannot_avoi
     result = route(a, b)
 
     assert crossings(result["a"], result["b"]) == 1
+
+
+# ======================================================
+# Round the other bars
+# ======================================================
+
+
+def touches(points, bar):
+    """Whether an orthogonal route enters a bar's box (its edges do not count)."""
+    x0, y0, x1, y1 = bar
+    for (ax, ay), (bx, by) in itertools.pairwise(points):
+        if ax == bx and x0 < ax < x1 and min(ay, by) < y1 and y0 < max(ay, by):
+            return True
+        if ay == by and y0 < ay < y1 and min(ax, bx) < x1 and x0 < max(ax, bx):
+            return True
+    return False
+
+
+#: Three horizontal bars stacked at y = 0, 50 and 100, 40 pt long, 4 pt thick.
+STACK = {
+    "A": (-20.0, -2.0, 20.0, 2.0),
+    "B": (-20.0, 48.0, 20.0, 52.0),
+    "C": (-20.0, 98.0, 20.0, 102.0),
+}
+
+
+def test_a_link_past_a_bar_in_its_way_goes_round_its_end():
+    """Drawn straight, A-C would run through B, and read as joined to it."""
+    a_to_c = request("ac", port("ac", 0, 2, "top"), port("ac", 0, 98, "bottom"))
+
+    result = route(a_to_c, bars=STACK)["ac"]
+
+    assert not touches(result, STACK["B"])
+    assert is_orthogonal(result)
+    assert result[0] == (0.0, 2.0) and result[-1] == (0.0, 98.0)
+    assert result[1][0] == 0.0 and result[-2][0] == 0.0  # leaves and arrives square
+
+
+def test_a_jog_that_would_run_along_a_bar_is_moved_off_it():
+    bars = {
+        "A": (-20.0, -2.0, 20.0, 2.0),
+        "B": (30.0, 48.0, 70.0, 52.0),
+        "C": (80.0, 98.0, 120.0, 102.0),
+    }
+    a_to_c = request("ac", port("ac", 10, 2, "top"), port("ac", 90, 98, "bottom"))
+
+    result = route(a_to_c, bars=bars)["ac"]
+
+    assert not touches(result, bars["B"])
+    assert len(result) == 4  # still a Z, with its jog off the bar
+
+
+def test_a_link_is_not_kept_off_its_own_bars():
+    a_to_b = request("ab", port("ab", 0, 2, "top"), port("ab", 0, 48, "bottom"))
+
+    assert route(a_to_b, bars=STACK)["ab"] == route(a_to_b)["ab"]
+
+
+def test_a_bar_out_of_the_way_changes_nothing():
+    z = request("z", port("z", 10, 50, "top"), port("z", 40, 100, "bottom"))
+    far = {"F": (500.0, 500.0, 540.0, 504.0)}
+
+    assert route(z, bars=far)["z"] == route(z)["z"]
+
+
+def test_going_round_does_not_depend_on_the_other_links():
+    a_to_c = request("ac", port("ac", 0, 2, "top"), port("ac", 0, 98, "bottom"))
+    other = request("x", port("x", -10, 2, "top"), port("x", -10, 48, "bottom"))
+
+    alone = route(a_to_c, bars=STACK)["ac"]
+
+    assert route(a_to_c, other, bars=STACK)["ac"] == alone
