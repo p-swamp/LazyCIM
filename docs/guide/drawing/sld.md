@@ -26,12 +26,20 @@ from lazycim.viz.graph import Attachment
 kv = {1: 20, 2: 20, 3: 20, 4: 20} | {b: 230 for b in range(5, 12)}
 nodes = {str(b): GridNode(str(b), str(b), "bus", float(v)) for b, v in kv.items()}
 
-links = [("T1", "transformer", 1, 5), ("T2", "transformer", 2, 6),
-         ("T3", "transformer", 3, 11), ("T4", "transformer", 4, 10),
-         ("L5-6", "line", 5, 6), ("L6-7", "line", 6, 7),
-         ("L7-8a", "line", 7, 8), ("L7-8b", "line", 7, 8),
-         ("L8-9a", "line", 8, 9), ("L8-9b", "line", 8, 9),
-         ("L9-10", "line", 9, 10), ("L10-11", "line", 10, 11)]
+links = [
+    ("T1", "transformer", 1, 5),
+    ("T2", "transformer", 2, 6),
+    ("T3", "transformer", 3, 11),
+    ("T4", "transformer", 4, 10),
+    ("L5-6", "line", 5, 6),
+    ("L6-7", "line", 6, 7),
+    ("L7-8a", "line", 7, 8),
+    ("L7-8b", "line", 7, 8),
+    ("L8-9a", "line", 8, 9),
+    ("L8-9b", "line", 8, 9),
+    ("L9-10", "line", 9, 10),
+    ("L10-11", "line", 10, 11),
+]
 branches = {
     key: GridBranch(key, key, kind, "ACLineSegment", (str(a), str(b)), 230.0)
     for key, kind, a, b in links
@@ -49,14 +57,37 @@ grid = GridGraph("bus", nodes, branches, attachments)
 
 short, long = ("vertical", 1.2), ("vertical", 2.6)
 positions = Layout(
-    {"1": (0, 4), "5": (2.5, 4), "6": (5, 4), "7": (8, 4), "8": (11, 4), "9": (14, 4),
-     "10": (17, 4), "11": (19.5, 4), "3": (22, 4), "2": (5, 1.5), "4": (17, 1.5)},
-    bars={"1": short, "3": short, "5": short, "6": short, "10": short, "11": short,
-          "7": long, "8": long, "9": long,
-          "2": ("horizontal", 1.2), "4": ("horizontal", 1.2)},
+    {
+        "1": (0, 4),
+        "5": (2.5, 4),
+        "6": (5, 4),
+        "7": (8, 4),
+        "8": (11, 4),
+        "9": (14, 4),
+        "10": (17, 4),
+        "11": (19.5, 4),
+        "3": (22, 4),
+        "2": (5, 1.5),
+        "4": (17, 1.5),
+    },
+    bars={
+        "1": short,
+        "3": short,
+        "5": short,
+        "6": short,
+        "10": short,
+        "11": short,
+        "7": long,
+        "8": long,
+        "9": long,
+        "2": ("horizontal", 1.2),
+        "4": ("horizontal", 1.2),
+    },
 )
 
-diagram = draw(grid, kind="sld", layout=positions, style="ieee_2col", title="Two-area system")
+diagram = draw(
+    grid, kind="sld", layout=positions, style="ieee_2col", title="Two-area system"
+)
 diagram.callout("TCSC", "L8-9a").callout("P-POD", "9", to="L9-10")
 diagram.brace("1", "2", "5", "6", label="Area 1")
 diagram.brace("3", "4", "10", "11", label="Area 2")

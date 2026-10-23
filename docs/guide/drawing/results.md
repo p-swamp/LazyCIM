@@ -71,7 +71,11 @@ reads `SvVoltage`, `SvPowerFlow` and the current limits with a few bulk queries:
 nordic44 = load_nordic44()
 
 solved = draw(
-    nordic44, layout="diagram", attachments=False, style="ieee_2col", title="A solved case"
+    nordic44,
+    layout="diagram",
+    attachments=False,
+    style="ieee_2col",
+    title="A solved case",
 )
 solved.values("voltage").values("loading").flows()
 
