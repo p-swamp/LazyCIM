@@ -86,6 +86,35 @@ def test_links_that_do_not_overlap_share_a_track():
     assert result["a"][1][1] == result["b"][1][1] == 75.0
 
 
+def jog(points):
+    """The height of a Z's one horizontal run."""
+    (y,) = {a[1] for a, b in itertools.pairwise(points) if a[1] == b[1]}
+    return y
+
+
+def test_links_in_channels_that_overlap_get_separate_tracks_too():
+    """Not the same pair of rows, but their jogs would meet on one line."""
+    a = request("a", port("a", 0, 0, "top"), port("a", 10, 40, "bottom"))
+    b = request("b", port("b", 2, 10, "top"), port("b", 12, 30, "bottom"))
+
+    result = route(a, b)
+
+    assert abs(jog(result["a"]) - jog(result["b"])) >= GAP - 1e-9
+    assert crossings(result["a"], result["b"]) == 0
+    assert 10.0 < jog(result["b"]) < 30.0  # each jog stays in its own channel
+
+
+def test_us_whose_bars_differ_by_a_hair_share_their_levels_out():
+    """Bases 0.06 pt apart once fell either side of a rounding and met."""
+    a = request("a", port("a", 0, 10.04, "top"), port("a", 40, 10.0, "top"))
+    b = request("b", port("b", 10, 10.06, "top"), port("b", 30, 10.0, "top"))
+
+    result = route(a, b)
+    level = {key: max(y for _, y in points) for key, points in result.items()}
+
+    assert abs(level["a"] - level["b"]) >= GAP - 0.1
+
+
 def test_the_order_requests_are_given_in_does_not_matter():
     a = request("a", port("a", 10, 50, "top"), port("a", 60, 100, "bottom"))
     b = request("b", port("b", 30, 50, "top"), port("b", 80, 100, "bottom"))

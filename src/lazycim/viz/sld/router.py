@@ -27,9 +27,9 @@ route still never depends on the other links.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import combinations, pairwise
 
 from lazycim.viz.sld.ports import Port
 
@@ -182,34 +182,62 @@ def _overlaps(a: tuple[float, float], b: tuple[float, float]) -> bool:
     return a[0] < b[1] + _EPSILON and b[0] < a[1] + _EPSILON
 
 
-def _assign_z(jobs: list[_Job]) -> None:
-    """Separate tracks for Z links in one channel, ordered so they do not cross.
-
-    A link going right takes a lower jog the further right it starts; one going
-    left the further left. Each takes the lowest track free where its span lies.
-    """
-    ordered = sorted(
-        jobs,
-        key=lambda j: (-j.p0[0] if j.rightward else j.p0[0], j.key),
-    )
+def _allocate_tracks(jobs: list[_Job], order: Callable[[_Job], tuple]) -> None:
+    """Left-edge colouring: in ``order``, each job takes the lowest track free
+    where its span lies. Every job learns how many tracks the group needed."""
     placed: list[_Job] = []
-    for job in ordered:
+    for job in sorted(jobs, key=order):
         taken = {p.track for p in placed if _overlaps(p.span, job.span)}
-        job.track = next(t for t in range(len(ordered) + 1) if t not in taken)
+        job.track = next(t for t in range(len(jobs) + 1) if t not in taken)
         placed.append(job)
     count = max(j.track for j in jobs) + 1
     for job in jobs:
         job.tracks = count
 
 
-def _assign_u(jobs: list[_Job]) -> None:
-    """Levels for U links on one side: a short U inside a long one."""
-    ordered = sorted(jobs, key=lambda j: (j.span[1] - j.span[0], j.span[0], j.key))
-    placed: list[_Job] = []
-    for job in ordered:
-        taken = {p.track for p in placed if _overlaps(p.span, job.span)}
-        job.track = next(t for t in range(len(ordered) + 1) if t not in taken)
-        placed.append(job)
+def _z_order(job: _Job) -> tuple:
+    """Z links do not cross: one going right takes a lower jog the further right
+    it starts, one going left the further left."""
+    return (-job.p0[0] if job.rightward else job.p0[0], job.key)
+
+
+def _u_order(job: _Job) -> tuple:
+    """A short U sits inside a long one."""
+    return (job.span[1] - job.span[0], job.span[0], job.key)
+
+
+def _bands(
+    channels: list[tuple[_Job, float, float]],
+) -> list[list[tuple[_Job, float, float]]]:
+    """Group Z links whose jogs could meet: their channels overlap in height and
+    their spans in width, directly or through another link."""
+    groups = [[c] for c in sorted(channels, key=lambda c: c[0].key)]
+    merged = True
+    while merged:
+        merged = False
+        for i, j in combinations(range(len(groups)), 2):
+            if any(
+                a[1] < b[2] and b[1] < a[2] and _overlaps(a[0].span, b[0].span)
+                for a in groups[i]
+                for b in groups[j]
+            ):
+                groups[i] += groups.pop(j)
+                merged = True
+                break
+    return groups
+
+
+def _clusters(
+    bases: list[tuple[_Job, float]], near: float
+) -> list[list[tuple[_Job, float]]]:
+    """Group U links whose bases lie within ``near`` of the next one's."""
+    groups: list[list[tuple[_Job, float]]] = []
+    for item in sorted(bases, key=lambda b: (b[1], b[0].key)):
+        if groups and item[1] - groups[-1][-1][1] <= near:
+            groups[-1].append(item)
+        else:
+            groups.append([item])
+    return groups
 
 
 def route_links(
@@ -261,8 +289,8 @@ def _route(
 ) -> dict[str, list[Point]]:
     """The routes by the closed-form rules alone, bars aside."""
     routes: dict[str, list[Point]] = {}
-    z_channels: dict[tuple, list[_Job]] = defaultdict(list)
-    u_channels: dict[tuple, list[_Job]] = defaultdict(list)
+    z_channels: dict[bool, list[tuple[_Job, float, float]]] = defaultdict(list)
+    u_channels: dict[tuple[bool, int], list[tuple[_Job, float]]] = defaultdict(list)
     loops: list[_Job] = []
 
     for request in sorted(requests, key=lambda r: r.key):
@@ -278,33 +306,27 @@ def _route(
                     routes[request.key] = _finish(job, [p0, p1])
                     continue
                 low, high = sorted((p0[1], p1[1]))
-                z_channels[(flipped, round(low, 1), round(high, 1))].append(job)
+                z_channels[flipped].append((job, low, high))
             elif d0 == d1:
                 base = max(p0[1], p1[1]) if d0 == 1 else min(p0[1], p1[1])
-                u_channels[(flipped, d0, round(base, 1))].append(job)
+                u_channels[(flipped, d0)].append((job, base))
             else:
                 loops.append(job)
 
-    for key, jobs in z_channels.items():
-        _assign_z(jobs)
-        low, high = key[1], key[2]
-        room = high - low
-        usable = room - 2 * min(stub, room / 4)
-        step = min(gap, usable / (jobs[0].tracks - 1)) if jobs[0].tracks > 1 else 0.0
-        for job in jobs:
-            jog = (low + high) / 2 + (job.track - (job.tracks - 1) / 2) * step
-            routes[job.key] = _finish(
-                job, [job.p0, (job.p0[0], jog), (job.p1[0], jog), job.p1]
-            )
+    for _, channels in sorted(z_channels.items()):
+        for band in _bands(channels):
+            _place_jogs(band, stub, gap, routes)
 
-    for key, jobs in u_channels.items():
-        _assign_u(jobs)
-        direction, base = key[1], key[2]
-        for job in jobs:
-            level = base + direction * (stub + job.track * gap)
-            routes[job.key] = _finish(
-                job, [job.p0, (job.p0[0], level), (job.p1[0], level), job.p1]
-            )
+    for (_, direction), bases in sorted(u_channels.items()):
+        for cluster in _clusters(bases, gap / 2):
+            jobs = [job for job, _ in cluster]
+            _allocate_tracks(jobs, _u_order)
+            outer = (max if direction == 1 else min)(base for _, base in cluster)
+            for job in jobs:
+                level = outer + direction * (stub + job.track * gap)
+                routes[job.key] = _finish(
+                    job, [job.p0, (job.p0[0], level), (job.p1[0], level), job.p1]
+                )
 
     for job in loops:
         outgoing = job.p0[1] + job.d0 * stub
@@ -324,6 +346,43 @@ def _route(
             ],
         )
     return routes
+
+
+def _place_jogs(
+    band: list[tuple[_Job, float, float]],
+    stub: float,
+    gap: float,
+    routes: dict[str, list[Point]],
+) -> None:
+    """Give each Z in a band its own jog, within the height all their channels share.
+
+    A channel keeps ``stub`` (at most a quarter of its height) clear of its bars.
+    When the channels share no height, each jog takes its own channel's middle
+    and is kept inside the channel.
+    """
+    jobs = [job for job, _, _ in band]
+    _allocate_tracks(jobs, _z_order)
+
+    def usable(low: float, high: float) -> tuple[float, float]:
+        margin = min(stub, (high - low) / 4)
+        return (low + margin, high - margin)
+
+    ranges = {job.key: usable(low, high) for job, low, high in band}
+    shared_low = max(low for low, _ in ranges.values())
+    shared_high = min(high for _, high in ranges.values())
+    tracks = jobs[0].tracks
+    for job in jobs:
+        low, high = ranges[job.key]
+        if shared_low <= shared_high:
+            centre, room = (shared_low + shared_high) / 2, shared_high - shared_low
+        else:
+            centre, room = (low + high) / 2, high - low
+        step = min(gap, room / (tracks - 1)) if tracks > 1 else 0.0
+        jog = centre + (job.track - (tracks - 1) / 2) * step
+        jog = max(low, min(high, jog))
+        routes[job.key] = _finish(
+            job, [job.p0, (job.p0[0], jog), (job.p1[0], jog), job.p1]
+        )
 
 
 def _finish(job: _Job, points: list[Point]) -> list[Point]:
