@@ -471,3 +471,332 @@ def synthetic_cim_graph(n_lines: int, *, with_ontology: bool = True) -> Graph:
             graph.add((node, name, Literal(f"NODE {index} {terminal_index}")))
 
     return graph
+
+
+# ======================================================
+# Mini grid (drawing tests)
+# ======================================================
+
+MINI = "http://grid/mini/"
+
+
+def mini_grid_graph(
+    *,
+    ontology: bool = False,
+    locations: bool = False,
+    diagrams: bool = False,
+    results: bool = False,
+) -> Graph:
+    """A small CGMES-shaped bus-branch model for the drawing tests.
+
+    Three 400 kV substations joined in a ring by three lines, and a 132 kV
+    voltage level behind a two-winding transformer in the third::
+
+        S1: CN1a --BRK1-- CN1b          S2: CN2          S3: CN3 --T3-- CN4 (132 kV)
+        L12: CN1a - CN2   L23: CN2 - CN3   L13: CN1b - CN3
+
+    CN1a and CN1b share the topological node TN1, so the closed breaker between
+    them disappears at the topological level. The breaker's terminals carry no
+    ``Terminal.TopologicalNode``, as in Nordic44. A generator sits on CN1a, a
+    shunt on CN2 and a load on CN4. A disconnector DIS2 is open between CN2 and a
+    stub CN2x, so an open switch survives at both levels.
+
+    With ``locations`` the substations and two of the lines carry a ``Location``
+    with ``PositionPoint``s (longitude, latitude): S1, S2 and S3 near Oslo,
+    Bergen and Trondheim, L12 with a bend between them, L23 straight, L13 none.
+    Substations are linked from the ``Location`` (as in Nordic44), L12 from the
+    line, so both directions of the association are exercised.
+
+    With ``diagrams`` two CIM diagrams are added, y pointing down as in Nordic44:
+    "Overview" places S1, S2 and S3 (and bends L12), "Station 1" places the
+    connectivity nodes CN1a and CN1b, the first as a three-point busbar.
+
+    With ``results`` the state variables of a solved case are added: SvVoltage on
+    the four topological nodes (kV, degrees), SvPowerFlow on L12 (100 + j30 MVA
+    into T1, towards TN2) and on L23 (-50 - j10 MVA at T1, i.e. flowing
+    backwards, from TN3 to TN2), and two CurrentLimits (300 A and 450 A) on
+    L12's first terminal. L13 and the transformer have no results.
+
+    With ``ontology`` the class hierarchy is declared, and ``CustomBreaker`` -- a
+    class no table knows -- is a subclass of ``ProtectedSwitch``.
+    """
+    graph = Graph()
+    rdf_type = URIRef(RDF_TYPE)
+    mrid = URIRef(f"{CIM}IdentifiedObject.mRID")
+    name = URIRef(f"{CIM}IdentifiedObject.name")
+
+    def add(uri_id: str, cls: str, label: str | None = None, **fields: Any) -> URIRef:
+        subject = URIRef(f"{MINI}{uri_id}")
+        graph.add((subject, rdf_type, URIRef(f"{CIM}{cls}")))
+        graph.add((subject, mrid, Literal(uri_id)))
+        graph.add((subject, name, Literal(label or uri_id)))
+        for predicate, value in fields.items():
+            target = (
+                URIRef(f"{MINI}{value[1:]}")
+                if isinstance(value, str) and value.startswith("@")
+                else Literal(value)
+            )
+            graph.add((subject, URIRef(f"{CIM}{predicate.replace('__', '.')}"), target))
+        return subject
+
+    add("bv400", "BaseVoltage", BaseVoltage__nominalVoltage=400.0)
+    add("bv132", "BaseVoltage", BaseVoltage__nominalVoltage=132.0)
+
+    add("reg", "GeographicalRegion", "Region")
+    add(
+        "sgr",
+        "SubGeographicalRegion",
+        "Sub region",
+        SubGeographicalRegion__Region="@reg",
+    )
+
+    for number, base in (("1", "bv400"), ("2", "bv400"), ("3", "bv400")):
+        add(f"S{number}", "Substation", f"Station {number}", Substation__Region="@sgr")
+        add(
+            f"VL{number}",
+            "VoltageLevel",
+            f"VL {number}",
+            VoltageLevel__Substation=f"@S{number}",
+            VoltageLevel__BaseVoltage=f"@{base}",
+        )
+    add(
+        "VL3b",
+        "VoltageLevel",
+        "VL 3 low",
+        VoltageLevel__Substation="@S3",
+        VoltageLevel__BaseVoltage="@bv132",
+    )
+
+    for tn, container, base in (
+        ("TN1", "VL1", "bv400"),
+        ("TN2", "VL2", "bv400"),
+        ("TN3", "VL3", "bv400"),
+        ("TN4", "VL3b", "bv132"),
+    ):
+        add(
+            tn,
+            "TopologicalNode",
+            TopologicalNode__ConnectivityNodeContainer=f"@{container}",
+            TopologicalNode__BaseVoltage=f"@{base}",
+        )
+
+    # The energised island: everything but the 132 kV bus behind the transformer.
+    add("ISL", "TopologicalIsland", "Main island")
+    for tn in ("TN1", "TN2", "TN3"):
+        graph.add(
+            (
+                URIRef(f"{MINI}ISL"),
+                URIRef(f"{CIM}TopologicalIsland.TopologicalNodes"),
+                URIRef(f"{MINI}{tn}"),
+            )
+        )
+
+    for cn, container, tn in (
+        ("CN1a", "VL1", "TN1"),
+        ("CN1b", "VL1", "TN1"),
+        ("CN2", "VL2", "TN2"),
+        ("CN2x", "VL2", "TN2"),
+        ("CN3", "VL3", "TN3"),
+        ("CN4", "VL3b", "TN4"),
+    ):
+        add(
+            cn,
+            "ConnectivityNode",
+            ConnectivityNode__ConnectivityNodeContainer=f"@{container}",
+            ConnectivityNode__TopologicalNode=f"@{tn}",
+        )
+
+    def terminals(equipment: str, *nodes: tuple[str, str | None]) -> None:
+        for sequence, (cn, tn) in enumerate(nodes, start=1):
+            fields: dict[str, Any] = {
+                "Terminal__ConductingEquipment": f"@{equipment}",
+                "Terminal__ConnectivityNode": f"@{cn}",
+                "ACDCTerminal__sequenceNumber": sequence,
+            }
+            if tn:
+                fields["Terminal__TopologicalNode"] = f"@{tn}"
+            add(f"{equipment}.T{sequence}", "Terminal", **fields)
+
+    for line, (a, b) in {
+        "L12": (("CN1a", "TN1"), ("CN2", "TN2")),
+        "L23": (("CN2", "TN2"), ("CN3", "TN3")),
+        "L13": (("CN1b", "TN1"), ("CN3", "TN3")),
+    }.items():
+        add(
+            line,
+            "ACLineSegment",
+            f"Line {line[1:]}",
+            ConductingEquipment__BaseVoltage="@bv400",
+            Equipment__EquipmentContainer="@VL1",
+        )
+        terminals(line, a, b)
+
+    add("BRK1", "Breaker", "Breaker 1", Switch__open=False)
+    terminals("BRK1", ("CN1a", None), ("CN1b", None))
+    add("DIS2", "Disconnector", "Disconnector 2", Switch__open=True)
+    terminals("DIS2", ("CN2", None), ("CN2x", None))
+
+    add("T3", "PowerTransformer", "Transformer 3")
+    terminals("T3", ("CN3", "TN3"), ("CN4", "TN4"))
+    for sequence, base in ((1, "bv400"), (2, "bv132")):
+        add(
+            f"T3.E{sequence}",
+            "PowerTransformerEnd",
+            TransformerEnd__Terminal=f"@T3.T{sequence}",
+            TransformerEnd__BaseVoltage=f"@{base}",
+            PowerTransformerEnd__PowerTransformer="@T3",
+            TransformerEnd__endNumber=sequence,
+        )
+
+    add("GEN1", "SynchronousMachine", "Generator 1", Equipment__inService=True)
+    terminals("GEN1", ("CN1a", "TN1"))
+    add("SH2", "LinearShuntCompensator", "Shunt 2")
+    terminals("SH2", ("CN2", "TN2"))
+    add("LD4", "ConformLoad", "Load 4", Equipment__inService=False)
+    terminals("LD4", ("CN4", "TN4"))
+
+    add("BAR1", "BusbarSection", "Busbar 1")
+    terminals("BAR1", ("CN1a", "TN1"))
+
+    if locations:
+        points = {
+            "S1": [(10.75, 59.91)],
+            "S2": [(5.32, 60.39)],
+            "S3": [(10.40, 63.43)],
+            "L12": [(10.75, 59.91), (8.0, 60.8), (5.32, 60.39)],
+            "L23": [(5.32, 60.39), (10.40, 63.43)],
+        }
+        for key, coordinates in points.items():
+            location = URIRef(f"{MINI}LOC-{key}")
+            graph.add((location, rdf_type, URIRef(f"{CIM}Location")))
+            graph.add((location, mrid, Literal(f"LOC-{key}")))
+            if key.startswith("S"):
+                graph.add(
+                    (
+                        location,
+                        URIRef(f"{CIM}Location.PowerSystemResources"),
+                        URIRef(f"{MINI}{key}"),
+                    )
+                )
+            else:
+                graph.add(
+                    (
+                        URIRef(f"{MINI}{key}"),
+                        URIRef(f"{CIM}PowerSystemResource.Location"),
+                        location,
+                    )
+                )
+            for number, (x, y) in enumerate(coordinates, start=1):
+                point = URIRef(f"{MINI}PT-{key}-{number}")
+                graph.add((point, rdf_type, URIRef(f"{CIM}PositionPoint")))
+                graph.add((point, URIRef(f"{CIM}PositionPoint.Location"), location))
+                graph.add((point, URIRef(f"{CIM}PositionPoint.xPosition"), Literal(x)))
+                graph.add((point, URIRef(f"{CIM}PositionPoint.yPosition"), Literal(y)))
+                graph.add(
+                    (
+                        point,
+                        URIRef(f"{CIM}PositionPoint.sequenceNumber"),
+                        Literal(number),
+                    )
+                )
+
+    if diagrams:
+        orientation = URIRef(f"{CIM}Diagram.orientation")
+        negative = URIRef(f"{CIM}OrientationKind.negative")
+        for key, label in (("OVERVIEW", "Overview"), ("ST1", "Station 1")):
+            diagram = add(f"DG-{key}", "Diagram", label)
+            graph.add((diagram, orientation, negative))
+
+        objects = {
+            "OVERVIEW": {
+                "S1": [(100.0, 100.0)],
+                "S2": [(0.0, 120.0)],
+                "S3": [(60.0, 0.0)],
+                "L12": [(100.0, 100.0), (50.0, 90.0), (0.0, 120.0)],
+            },
+            "ST1": {
+                "CN1a": [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)],
+                "CN1b": [(20.0, 10.0)],
+            },
+        }
+        for diagram_key, members in objects.items():
+            for target, coordinates in members.items():
+                object_id = f"DO-{diagram_key}-{target}"
+                add(
+                    object_id,
+                    "DiagramObject",
+                    DiagramObject__Diagram=f"@DG-{diagram_key}",
+                    DiagramObject__IdentifiedObject=f"@{target}",
+                )
+                for number, (x, y) in enumerate(coordinates, start=1):
+                    point = add(
+                        f"DOP-{diagram_key}-{target}-{number}",
+                        "DiagramObjectPoint",
+                        DiagramObjectPoint__DiagramObject=f"@{object_id}",
+                        DiagramObjectPoint__xPosition=x,
+                        DiagramObjectPoint__yPosition=y,
+                        DiagramObjectPoint__sequenceNumber=number,
+                    )
+                    del point
+
+    if results:
+        for tn, volts, angle in (
+            ("TN1", 404.0, 0.0),
+            ("TN2", 398.5, -2.5),
+            ("TN3", 401.2, -4.0),
+            ("TN4", 131.0, -6.0),
+        ):
+            add(
+                f"SVV-{tn}",
+                "SvVoltage",
+                SvVoltage__TopologicalNode=f"@{tn}",
+                SvVoltage__v=volts,
+                SvVoltage__angle=angle,
+            )
+        for terminal, p, q in (
+            ("L12.T1", 100.0, 30.0),
+            ("L12.T2", -99.0, -28.0),
+            ("L23.T1", -50.0, -10.0),
+            ("L23.T2", 50.5, 9.0),
+        ):
+            add(
+                f"SVP-{terminal}",
+                "SvPowerFlow",
+                SvPowerFlow__Terminal=f"@{terminal}",
+                SvPowerFlow__p=p,
+                SvPowerFlow__q=q,
+            )
+        add("OLS-L12", "OperationalLimitSet", OperationalLimitSet__Terminal="@L12.T1")
+        for label, amps in (("A", 300.0), ("B", 450.0)):
+            add(
+                f"CL-L12-{label}",
+                "CurrentLimit",
+                OperationalLimit__OperationalLimitSet="@OLS-L12",
+                CurrentLimit__value=amps,
+            )
+
+    if ontology:
+        for child, parent in (
+            ("ACLineSegment", "Conductor"),
+            ("Conductor", "ConductingEquipment"),
+            ("Breaker", "ProtectedSwitch"),
+            ("CustomBreaker", "ProtectedSwitch"),
+            ("ProtectedSwitch", "Switch"),
+            ("Disconnector", "Switch"),
+            ("Switch", "ConductingEquipment"),
+            ("ConformLoad", "EnergyConsumer"),
+            ("EnergyConsumer", "ConductingEquipment"),
+        ):
+            graph.add(
+                (
+                    URIRef(f"{CIM}{child}"),
+                    URIRef(RDFS_SUBCLASS_OF),
+                    URIRef(f"{CIM}{parent}"),
+                )
+            )
+        add("CB9", "CustomBreaker", "Custom breaker 9", Switch__open=False)
+        terminals("CB9", ("CN3", "TN3"), ("CN4", "TN4"))
+        add("MYS", "MysteryDevice", "Mystery")
+        terminals("MYS", ("CN3", "TN3"))
+
+    return graph
