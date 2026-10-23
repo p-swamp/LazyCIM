@@ -118,19 +118,23 @@ def _terminal_flows(repo: CIMRepository) -> dict[str, tuple[float, float]]:
 def branch_flows(
     repo: CIMRepository, graph: GridGraph
 ) -> dict[str, tuple[float, float]]:
-    """Active and reactive power ``(p, q)`` into each branch, from ``SvPowerFlow``.
+    """Active and reactive power ``(p, q)`` along each branch, from ``SvPowerFlow``.
 
-    Read at the first terminal of the branch that has a result, so a positive
-    ``p`` means power flowing from the branch's first node towards its last.
-    Branches without a result are left out.
+    A positive ``p`` means power flowing from the branch's first node towards
+    its last. ``SvPowerFlow`` is the power flowing *into* the equipment at a
+    terminal, so it is read at the first terminal as it is, or at the last one
+    turned round when the first has no result. Branches without a result at
+    either end are left out.
     """
     terminals = _terminals(repo, graph)
     flows = _terminal_flows(repo)
     result: dict[str, tuple[float, float]] = {}
     for branch_id, ids in terminals.items():
-        read = next((flows[t] for t in ids if t in flows), None)
-        if read is not None:
-            result[branch_id] = read
+        if ids[0] in flows:
+            result[branch_id] = flows[ids[0]]
+        elif len(ids) > 1 and ids[-1] in flows:
+            p, q = flows[ids[-1]]
+            result[branch_id] = (-p, -q)
     return result
 
 
@@ -153,11 +157,15 @@ def _ratings(repo: CIMRepository) -> dict[str, float]:
 
 
 def loading(repo: CIMRepository, graph: GridGraph) -> ValueOverlay:
-    """Loading of each rated branch as a fraction of its lowest current limit.
+    """Loading of each rated branch as a fraction of its current limit.
 
-    The current is taken from the apparent power at the branch's first terminal
-    with a result, and the voltage at its first node. A branch with no result,
-    no limit or no voltage is left out.
+    Each end with a result is measured on its own: the current from the
+    apparent power at that terminal and the nominal voltage of the node there,
+    over the lowest current limit on that terminal. Both ends of a line are at
+    one voltage, so an end without a limit takes the other end's; a
+    transformer's ends are not, so each needs its own. The branch's loading is
+    that of its more loaded end. A branch with no end that has a result, a
+    limit and a voltage is left out.
 
     Raises
     ------
@@ -171,20 +179,32 @@ def loading(repo: CIMRepository, graph: GridGraph) -> ValueOverlay:
     data: dict[str, float] = {}
     for branch_id, ids in terminals.items():
         branch = graph.branches[branch_id]
-        flowing = next((t for t in ids if t in flows), None)
-        if flowing is None:
-            continue
-        limits = [
-            ratings[t]
-            for t in ([flowing] if flowing in ratings else ids)
-            if t in ratings
-        ]
-        kv = graph.nodes[branch.nodes[0]].nominal_kv or branch.nominal_kv
-        if not limits or not kv:
-            continue
-        p, q = flows[flowing]
-        amps = math.hypot(p, q) * 1000.0 / (math.sqrt(3) * kv)
-        data[branch_id] = amps / min(limits)
+        # Terminal i is at nodes[i] when every terminal reached its own node.
+        at = (
+            dict(zip(ids, branch.nodes, strict=True))
+            if len(ids) == len(branch.nodes)
+            else {}
+        )
+        shared = [ratings[t] for t in ids if t in ratings]
+        ends: list[float] = []
+        for terminal in ids:
+            if terminal not in flows:
+                continue
+            if terminal in ratings:
+                limit = ratings[terminal]
+            elif branch.kind != "transformer" and shared:
+                limit = min(shared)
+            else:
+                continue
+            node = at.get(terminal, branch.nodes[0])
+            kv = graph.nodes[node].nominal_kv or branch.nominal_kv
+            if not kv:
+                continue
+            p, q = flows[terminal]
+            amps = math.hypot(p, q) * 1000.0 / (math.sqrt(3) * kv)
+            ends.append(amps / limit)
+        if ends:
+            data[branch_id] = max(ends)
 
     if not data:
         raise ValueError("No branch has both a power flow result and a current rating.")

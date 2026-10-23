@@ -83,6 +83,38 @@ def test_flow_is_read_at_the_first_terminal(solved_repository, graph):
     assert flows["L23"] == (-50.0, -10.0)
 
 
+@pytest.fixture
+def only_far_ends(monkeypatch):
+    """Keep the flow results of each branch's second terminal only."""
+    from lazycim.viz import results
+
+    read = results._terminal_flows
+
+    def far_ends(repo):
+        return {t: pq for t, pq in read(repo).items() if t.endswith(".T2")}
+
+    monkeypatch.setattr(results, "_terminal_flows", far_ends)
+
+
+def test_a_flow_read_at_the_far_terminal_is_turned_round(
+    solved_repository, graph, only_far_ends
+):
+    """p at the last terminal is power into the branch there, so it flows last to first."""
+    flows = branch_flows(solved_repository, graph)
+
+    assert flows["L12"] == (99.0, 28.0)
+    assert flows["L23"] == (-50.5, -9.0)
+
+
+def test_flow_arrows_point_the_same_way_whichever_end_was_read(
+    solved_repository, graph, only_far_ends
+):
+    arrows = flow_arrows(solved_repository, graph)
+
+    assert arrows.flows["L12"] > 0
+    assert arrows.flows["L23"] < 0
+
+
 def test_branches_without_results_have_no_flow(solved_repository, graph):
     flows = branch_flows(solved_repository, graph)
 
@@ -109,6 +141,55 @@ def test_loading_is_current_over_the_lowest_rating(solved_repository, graph):
     assert result.data == {"L12": pytest.approx(current / 300.0)}
     assert result.label == "Loading (p.u.)"
     assert result.target == "branch"
+
+
+def test_loading_takes_the_more_loaded_end(solved_repository, graph, monkeypatch):
+    from lazycim.viz import results
+
+    monkeypatch.setattr(
+        results,
+        "_terminal_flows",
+        lambda repo: {"L12.T1": (100.0, 30.0), "L12.T2": (-200.0, -60.0)},
+    )
+
+    current = math.hypot(200.0, 60.0) * 1000 / (math.sqrt(3) * 400.0)
+    assert loading(solved_repository, graph).data == {
+        "L12": pytest.approx(current / 300.0)
+    }
+
+
+def test_a_transformer_end_is_measured_against_its_own_voltage_and_limit(
+    solved_repository, graph, monkeypatch
+):
+    """The 132 kV current must not be divided by a limit set on the 400 kV side."""
+    from lazycim.viz import results
+
+    monkeypatch.setattr(
+        results, "_terminal_flows", lambda repo: {"T3.T2": (-50.0, -10.0)}
+    )
+    monkeypatch.setattr(
+        results, "_ratings", lambda repo: {"T3.T1": 100.0, "L12.T1": 300.0}
+    )
+
+    with pytest.raises(ValueError, match="rating"):
+        loading(solved_repository, graph)
+
+    monkeypatch.setattr(results, "_ratings", lambda repo: {"T3.T2": 250.0})
+
+    current = math.hypot(50.0, 10.0) * 1000 / (math.sqrt(3) * 132.0)
+    assert loading(solved_repository, graph).data == {
+        "T3": pytest.approx(current / 250.0)
+    }
+
+
+def test_a_line_end_without_a_limit_borrows_the_other_ends(
+    solved_repository, graph, only_far_ends
+):
+    """Both ends of a line are at one voltage, so one rating serves both."""
+    current = math.hypot(99.0, 28.0) * 1000 / (math.sqrt(3) * 400.0)
+    assert loading(solved_repository, graph).data == {
+        "L12": pytest.approx(current / 300.0)
+    }
 
 
 def test_loading_leaves_out_branches_without_a_rating(solved_repository, graph):

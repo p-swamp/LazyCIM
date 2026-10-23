@@ -76,8 +76,11 @@ print(solved.to_svg())
 ```
 
 *Drawn from the Nordic44 test model, Statnett SF, licensed CC BY-NC-SA 4.0.*
-Loading is read at the first terminal of a branch that has a result, with the
-voltage of its first node; a branch with no rating is left out.
+Each end of a branch is measured on its own: the current at that terminal,
+at the nominal voltage of the node there, over that terminal's lowest current
+limit. A line's end without a limit takes the other end's; a transformer's end
+needs its own. A branch shows its more loaded end, and one with no rating is
+left out. Flow arrows read the first terminal, or the last one turned round.
 
 ## When it is drawn
 
