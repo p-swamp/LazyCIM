@@ -131,6 +131,93 @@ def test_separate_islands_do_not_overlap():
     assert max(xs_left) < min(xs_right) or max(xs_right) < min(xs_left)
 
 
+def ring(*ids: str) -> GridGraph:
+    graph = chain(*ids)
+    closing = GridBranch(
+        f"{ids[-1]}{ids[0]}", "", "line", "ACLineSegment", (ids[-1], ids[0])
+    )
+    return GridGraph("bus", graph.nodes, {**graph.branches, closing.id: closing}, {})
+
+
+def _shape(layout: Layout, ids: str) -> list[tuple[float, float]]:
+    """An island's positions relative to its first node: where it sits aside."""
+    x0, y0 = layout[ids[0]]
+    return [(round(layout[n][0] - x0, 9), round(layout[n][1] - y0, 9)) for n in ids]
+
+
+def test_an_island_is_laid_out_the_same_whatever_else_is_in_the_graph():
+    """Editing one island must not move the nodes of another."""
+    island = ring("a", "b", "c", "d")
+    small = ring("p", "q", "r", "s", "t")
+    larger = ring("p", "q", "r", "s", "t", "u")
+
+    def together(other: GridGraph) -> GridGraph:
+        return GridGraph(
+            "bus",
+            {**island.nodes, **other.nodes},
+            {**island.branches, **other.branches},
+            {},
+        )
+
+    with_small = auto_layout(together(small), "stress")
+    with_larger = auto_layout(together(larger), "stress")
+
+    assert _shape(with_small, "abcd") == _shape(with_larger, "abcd")
+
+
+def lattice(side: int) -> GridGraph:
+    """A square mesh, side x side, with two chords: no tree, no symmetry to luck into."""
+    ids = [f"n{r}_{c}" for r in range(side) for c in range(side)]
+    nodes = {n: GridNode(n, n, "bus", 420.0) for n in ids}
+    pairs = [(f"n{r}_{c}", f"n{r}_{c + 1}") for r in range(side) for c in range(side - 1)]
+    pairs += [(f"n{r}_{c}", f"n{r + 1}_{c}") for r in range(side - 1) for c in range(side)]
+    pairs += [("n0_0", f"n{side - 1}_{side - 1}"), (f"n0_{side - 1}", f"n{side // 2}_0")]
+    branches = {
+        f"{a}-{b}": GridBranch(f"{a}-{b}", "", "line", "ACLineSegment", (a, b))
+        for a, b in pairs
+    }
+    return GridGraph("bus", nodes, branches, {})
+
+
+def test_the_stress_solver_runs_until_the_drawing_settles():
+    """One more majorisation step must find almost nothing left to gain."""
+    import numpy as np
+
+    from lazycim.viz.layout import auto
+
+    component = auto._simple(lattice(7))
+    order = sorted(component)
+    distances = auto._hop_matrix(component, order)
+    weights = auto._weights(distances)
+    inverse = np.linalg.pinv(auto._laplacian(weights))
+
+    placed = auto._stress(component, 0)
+    final = np.array([placed[n] for n in order])
+    further, now = auto._stress_step(final, distances, weights, lambda rhs: inverse @ rhs)
+    _, then = auto._stress_step(further, distances, weights, lambda rhs: inverse @ rhs)
+
+    assert now - then < 1e-3 * now
+
+
+def test_the_layout_does_not_depend_on_the_signs_linear_algebra_picks(monkeypatch):
+    """An eigenvector and its negative are both right; LAPACK builds pick either."""
+    import numpy as np
+
+    from lazycim.viz.layout import auto
+
+    graph = ring("a", "b", "c", "d", "e", "f")
+    plain = auto_layout(graph, "stress")
+    eigh = np.linalg.eigh
+
+    def flipped(matrix):
+        values, vectors = eigh(matrix)
+        return values, -vectors
+
+    monkeypatch.setattr(auto.np.linalg, "eigh", flipped)
+
+    assert auto_layout(graph, "stress").positions == pytest.approx(plain.positions)
+
+
 # ======================================================
 # Radial
 # ======================================================

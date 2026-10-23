@@ -29,6 +29,7 @@ otherwise.
 from __future__ import annotations
 
 import math
+import zlib
 from collections import deque
 from collections.abc import Callable
 
@@ -106,16 +107,15 @@ def auto_layout(
         return Layout(_layered(graph, simple, seed))
 
     root_nodes = _root_candidates(graph, simple, root)
-    rng = np.random.default_rng(seed)
 
     if method == "grid":
-        spread = _pack(simple, lambda component: _stress(component, rng))
+        spread = _pack(simple, lambda component: _stress(component, seed))
         return Layout(_snap(spread))
 
     def place(component: nx.Graph) -> dict[str, Point]:
         if method == "radial":
             return _radial(component, _choose_root(component, root_nodes))
-        return _stress(component, rng)
+        return _stress(component, seed)
 
     return Layout(_pack(simple, place))
 
@@ -156,7 +156,6 @@ def complete_layout(
         fresh.bars = bars
         return fresh
 
-    rng = np.random.default_rng(seed)
     unit = _unit_length(simple, known)
     positions: dict[str, Point] = dict(known)
     stranded: list[nx.Graph] = []
@@ -166,7 +165,7 @@ def complete_layout(
         if not free:
             continue
         if any(n in known for n in component):
-            positions.update(_stress_fixed(component, known, unit, rng))
+            positions.update(_stress_fixed(component, known, unit, seed))
         else:
             stranded.append(component)
 
@@ -301,30 +300,92 @@ def _snap(positions: dict[str, Point]) -> dict[str, Point]:
 # ======================================================
 
 _STRESS_ITERATIONS = 300
+#: Stop once an iteration lowers the stress by less than this share of it.
 _STRESS_TOLERANCE = 1e-5
 
 
-def _hop_matrix(component: nx.Graph, order: list[str]) -> np.ndarray:
+def _island_rng(seed: int, component: nx.Graph) -> np.random.Generator:
+    """A generator for one island, from the seed and the island's own nodes.
+
+    One shared generator would make an island's layout depend on how many
+    numbers the islands before it drew: editing one would move the others.
+    """
+    return np.random.default_rng([seed, zlib.crc32(min(component).encode("utf-8"))])
+
+
+def _hop_matrix(
+    component: nx.Graph, order: list[str], sources: list[str] | None = None
+) -> np.ndarray:
+    """Hops from each source (every node by default) to every node, in ``order``.
+
+    A breadth-first search from all the sources at once, a level at a time, in
+    numpy: each level ORs, for every node, the frontiers of its neighbours.
+    """
     index = {node: i for i, node in enumerate(order)}
-    distances = np.zeros((len(order), len(order)))
-    for source, lengths in nx.all_pairs_shortest_path_length(component):
-        for target, hops in lengths.items():
-            distances[index[source], index[target]] = hops
+    rows = [index[s] for s in (order if sources is None else sources)]
+    edges = np.array(
+        [(index[a], index[b]) for a, b in component.edges if a != b], dtype=np.int64
+    ).reshape(-1, 2)
+    # Both directions, grouped by the node reached, for reduceat.
+    heads = np.concatenate([edges[:, 1], edges[:, 0]])
+    tails = np.concatenate([edges[:, 0], edges[:, 1]])
+    by_head = np.argsort(heads, kind="stable")
+    heads, tails = heads[by_head], tails[by_head]
+    reached, starts = np.unique(heads, return_index=True)
+
+    distances = np.full((len(rows), len(order)), -1.0)
+    frontier = np.zeros((len(order), len(rows)), dtype=np.uint8)  # node x source
+    frontier[rows, np.arange(len(rows))] = 1
+    seen = frontier.astype(bool)
+    distances[np.arange(len(rows)), rows] = 0.0
+    level = 0
+    while frontier.any() and len(tails):
+        level += 1
+        grown = np.zeros_like(frontier)
+        grown[reached] = np.maximum.reduceat(frontier[tails], starts, axis=0)
+        new = grown.astype(bool) & ~seen
+        if not new.any():
+            break
+        distances[new.T] = level
+        seen |= new
+        frontier = new.astype(np.uint8)
     return distances
 
 
 def _classical_start(distances: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """Torgerson's classical scaling, a deterministic and usually good start."""
-    n = len(distances)
-    centring = np.eye(n) - np.ones((n, n)) / n
-    gram = -0.5 * centring @ (distances**2) @ centring
+    squared = distances**2
+    # Double centring by row and column means: what J D J computes, in n^2.
+    gram = -0.5 * (
+        squared
+        - squared.mean(axis=0)[None, :]
+        - squared.mean(axis=1)[:, None]
+        + squared.mean()
+    )
     values, vectors = np.linalg.eigh(gram)
     top = np.argsort(values)[::-1][:2]
     scale = np.sqrt(np.clip(values[top], 0.0, None))
     start = vectors[:, top] * scale
+    # An eigenvector's sign is arbitrary, and LAPACK builds differ on it: fix it,
+    # so one seed gives one layout on every machine, not its mirror image.
+    largest = np.argmax(np.abs(start), axis=0)
+    start *= np.where(start[largest, [0, 1]] < 0, -1.0, 1.0)
     # Tiny jitter, so a path or a symmetric star does not start exactly flat or
     # stack nodes on one point.
     return start + rng.normal(scale=1e-3, size=start.shape)
+
+
+def _separation(positions: np.ndarray) -> np.ndarray:
+    """Pairwise drawn distances, through the Gram matrix: n x n, not n x n x 2."""
+    squared = np.einsum("ij,ij->i", positions, positions)
+    gram = squared[:, None] + squared[None, :] - 2.0 * positions @ positions.T
+    return np.sqrt(np.maximum(gram, 0.0))
+
+
+def _stress_value(
+    separation: np.ndarray, distances: np.ndarray, weights: np.ndarray
+) -> float:
+    return float((weights * (separation - distances) ** 2).sum() / 2.0)
 
 
 def _stress_step(
@@ -332,13 +393,22 @@ def _stress_step(
     distances: np.ndarray,
     weights: np.ndarray,
     solve: Callable[[np.ndarray], np.ndarray],
-) -> np.ndarray:
-    separation = np.linalg.norm(positions[:, None, :] - positions[None, :, :], axis=2)
+) -> tuple[np.ndarray, float]:
+    """One majorisation step, and the stress of the positions it started from."""
+    separation = _separation(positions)
+    stress = _stress_value(separation, distances, weights)
     np.fill_diagonal(separation, 1.0)
     ratio = -weights * distances / np.maximum(separation, 1e-9)
     np.fill_diagonal(ratio, 0.0)
     np.fill_diagonal(ratio, -ratio.sum(axis=1))
-    return solve(ratio @ positions)
+    return solve(ratio @ positions), stress
+
+
+def _settled(before: float, after: float) -> bool:
+    """Whether a step lowered the stress by too little to go on; never the first."""
+    return math.isfinite(before) and before - after <= _STRESS_TOLERANCE * max(
+        before, 1e-12
+    )
 
 
 def _weights(distances: np.ndarray) -> np.ndarray:
@@ -351,7 +421,7 @@ def _laplacian(weights: np.ndarray) -> np.ndarray:
     return np.diag(weights.sum(axis=1)) - weights
 
 
-def _stress(component: nx.Graph, rng: np.random.Generator) -> dict[str, Point]:
+def _stress(component: nx.Graph, seed: int) -> dict[str, Point]:
     order = sorted(component)
     if len(order) == 1:
         return {order[0]: (0.0, 0.0)}
@@ -361,16 +431,23 @@ def _stress(component: nx.Graph, rng: np.random.Generator) -> dict[str, Point]:
     distances = _hop_matrix(component, order)
     weights = _weights(distances)
     laplacian = _laplacian(weights)
-    inverse = np.linalg.pinv(laplacian)
-    positions = _classical_start(distances, rng)
+    # The Laplacian is singular (any shift solves it), so pin the first node and
+    # invert the rest once: a fraction of what a pseudo-inverse's SVD costs.
+    reduced = np.linalg.inv(laplacian[1:, 1:])
 
+    def solve(rhs: np.ndarray) -> np.ndarray:
+        solved = np.zeros_like(rhs)
+        solved[1:] = reduced @ rhs[1:]
+        return solved - solved.mean(axis=0)
+
+    positions = _classical_start(distances, _island_rng(seed, component))
+    before = math.inf
     for _ in range(_STRESS_ITERATIONS):
-        updated = _stress_step(positions, distances, weights, lambda rhs: inverse @ rhs)
-        updated -= updated.mean(axis=0)
-        moved = np.abs(updated - (positions - positions.mean(axis=0))).max()
+        updated, stress = _stress_step(positions, distances, weights, solve)
         positions = updated
-        if moved < _STRESS_TOLERANCE:
+        if _settled(before, stress):
             break
+        before = stress
 
     return {
         node: (float(x), float(y))
@@ -382,9 +459,10 @@ def _stress_fixed(
     component: nx.Graph,
     known: dict[str, Point],
     unit: float,
-    rng: np.random.Generator,
+    seed: int,
 ) -> dict[str, Point]:
     """Place the free nodes of an island around the ones that are already fixed."""
+    rng = _island_rng(seed, component)
     order = sorted(component)
     fixed = [i for i, n in enumerate(order) if n in known]
     free = [i for i, n in enumerate(order) if n not in known]
@@ -402,22 +480,23 @@ def _stress_fixed(
         positions[i] = np.mean(placed, axis=0) if placed else anchors
     positions[free] += rng.normal(scale=0.05 * unit, size=(len(free), 2))
 
-    v_free = laplacian[np.ix_(free, free)]
+    # Factored once: the fixed nodes never move, so the system never changes.
+    v_free = np.linalg.inv(laplacian[np.ix_(free, free)])
     v_fixed = laplacian[np.ix_(free, fixed)]
     x_fixed = positions[fixed]
 
     def solve(rhs: np.ndarray) -> np.ndarray:
-        solved = np.linalg.solve(v_free, rhs[free] - v_fixed @ x_fixed)
         result = positions.copy()
-        result[free] = solved
+        result[free] = v_free @ (rhs[free] - v_fixed @ x_fixed)
         return result
 
+    before = math.inf
     for _ in range(_STRESS_ITERATIONS):
-        updated = _stress_step(positions, distances, weights, solve)
-        moved = np.abs(updated - positions).max()
+        updated, stress = _stress_step(positions, distances, weights, solve)
         positions = updated
-        if moved < _STRESS_TOLERANCE * unit:
+        if _settled(before, stress):
             break
+        before = stress
 
     return {order[i]: (float(positions[i][0]), float(positions[i][1])) for i in free}
 
@@ -500,8 +579,7 @@ def _layers(graph: GridGraph, simple: nx.Graph) -> dict[str, int]:
 
 def _layered(graph: GridGraph, simple: nx.Graph, seed: int) -> dict[str, Point]:
     layer = _layers(graph, simple)
-    rng = np.random.default_rng(seed)
-    start = _pack(simple, lambda component: _stress(component, rng))
+    start = _pack(simple, lambda component: _stress(component, seed))
 
     rows: dict[int, list[str]] = {}
     for node_id in sorted(layer):
