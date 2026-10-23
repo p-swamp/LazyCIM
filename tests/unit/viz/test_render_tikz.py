@@ -53,6 +53,33 @@ def test_a_line_is_one_draw_command_with_a_named_colour():
     )
 
 
+@pytest.mark.parametrize(
+    ("given", "defined"),
+    [
+        ("red", "FF0000"),
+        ("#f80", "FF8800"),
+        ("tab:blue", "1F77B4"),
+        ("#FF000080", "FF0000"),
+    ],
+)
+def test_any_colour_matplotlib_reads_is_defined_as_six_hex_digits(given, defined):
+    """LaTeX's HTML colour model takes exactly six hex digits, nothing else."""
+    out = scene_to_tikz(scene_of(Polyline(((0, 0), (10, 0)), given, 1.0)))
+
+    assert f"\\definecolor{{lc0}}{{HTML}}{{{defined}}}\n" in out
+
+
+def test_one_colour_written_two_ways_is_defined_once():
+    out = scene_to_tikz(
+        scene_of(
+            Polyline(((0, 0), (10, 0)), "red", 1.0),
+            Polyline(((0, 5), (10, 5)), "#FF0000", 1.0),
+        )
+    )
+
+    assert out.count("\\definecolor") == 1
+
+
 def test_dashes_and_fading_become_options():
     scene = scene_of(
         Polyline(((0, 0), (10, 0)), "#000000", 1.0, dashes=(6.0, 2.0), alpha=0.35)

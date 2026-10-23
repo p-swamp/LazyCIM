@@ -277,7 +277,20 @@ def values(
 
 
 def highlight(*objects: Any, color: str | None = None) -> Highlight:
-    """Emphasise nodes, branches or attachments."""
+    """Emphasise nodes, branches or attachments.
+
+    Raises
+    ------
+    ValueError
+        For a colour matplotlib cannot read; any it can is kept as ``#rrggbb``.
+    """
+    if color is not None:
+        from matplotlib.colors import to_hex
+
+        try:
+            color = to_hex(color, keep_alpha=False)
+        except ValueError:
+            raise ValueError(f"{color!r} is not a colour.") from None
     return Highlight(tuple(_identifiers(objects)), color)
 
 

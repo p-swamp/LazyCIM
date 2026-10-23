@@ -235,6 +235,16 @@ def test_a_flow_must_be_a_number():
         overlay.flows({"AB": "lots"})
 
 
+def test_a_highlight_colour_is_kept_as_hex():
+    assert overlay.highlight("A", color="red").color == "#ff0000"
+    assert overlay.highlight("A").color is None
+
+
+def test_a_highlight_colour_nobody_can_draw_is_refused_at_once():
+    with pytest.raises(ValueError, match="colour"):
+        overlay.highlight("A", color="reddish")
+
+
 def test_infinite_values_are_dropped_like_missing_ones():
     """An infinite value would stretch the colour scale to infinity."""
     data = {"A": 1.0, "B": math.inf, "C": -math.inf, "D": 3.0}

@@ -97,8 +97,12 @@ class _Writer:
         self.colors: dict[str, str] = {}
         self.lines: list[str] = []
 
-    def color(self, hex_color: str) -> str:
-        key = hex_color.lstrip("#").upper()
+    def color(self, color: str) -> str:
+        # LaTeX's HTML model takes exactly six hex digits: no names, no short
+        # forms, no alpha (alpha is an option of its own).
+        from matplotlib.colors import to_hex
+
+        key = to_hex(color, keep_alpha=False).lstrip("#").upper()
         if key not in self.colors:
             self.colors[key] = f"lc{len(self.colors)}"
         return self.colors[key]
