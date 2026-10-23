@@ -108,8 +108,8 @@ not be loaded — that is the first thing to check. See
 
 ## The demo model's profiles
 
-The demo loads seven RDFS profiles. Six are the ones the test suite uses (EQ,
-EQBD, GL, TP, SV and SSH); Operation (OP) comes on top, so the Measurement
+The demo loads eight RDFS profiles. Seven are the ones the test suite uses (EQ,
+EQBD, GL, TP, SV, SSH and DL); Operation (OP) comes on top, so the Measurement
 classes have a schema:
 
 ```python
@@ -119,11 +119,12 @@ from lazycim.demo import cgmes_profile_files
 files = cgmes_profile_files()
 index = ProfileIndex.from_files(*files)
 
-assert len(files) == 7
-assert set(index.keywords.values()) == {"EQ", "EQBD", "GL", "TP", "SV", "SSH", "OP"}
+assert len(files) == 8
+assert set(index.keywords.values()) == {"EQ", "EQBD", "GL", "TP", "SV", "SSH", "DL", "OP"}
 ```
 
-Nordic44's *instance* data covers EQ, GL, TP, SSH and SV — there is no
+Nordic44's *instance* data covers EQ, GL, TP, SSH, SV and DL (the diagram
+layout) — there is no
 Operation data, which is why `Analog` has a schema but no members until you
 create one.
 

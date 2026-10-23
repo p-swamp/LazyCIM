@@ -150,7 +150,7 @@ from lazycim.demo import CIM100, cgmes_profile_files, nordic44_files
 backend = OxigraphBackend("nordic44")
 placed = backend.load_cgmes(nordic44_files(), cgmes_profile_files())
 
-assert sorted(placed) == ["EQ", "GL", "SSH", "SV", "TP"]
+assert sorted(placed) == ["DL", "EQ", "GL", "SSH", "SV", "TP"]
 assert "cgmes:model:SSH" in backend.graph_names()
 assert "cgmes:schema:EQ" in backend.graph_names()
 
