@@ -43,7 +43,7 @@ def scene(small_grid):
 
 @pytest.fixture
 def figure(small_grid, scene):
-    return Figure(small_grid, Layout(POSITIONS), lambda overlays: scene)
+    return Figure(small_grid, Layout(POSITIONS), lambda overlays, layout: scene)
 
 
 # ======================================================

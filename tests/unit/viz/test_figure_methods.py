@@ -89,6 +89,58 @@ def test_saving_draws_what_was_added(small_grid, tmp_path):
     assert "Hello" in (tmp_path / "grid.tikz").read_text(encoding="utf-8")
 
 
+def _where(figure, node_id):
+    (marker,) = [m for m in figure.scene.of_kind("node") if m.id == node_id]
+    return marker.position
+
+
+def test_moving_a_node_after_drawing_redraws_the_figure(small_grid):
+    figure = draw(small_grid)
+    node = next(iter(figure.graph.nodes))
+    before = _where(figure, node)
+
+    x, y = figure.layout[node]
+    figure.layout.update({node: (x + 50.0, y + 50.0)})
+
+    assert _where(figure, node) != before
+
+
+def test_editing_the_layout_in_place_redraws_the_figure_too(small_grid):
+    """As a notebook does: ``figure.layout.positions[...] = ...``."""
+    figure = draw(small_grid)
+    node = next(iter(figure.graph.nodes))
+    before = _where(figure, node)
+
+    x, y = figure.layout[node]
+    figure.layout.positions[node] = (x - 50.0, y - 50.0)
+
+    assert _where(figure, node) != before
+
+
+def test_a_layout_put_in_place_of_the_old_one_is_drawn(small_grid):
+    figure = draw(small_grid)
+    node = next(iter(figure.graph.nodes))
+    before = _where(figure, node)
+
+    moved = figure.layout.copy()
+    x, y = moved[node]
+    figure.layout = moved.update({node: (x + 50.0, y)})
+
+    assert _where(figure, node) != before
+
+
+def test_the_matplotlib_figure_follows_a_layout_edit(small_grid):
+    pytest.importorskip("matplotlib")
+    figure = draw(small_grid)
+    first = figure.to_matplotlib()
+
+    node = next(iter(figure.graph.nodes))
+    x, y = figure.layout[node]
+    figure.layout.update({node: (x + 50.0, y)})
+
+    assert figure.to_matplotlib() is not first
+
+
 def test_the_matplotlib_figure_is_kept_until_something_changes(small_grid):
     pytest.importorskip("matplotlib")
     figure = draw(small_grid)

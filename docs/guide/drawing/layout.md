@@ -78,7 +78,8 @@ and direction for a single-line diagram's bar.
 ## Positions of your own
 
 `figure.layout` is where everything went: a mapping from mRID to position. Move
-a few nodes by hand, save it as a JSON sidecar, and pass the file back as
+a few nodes by hand, and the figure is drawn again where they now are, even if
+it was shown before. Save it as a JSON sidecar, and pass the file back as
 `layout=` to keep them where you put them. It is keyed by mRID, so it still
 applies to another selection of the same grid.
 

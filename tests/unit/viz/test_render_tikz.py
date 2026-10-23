@@ -243,7 +243,7 @@ def figure(small_grid):
             overlay.region("D", "E", label="Feeder"),
         ],
     )
-    return Figure(small_grid, Layout(positions), lambda overlays: scene)
+    return Figure(small_grid, Layout(positions), lambda overlays, layout: scene)
 
 
 def test_a_real_figure_is_a_balanced_tikzpicture(figure):

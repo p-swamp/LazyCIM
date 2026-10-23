@@ -14,6 +14,7 @@ from lazycim.viz import select as selection_module
 from lazycim.viz.figure import Figure
 from lazycim.viz.graph import GridGraph
 from lazycim.viz.kinds import get_kind
+from lazycim.viz.layout.core import Layout
 from lazycim.viz.layout.specs import resolve_layout
 from lazycim.viz.overlay import Overlay
 from lazycim.viz.scene import Scene
@@ -161,8 +162,8 @@ def draw(
     if chosen_kind.check is not None:
         chosen_kind.check(graph, positions, **options)
 
-    def build(overlays: tuple[Overlay, ...]) -> Scene:
-        return chosen_kind.build(graph, positions, overlays=overlays, **options)
+    def build(overlays: tuple[Overlay, ...], layout: Layout) -> Scene:
+        return chosen_kind.build(graph, layout, overlays=overlays, **options)
 
     return Figure(graph, positions, build, repository=repository)
 

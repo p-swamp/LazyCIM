@@ -218,7 +218,7 @@ def test_the_figure_serialises_to_json(plotly_figure):
 
 
 def test_a_figure_gives_plotly_and_saves_as_html(scene, small_grid, tmp_path):
-    figure = Figure(small_grid, Layout(POSITIONS), lambda overlays: scene)
+    figure = Figure(small_grid, Layout(POSITIONS), lambda overlays, layout: scene)
 
     assert figure.to_plotly().data
     path = figure.save(tmp_path / "grid.html")
@@ -229,7 +229,7 @@ def test_a_figure_gives_plotly_and_saves_as_html(scene, small_grid, tmp_path):
 
 
 def test_the_html_is_reproducible(scene, small_grid, tmp_path):
-    figure = Figure(small_grid, Layout(POSITIONS), lambda overlays: scene)
+    figure = Figure(small_grid, Layout(POSITIONS), lambda overlays, layout: scene)
     first = figure.save(tmp_path / "a.html").read_text(encoding="utf-8")
     second = figure.save(tmp_path / "b.html").read_text(encoding="utf-8")
 

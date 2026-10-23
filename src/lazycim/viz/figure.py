@@ -33,8 +33,8 @@ __all__ = ["Figure"]
 #: Every file extension :meth:`Figure.save` writes.
 FORMATS: tuple[str, ...] = (".html", ".pdf", ".png", ".svg", ".tex", ".tikz")
 
-#: Builds the scene from the overlays added so far.
-SceneBuilder = Callable[[tuple[overlays.Overlay, ...]], Scene]
+#: Builds the scene from the overlays added so far and where things are.
+SceneBuilder = Callable[[tuple[overlays.Overlay, ...], Layout], Scene]
 
 
 class Figure:
@@ -45,9 +45,10 @@ class Figure:
     graph : GridGraph
         What was drawn, after selection.
     layout : Layout
-        Where it was drawn. Edit it with :meth:`Layout.update`, save it with
-        :meth:`Layout.save`, and pass it back as ``layout=`` to keep a
-        hand-tuned arrangement.
+        Where it was drawn. Edit it with :meth:`Layout.update` (or in place,
+        or put another layout here) and the figure is drawn again where it now
+        says; save it with :meth:`Layout.save`, and pass it back as
+        ``layout=`` to keep a hand-tuned arrangement.
 
     Examples
     --------
@@ -73,6 +74,8 @@ class Figure:
         self._overlays: list[overlays.Overlay] = []
         self._scene: Scene | None = None
         self._matplotlib: MplFigure | None = None
+        # What the scene was drawn from, to tell when the layout was edited.
+        self._drawn_layout: Layout | None = None
 
     # ------------------------------------------------------
     # Building
@@ -84,10 +87,12 @@ class Figure:
         Saving, showing and :attr:`scene` call it when something changed, so it
         is never needed; call it to settle the drawing at a given moment, for
         example to read ``scene.meta["dropped_labels"]`` before saving. Calling
-        it again with nothing added does nothing.
+        it again with nothing added and the layout as it was does nothing.
         """
-        if self._scene is None:
-            self._scene = self._build(tuple(self._overlays))
+        if self._scene is None or self.layout != self._drawn_layout:
+            self._scene = self._build(tuple(self._overlays), self.layout)
+            self._drawn_layout = self.layout.copy()
+            self._matplotlib = None
         return self
 
     @property
@@ -382,7 +387,8 @@ class Figure:
         return scene_to_tikz(self.scene, standalone=standalone)
 
     def to_matplotlib(self) -> MplFigure:
-        """The drawing as a matplotlib figure, kept until something is added."""
+        """The drawing as a matplotlib figure, kept until something changes."""
+        self.draw()
         if self._matplotlib is None:
             from lazycim.viz.render.mpl import render_scene
 
