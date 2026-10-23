@@ -125,15 +125,25 @@ def _rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
     ]
 
 
-def _resolve_level(repo: CIMRepository, level: Any) -> str:
+def _resolve_level(
+    repo: CIMRepository, level: Any, among: tuple[str, ...] | None = None
+) -> str:
+    """The level to read: the one asked for, or for ``"auto"`` the finest the
+    model has, of ``among`` when given."""
     if not (isinstance(level, str) and level == "auto"):
         return level_name(level)
 
-    for candidate in ("bus", "node"):
+    def present(candidate: str) -> bool:
         class_name = LEVEL_CLASSES[candidate]
-        if repo.query(CIMClass(class_name, class_name), polymorphic=False).exists():
+        return repo.query(CIMClass(class_name, class_name), polymorphic=False).exists()
+
+    if among is None:
+        return next((c for c in ("bus", "node") if present(c)), "substation")
+    for candidate in ("bus", "node", "substation"):
+        if candidate in among and present(candidate):
             return candidate
-    return "substation"
+    wanted = " or ".join(f"{c}s (L.{LEVEL_CLASSES[c]})" for c in among)
+    raise ValueError(f"This drawing needs {wanted}, and the model has none.")
 
 
 class _Containers:
@@ -212,9 +222,11 @@ class _Containers:
         return max(known) if known else None
 
 
-def extract_graph(repo: CIMRepository, level: Any = "auto") -> GridGraph:
+def extract_graph(
+    repo: CIMRepository, level: Any = "auto", *, among: tuple[str, ...] | None = None
+) -> GridGraph:
     """Extract the grid from a repository. See :meth:`GridGraph.from_repository`."""
-    level = _resolve_level(repo, level)
+    level = _resolve_level(repo, level, among)
     logger.trace("Extracting a {} graph", level)
 
     terminals = _rows(

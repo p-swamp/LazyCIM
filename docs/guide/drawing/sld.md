@@ -8,7 +8,8 @@ sit on their links. It takes everything `draw` takes, and `query.draw("sld")` is
 its shortcut.
 
 It draws at bus level, `level="bus"` or `"substation"`: one bus is one bar, and
-switches are not drawn. The breakers and disconnectors inside a substation are a
+switches are not drawn. Left at `"auto"`, it takes buses when the model has them,
+else substations. The breakers and disconnectors inside a substation are a
 topology at `level="node"`.
 
 ## A hand-arranged diagram

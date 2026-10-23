@@ -61,6 +61,9 @@ class DrawingKind:
         Takes what ``build`` takes and raises if it cannot be drawn, without
         drawing it. :func:`~lazycim.viz.draw` calls it at once, so a mistake is
         reported where it was made, not when the figure is first shown.
+    levels : tuple[str, ...] | None
+        The levels it can draw, finest first; ``level="auto"`` takes the finest
+        of them the model has. ``None`` means any.
     """
 
     name: str
@@ -70,6 +73,7 @@ class DrawingKind:
     snap_to_grid: bool = False
     switches: bool | None = None
     check: Callable[..., None] | None = None
+    levels: tuple[str, ...] | None = None
 
 
 _KINDS: dict[str, DrawingKind] = {}

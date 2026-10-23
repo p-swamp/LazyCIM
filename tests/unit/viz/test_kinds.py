@@ -144,6 +144,40 @@ def test_an_sld_refuses_to_draw_switches(small_grid):
         draw(small_grid, kind="sld", switches=True)
 
 
+def test_auto_draws_an_sld_at_the_finest_level_it_can_draw(mini_repository):
+    """The mini grid has buses: an SLD of it is one bar per bus."""
+    assert draw(mini_repository, kind="sld").graph.level == "bus"
+    assert draw(mini_repository).graph.level == "bus"
+
+
+def test_an_sld_of_a_model_without_buses_is_drawn_by_substation(mini_repository):
+    from lazycim.viz.extract import _resolve_level
+
+    assert _resolve_level(mini_repository, "auto", ("substation",)) == "substation"
+
+
+def test_a_model_with_nothing_an_sld_can_draw_is_told_so_plainly():
+    """The toy model has connectivity nodes only: its substations hold none of them."""
+    from lazycim.demo import load_toy
+
+    toy = load_toy()
+
+    with pytest.raises(ValueError, match="substation level") as raised:
+        draw(toy, kind="sld")
+    assert "selection" not in str(raised.value)
+    assert draw(toy).graph.level == "node"  # a topology still draws the finest
+
+
+def test_a_level_the_kind_cannot_draw_says_which_it_can(mini_repository):
+    with pytest.raises(ValueError, match=r"'bus' or 'substation'"):
+        draw(mini_repository, kind="sld", level="node")
+
+
+def test_a_kind_says_which_levels_it_draws():
+    assert get_kind("sld").levels == ("bus", "substation")
+    assert get_kind("topology").levels is None
+
+
 # ======================================================
 # What to draw: one select= argument
 # ======================================================

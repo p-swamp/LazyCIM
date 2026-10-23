@@ -56,7 +56,8 @@ def draw(
     level : str | CIMClass
         What a node stands for: ``"bus"`` (``L.TopologicalNode``), ``"node"``
         (``L.ConnectivityNode``), ``"substation"`` (``L.Substation``), or
-        ``"auto"``, the finest the model has.
+        ``"auto"``, the finest the model has of those the kind can draw: a
+        single-line diagram takes buses, else substations.
     layout : str | spec | Layout | path
         Where the nodes go. A name: ``"auto"`` (the kind's choice),
         ``"stress"``, ``"radial"``, ``"layered"``, ``"geographic"`` (the
@@ -123,7 +124,7 @@ def draw(
     if isinstance(source, GridGraph):
         graph = source
     elif repository is not None:
-        graph = GridGraph.from_repository(repository, level)
+        graph = GridGraph.from_repository(repository, level, among=chosen_kind.levels)
     else:
         raise TypeError(
             f"Expected a repository or a GridGraph, got {type(source).__name__}."
@@ -134,6 +135,15 @@ def draw(
         shown = graph.level == "node"
     if not shown:
         graph = graph.without_switches()
+    if not graph.nodes:
+        drawn = (
+            f"; a {kind!r} drawing draws only {' or '.join(chosen_kind.levels)} levels"
+            if chosen_kind.levels
+            else ""
+        )
+        raise ValueError(
+            f"Nothing in the model can be drawn at {graph.level} level{drawn}."
+        )
 
     if select is not None:
         selection = (

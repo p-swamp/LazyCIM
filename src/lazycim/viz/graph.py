@@ -219,7 +219,13 @@ class GridGraph:
     # ------------------------------------------------------
 
     @classmethod
-    def from_repository(cls, repo: CIMRepository, level: Any = "auto") -> GridGraph:
+    def from_repository(
+        cls,
+        repo: CIMRepository,
+        level: Any = "auto",
+        *,
+        among: tuple[str, ...] | None = None,
+    ) -> GridGraph:
         """Extract the grid from a repository.
 
         Parameters
@@ -231,10 +237,18 @@ class GridGraph:
             (``L.ConnectivityNode``) or ``"substation"`` (``L.Substation``),
             by name or by class. ``"auto"`` takes buses when the model has
             them, else connectivity nodes.
+        among : tuple[str, ...] | None
+            The levels ``"auto"`` may choose from, as a kind of drawing that
+            draws only some of them says; it takes the finest the model has.
+
+        Raises
+        ------
+        ValueError
+            For an unknown level, or when the model has none of ``among``.
         """
         from lazycim.viz.extract import extract_graph
 
-        return extract_graph(repo, level)
+        return extract_graph(repo, level, among=among)
 
     # ------------------------------------------------------
     # Queries

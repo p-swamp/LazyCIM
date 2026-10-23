@@ -69,6 +69,7 @@ def _check_level(graph: GridGraph) -> None:
     snap_to_grid=True,
     switches=False,
     check=check_sld,
+    levels=SLD_LEVELS,
 )
 def build_sld_scene(
     graph: GridGraph,
