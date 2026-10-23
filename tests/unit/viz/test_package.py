@@ -101,3 +101,24 @@ def test_a_name_without_an_extra_reports_the_real_error(fake_exports, monkeypatc
 
     with pytest.raises(ImportError, match="the genuine cause"):
         viz.dumps
+
+
+def _viz_modules() -> list[str]:
+    import pkgutil
+
+    return sorted(m.name for m in pkgutil.walk_packages(viz.__path__, "lazycim.viz."))
+
+
+@pytest.mark.parametrize("name", _viz_modules())
+def test_the_docstring_examples_are_accurate(name):
+    """The examples in the API pages are code readers copy; run them."""
+    import doctest
+    import importlib
+
+    runner = doctest.DocTestRunner(optionflags=doctest.ELLIPSIS, verbose=False)
+    for test in doctest.DocTestFinder(exclude_empty=True).find(
+        importlib.import_module(name), name=name
+    ):
+        runner.run(test)
+
+    assert runner.failures == 0
