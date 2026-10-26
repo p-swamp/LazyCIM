@@ -8,6 +8,7 @@ version is added, promoted or dropped by editing that one file.
 
 import argparse
 import json
+import re
 import sys
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
@@ -15,7 +16,8 @@ from pathlib import Path
 
 CYCLES_URL = "https://endoflife.date/api/python.json"
 STATUSES = ("supported", "experimental")
-DEFAULT_STATE = Path(__file__).resolve().parents[1] / ".github" / "python-versions.json"
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_STATE = ROOT / ".github" / "python-versions.json"
 
 LINUX = "ubuntu-latest"
 OTHER_SYSTEMS = ("windows-latest", "macos-latest")
@@ -128,6 +130,94 @@ def describe_changes(old, new):
     return lines
 
 
+def _substitute(path, text, pattern, replacement):
+    new, count = re.subn(pattern, replacement, text, flags=re.MULTILINE)
+    if not count:
+        raise ValueError(f"{path.name}: nothing matches {pattern!r}")
+    return new
+
+
+def _classifiers(path, text, supported):
+    block = re.compile(
+        r'^(?P<indent>[ \t]*)"Programming Language :: Python :: \d+\.\d+",[ \t]*'
+        r'(?P<eol>\r?\n)(?:[ \t]*"Programming Language :: Python :: \d+\.\d+",'
+        r"[ \t]*\r?\n)*",
+        flags=re.MULTILINE,
+    )
+
+    def lines(match):
+        indent, eol = match["indent"], match["eol"]
+        return "".join(
+            f'{indent}"Programming Language :: Python :: {version}",{eol}'
+            for version in supported
+        )
+
+    new, count = block.subn(lines, text)
+    if not count:
+        raise ValueError(f"{path.name}: no Python version classifiers found")
+    return new
+
+
+def sync_files(root, state, write=True):
+    """Make the files that name Python versions agree with the state.
+
+    The oldest supported version is the floor everywhere it appears, and the
+    classifiers list the supported versions; an experimental version is not
+    advertised. Returns the files that differ, and rewrites them unless `write`
+    is false. A file that no longer contains the text to rewrite is an error,
+    so a reworded file cannot silently drop out of sync.
+    """
+    root = Path(root)
+    supported = sorted(
+        (entry["version"] for entry in state if entry["status"] == "supported"),
+        key=version_key,
+    )
+    oldest = supported[0]
+    compact = oldest.replace(".", "")
+
+    def pyproject(path, text):
+        text = _substitute(
+            path, text, r'(requires-python\s*=\s*">=)\d+\.\d+(")', rf"\g<1>{oldest}\2"
+        )
+        text = _substitute(
+            path, text, r'(target-version\s*=\s*"py)\d+(")', rf"\g<1>{compact}\2"
+        )
+        return _classifiers(path, text, supported)
+
+    def python_version(path, text):
+        return f"{oldest}{'\r\n' if '\r\n' in text else '\n'}"
+
+    def docs(path, text):
+        return _substitute(
+            path, text, r"Python \d+\.\d+ or newer", f"Python {oldest} or newer"
+        )
+
+    def mutmut(path, text):
+        return _substitute(
+            path, text, r"python\d+\.\d+-bookworm", f"python{oldest}-bookworm"
+        )
+
+    edits = {
+        "pyproject.toml": pyproject,
+        ".python-version": python_version,
+        "docs/start/install.md": docs,
+        "docs/project/contributing.md": docs,
+        "scripts/mutmut.ps1": mutmut,
+    }
+    changed = []
+    for name, edit in edits.items():
+        path = root / name
+        with path.open(encoding="utf-8", newline="") as handle:
+            old = handle.read()
+        new = edit(path, old)
+        if new != old:
+            changed.append(path)
+            if write:
+                with path.open("w", encoding="utf-8", newline="") as handle:
+                    handle.write(new)
+    return changed
+
+
 def fetch_cycles(url=CYCLES_URL):
     with urllib.request.urlopen(url, timeout=30) as response:
         return json.load(response)
@@ -149,6 +239,9 @@ def main(argv=None):
         type=Path,
         help="a saved copy of the endoflife.date response, instead of fetching it",
     )
+    update.add_argument(
+        "--root", type=Path, default=ROOT, help="the repository to bring in step"
+    )
     update.add_argument("--today", type=date.fromisoformat)
     args = parser.parse_args(argv)
 
@@ -165,6 +258,11 @@ def main(argv=None):
         changes = describe_changes(old, new)
         if changes:
             args.state.write_text(dump_state(new), encoding="utf-8")
+        changes += [
+            f"sync {path.relative_to(args.root).as_posix()}"
+            for path in sync_files(args.root, new)
+        ]
+        if changes:
             print("\n".join(changes))
     return 0
 
