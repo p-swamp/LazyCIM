@@ -200,4 +200,6 @@ pytest_add_cli_args_test_selection = [
     # others. Such a mutant now shows up as a survivor, which is what the unit
     # tests say about it.
     "--deselect=tests/unit/viz/test_package.py::test_the_docstring_examples_are_accurate",
+    # Loads scripts/update_python_versions.py, which mutmut does not copy.
+    "--ignore=tests/unit/test_update_python_versions.py",
 ]
