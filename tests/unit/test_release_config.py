@@ -59,3 +59,30 @@ def test_citation_declares_the_format_and_the_kind_of_work():
     assert "cff-version: 1.2.0" in citation
     assert "type: software" in citation
     assert "license: Apache-2.0" in citation
+
+
+def _pre_commit_revs():
+    text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    pairs = re.findall(r"repo: https://github\.com/(\S+)\n\s+rev: (\S+) # (v\S+)", text)
+    return {repo: (sha, tag) for repo, sha, tag in pairs}
+
+
+def test_pre_commit_hooks_are_pinned_by_commit_like_the_workflows():
+    revs = _pre_commit_revs()
+
+    assert revs
+    for sha, _tag in revs.values():
+        assert re.fullmatch(r"[0-9a-f]{40}", sha)
+
+
+def test_pre_commit_runs_the_same_ruff_as_ci():
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pinned = next(
+        requirement.removeprefix("ruff==")
+        for requirement in pyproject["project"]["optional-dependencies"]["lint"]
+        if requirement.startswith("ruff==")
+    )
+
+    _sha, tag = _pre_commit_revs()["astral-sh/ruff-pre-commit"]
+
+    assert tag == f"v{pinned}"
