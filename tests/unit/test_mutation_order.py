@@ -22,6 +22,7 @@ from .._mutation_order import (
     plan,
     read_cap,
     record_capped,
+    record_timing,
     select,
     target_module,
 )
@@ -173,6 +174,17 @@ class TestRecordCapped:
         assert path.read_text(encoding="utf-8").splitlines() == [
             MUTANT,
             "lazycim.query.x_run__mutmut_1",
+        ]
+
+
+class TestRecordTiming:
+    def test_a_mutant_run_is_one_tab_separated_line(self, tmp_path):
+        path = tmp_path / "timings.tsv"
+        record_timing(path, MUTANT, cpu=1.23456, wall=2.5, tests=17)
+        record_timing(path, "lazycim.query.x_run__mutmut_1", cpu=0.1, wall=0.2, tests=3)
+        assert path.read_text(encoding="utf-8").splitlines() == [
+            f"{MUTANT}\t1.235\t2.500\t17",
+            "lazycim.query.x_run__mutmut_1\t0.100\t0.200\t3",
         ]
 
 

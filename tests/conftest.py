@@ -13,6 +13,7 @@ import functools
 import os
 import signal
 import sys
+import time
 import types
 import warnings
 from pathlib import Path
@@ -33,6 +34,7 @@ from ._mutation_order import (
     mutant_under_test,
     read_cap,
     record_capped,
+    record_timing,
     select,
 )
 from .fixtures.graphs import (
@@ -148,9 +150,10 @@ _LAZYCIM_DIR = Path(lazycim.__file__).parent
 # Hooks for mutation testing; tests/_mutation_order.py says what they do. They
 # are inert unless mutmut has set MUTANT_UNDER_TEST to a mutant's name. mutmut
 # runs pytest from mutants/, where it keeps the stats file and where capped.txt
-# is written.
+# and timings.tsv are written.
 _MUTMUT_STATS = Path("mutmut-stats.json")
 _MUTMUT_CAPPED = Path("capped.txt")
+_MUTMUT_TIMINGS = Path("timings.tsv")
 
 
 @functools.cache
@@ -158,11 +161,29 @@ def _test_durations() -> dict[str, float]:
     return load_durations(_MUTMUT_STATS)
 
 
+_started: list[float] = []
+
+
 def pytest_configure(config: pytest.Config) -> None:
     # Warm the cache while mutmut's fork server is still importing, so that the
     # forked workers do not each parse an 18 MB file.
     if "MUTANT_UNDER_TEST" in os.environ:
         _test_durations()
+    _started[:] = [time.monotonic()]
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    mutant = mutant_under_test(os.environ)
+    if mutant is None or not _started:
+        return
+    # A forked worker's CPU clock starts at zero, so this is the mutant's own.
+    record_timing(
+        _MUTMUT_TIMINGS,
+        mutant,
+        cpu=time.process_time(),
+        wall=time.monotonic() - _started[0],
+        tests=session.testscollected,
+    )
 
 
 def pytest_collection_modifyitems(

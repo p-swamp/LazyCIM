@@ -113,6 +113,18 @@ def record_capped(path: Path, mutant: str) -> None:
         file.write(mutant + "\n")
 
 
+def record_timing(
+    path: Path, mutant: str, *, cpu: float, wall: float, tests: int
+) -> None:
+    """Note what judging a mutant cost.
+
+    mutmut's fork server records every duration as 0.0, so this is the only
+    account of the CPU a run used. One short appended line per call.
+    """
+    with path.open("a", encoding="utf-8") as file:
+        file.write(f"{mutant}\t{cpu:.3f}\t{wall:.3f}\t{tests}\n")
+
+
 @contextlib.contextmanager
 def hang_guard(seconds: float) -> Iterator[None]:
     """Raise MutantHang in the running test if it takes longer than ``seconds``."""
