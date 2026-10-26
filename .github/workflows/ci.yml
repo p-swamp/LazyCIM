@@ -34,7 +34,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
       - name: Install the pinned linter
         run: uv sync --extra lint
       - run: uv run ruff check --output-format=github .
@@ -53,7 +52,6 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: true
-          python-version: "3.12"
       - name: Install the pinned type checker
         run: uv sync --extra typecheck
       - run: uv run mypy
@@ -79,13 +77,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          python-version: "3.12"
       - run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
       - name: Import it and load the bundled toy model
         working-directory: ${{ runner.temp }}
         run: >
-          uv run --no-project --isolated --with "$(ls "$RUNNER_TEMP"/dist/*.whl)"
+          uv run --no-project --isolated --python "$(cat "$GITHUB_WORKSPACE/.python-version")"
+          --with "$(ls "$RUNNER_TEMP"/dist/*.whl)"
           python -I -c "import importlib.metadata as m, lazycim;
           from lazycim.demo import load_toy;
           print(m.version('lazycim'), lazycim.__file__);
@@ -181,7 +178,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install
         run: uv sync --extra tests --extra kgraphpy --extra validation --extra oxigraph
@@ -250,7 +246,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       # The tier executes Markdown through pytest; it does not build the site,
       # so the docs extra is not needed here. The export pages load their model
@@ -302,7 +297,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install
         run: uv sync --extra tests
@@ -342,7 +336,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install
         run: uv sync --extra docs
@@ -416,7 +409,6 @@ jobs:
         with:
           # A cache PR runs can write to must not feed a published build.
           enable-cache: false
-          python-version: "3.12"
 
       # TestPyPI refuses to overwrite a version, e.g. 0.1.0 -> 0.1.1.dev42.
       - name: Set a unique dev version
@@ -474,7 +466,6 @@ jobs:
         with:
           # A cache PR runs can write to must not feed a published build.
           enable-cache: false
-          python-version: "3.12"
 
       - run: uv build
       - run: uvx twine@7.0.0 check --strict dist/*

@@ -29,11 +29,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          python-version: "3.12"
       - name: Resolve what a user would install
         run: >
           uv pip compile pyproject.toml --extra oxigraph --extra graphdb
+          --python-version "$(cat .python-version)"
           --output-file "$RUNNER_TEMP/requirements.txt"
       - name: Audit it
         run: >
