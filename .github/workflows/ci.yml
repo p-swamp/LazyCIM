@@ -58,6 +58,39 @@ jobs:
         run: uv sync --extra typecheck
       - run: uv run mypy
 
+  # Installs the built wheel, with only its runtime dependencies, outside the
+  # checkout, so a file missing from the package or an import that only works
+  # next to the source shows up before a release does.
+  package:
+    name: Wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: "3.12"
+      - run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+      - name: Import it and load the bundled toy model
+        working-directory: ${{ runner.temp }}
+        run: >
+          uv run --no-project --isolated --with "$(ls "$RUNNER_TEMP"/dist/*.whl)"
+          python -I -c "import importlib.metadata as m, lazycim;
+          from lazycim.demo import load_toy;
+          print(m.version('lazycim'), lazycim.__file__);
+          load_toy()"
+
   # The tested Python versions live in .github/python-versions.json; this turns
   # them into the unit matrix, so adding or dropping one is a one-file change.
   python-matrix:
