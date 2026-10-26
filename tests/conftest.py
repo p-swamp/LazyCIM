@@ -9,6 +9,9 @@ library itself grows.
 
 from __future__ import annotations
 
+import functools
+import os
+import signal
 import sys
 import types
 import warnings
@@ -23,6 +26,15 @@ import lazycim
 from lazycim import CIMRepository
 from lazycim.backends.memory import InMemoryGraphBackend
 
+from ._mutation_order import (
+    HANG_SECONDS,
+    hang_guard,
+    load_durations,
+    mutant_under_test,
+    read_cap,
+    record_capped,
+    select,
+)
 from .fixtures.graphs import (
     CIM,
     add_sample_ontology,
@@ -131,6 +143,50 @@ def set_literal(store: InMemoryGraphBackend, uri: str, predicate: str, value) ->
 
 
 _LAZYCIM_DIR = Path(lazycim.__file__).parent
+
+
+# Hooks for mutation testing; tests/_mutation_order.py says what they do. They
+# are inert unless mutmut has set MUTANT_UNDER_TEST to a mutant's name. mutmut
+# runs pytest from mutants/, where it keeps the stats file and where capped.txt
+# is written.
+_MUTMUT_STATS = Path("mutmut-stats.json")
+_MUTMUT_CAPPED = Path("capped.txt")
+
+
+@functools.cache
+def _test_durations() -> dict[str, float]:
+    return load_durations(_MUTMUT_STATS)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Warm the cache while mutmut's fork server is still importing, so that the
+    # forked workers do not each parse an 18 MB file.
+    if "MUTANT_UNDER_TEST" in os.environ:
+        _test_durations()
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    mutant = mutant_under_test(os.environ)
+    if mutant is None:
+        return
+    kept, dropped, truncated = select(
+        items, mutant, _test_durations(), read_cap(os.environ)
+    )
+    items[:] = kept
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    if truncated:
+        record_capped(_MUTMUT_CAPPED, mutant)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    if mutant_under_test(os.environ) is None or not hasattr(signal, "SIGALRM"):
+        return (yield)
+    with hang_guard(HANG_SECONDS):
+        return (yield)
 
 
 def reported_outside_lazycim(warning: warnings.WarningMessage) -> bool:
