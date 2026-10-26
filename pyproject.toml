@@ -43,13 +43,33 @@ tops = ["tops>=0.3"]
 # Pinned so CI and local runs cannot disagree about what a lint error is.
 lint = ["ruff==0.16.9"]
 
-docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.27"]
+# Grid drawing (lazycim.viz). Pure Python, no Graphviz or other system binary.
+viz = [
+    "matplotlib>=3.8",
+    "networkx>=3.2",
+    "plotly>=5.18",
+]
+
+# Map projections and coordinate systems beyond the built-in ones, for
+# lazycim.viz's geographic layouts.
+geo = ["pyproj>=3.6"]
+
+# markdown-exec runs the drawing guide's code at build time, so its figures are
+# the ones the code really produces; that needs the viz extra too.
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocstrings[python]>=0.27",
+    "markdown-exec>=1.9",
+    "LazyCIM[viz]",
+]
 
 tests = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
     "requests-mock>=1.12.0",
     "LazyCIM[graphdb]",
+    "LazyCIM[viz]",
+    "LazyCIM[geo]",
 ]
 
 # Pinned so CI and local runs report the same mutants. mutmut needs fork(), so
@@ -67,6 +87,8 @@ dev = [
     "LazyCIM[tops]",
     "LazyCIM[lint]",
     "LazyCIM[docs]",
+    "LazyCIM[viz]",
+    "LazyCIM[geo]",
 ]
 
 

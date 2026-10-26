@@ -73,6 +73,12 @@ markdown_extensions:
   - pymdownx.snippets
   - pymdownx.superfences:
       custom_fences:
+        # Runs a block marked exec="on" and shows what it prints; every other
+        # python block is highlighted as usual.
+        - name: python
+          class: python
+          validator: !!python/name:markdown_exec.validator
+          format: !!python/name:markdown_exec.formatter
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
@@ -132,6 +138,15 @@ nav:
       - Transactions: guide/transactions.md
       - Exporting: guide/exporting.md
       - Simulator models: guide/simulation.md
+      - Drawing:
+          - Drawing in five minutes: guide/drawing/index.md
+          - Choosing what to draw: guide/drawing/select.md
+          - Placing it: guide/drawing/layout.md
+          - Single-line diagrams: guide/drawing/sld.md
+          - Results and notes: guide/drawing/results.md
+          - Styles for papers: guide/drawing/style.md
+          - Output formats: guide/drawing/output.md
+          - A kind of your own: guide/drawing/kinds.md
       - Performance: guide/performance.md
       - Live data and cache expiry: guide/caching.md
       - Troubleshooting: guide/troubleshooting.md
@@ -163,6 +178,14 @@ nav:
       - Namespaces: api/namespaces.md
       - Simulator models: api/sim.md
       - Live frames: api/frames.md
+      - Drawing:
+          - Overview: api/viz.md
+          - Graph: api/viz-graph.md
+          - Selecting: api/viz-select.md
+          - Layout: api/viz-layout.md
+          - Style: api/viz-style.md
+          - Overlays: api/viz-overlay.md
+          - Scene and renderer: api/viz-scene.md
   - Project:
       - Contributing: project/contributing.md
       - Testing: project/testing.md

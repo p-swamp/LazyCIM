@@ -222,7 +222,7 @@ def test_downloading_while_forbidden_explains_itself(monkeypatch, tmp_path):
 def test_nordic44_files_are_cached_under_the_pinned_revision(downloads, tmp_path):
     paths = nordic44_files(tmp_path)
 
-    assert len(paths) == 5
+    assert len(paths) == 6
     assert all(path.exists() for path in paths)
     assert all(_corpora.NORDIC44_REF[:12] in path.parts for path in paths)
 
@@ -250,6 +250,12 @@ def test_an_unknown_nordic44_profile_is_refused(downloads, tmp_path):
 def test_the_test_profile_set_excludes_operation():
     """Nordic44 has known problems with operation variables, so tests skip it."""
     assert not any("Operation" in name for name in CGMES_FILES)
+
+
+def test_the_diagram_layout_files_are_part_of_the_pinned_sets():
+    """The drawing feature reads Nordic44's DiagramLayout, so it needs both halves."""
+    assert "Nordic44-HV_DL.xml" in _corpora.NORDIC44_FILES
+    assert "61970-600-2_DiagramLayout-AP-Voc-RDFS2020.rdf" in CGMES_FILES
 
 
 def test_the_demo_profile_set_adds_operation():
@@ -519,3 +525,22 @@ def test_an_unknown_network_code_shape_set_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="Unknown NCP SHACL"):
         ncp_shacl_file("nonsense", tmp_path)
+
+
+def test_natural_earth_is_cached_under_its_pinned_revision(downloads, tmp_path):
+    path = _corpora.natural_earth_countries(tmp_path)
+
+    assert path.name == "ne_50m_admin_0_countries.geojson"
+    assert _corpora.NATURAL_EARTH_REF[:12] in path.parts
+    url = (
+        "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/"
+        f"{_corpora.NATURAL_EARTH_REF}/geojson/ne_50m_admin_0_countries.geojson"
+    )
+    assert downloads.calls == [url]
+
+
+def test_natural_earth_is_read_from_the_cache_once_there(downloads, tmp_path):
+    _corpora.natural_earth_countries(tmp_path)
+    _corpora.natural_earth_countries(tmp_path)
+
+    assert len(downloads.calls) == 1

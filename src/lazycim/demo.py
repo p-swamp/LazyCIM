@@ -84,6 +84,7 @@ __all__ = [
     "microgrid_backend",
     "microgrid_files",
     "microgrid_graph",
+    "natural_earth_countries",
     "nordic44_backend",
     "nordic44_files",
     "nordic44_graph",
@@ -174,6 +175,20 @@ def cgmes_profile_files(*, dynamics: bool = False) -> list[Path]:
         files = (*files, _corpora.CGMES_DYNAMICS_FILE)
 
     return _with_hint(_corpora.cgmes_rdfs_files, files=files)
+
+
+def natural_earth_countries() -> Path:
+    """Natural Earth's country outlines (GeoJSON, 1:50 million), downloading them if needed.
+
+    What :meth:`Figure.land <lazycim.viz.figure.Figure.land>` draws by default.
+    Public domain.
+
+    Raises
+    ------
+    CorpusUnavailable
+        When the file is neither cached nor downloadable.
+    """
+    return _with_hint(_corpora.natural_earth_countries)
 
 
 def svedala_files() -> list[Path]:
@@ -893,6 +908,13 @@ def describe() -> str:
         f"  Terms:       {_corpora.MICROGRID_TERMS}.",
         "  Note:        not redistributed with LazyCIM; downloaded on first use.",
         "",
+        "Natural Earth country outlines (lazycim.demo.natural_earth_countries)",
+        f"  Source:      github.com/{_corpora.NATURAL_EARTH_REPO}",
+        f"  Revision:    {_corpora.NATURAL_EARTH_REF[:12]} (v5.1.2)",
+        f"  Licence:     {_corpora.NATURAL_EARTH_LICENSE}",
+        f"  Attribution: {_corpora.NATURAL_EARTH_ATTRIBUTION}",
+        "  Note:        drawn under maps by lazycim.viz; downloaded on first use.",
+        "",
         "Svedala grid and Network Code model (lazycim.demo.load_svedala)",
         f"  Source:      github.com/{_corpora.SVEDALA_REPO}",
         f"  Revision:    {_corpora.SVEDALA_REF[:12]}",
@@ -928,6 +950,7 @@ def _main() -> None:
     microgrid_files()
     cgmes_profile_files()
     svedala_files()
+    natural_earth_countries()
     _with_hint(_corpora.ncp_rdfs_files)
     _with_hint(_corpora.profile_descriptor_files)
     print(describe())

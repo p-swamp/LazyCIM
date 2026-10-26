@@ -23,6 +23,7 @@ pytestmark = pytest.mark.integration
 CIM = "http://iec.ch/TC57/CIM100#"
 MD = "http://iec.ch/TC57/61970-552/ModelDescription/1#"
 NAMES = {
+    "Nordic44-HV_DL.xml",
     "Nordic44-HV_EQ.xml",
     "Nordic44-HV_GL.xml",
     "Nordic44-HV_SSH.xml",

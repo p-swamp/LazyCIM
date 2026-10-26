@@ -121,8 +121,8 @@ See [Named graphs](../guide/named-graphs.md) and
 
 | Part | Source | Licence |
 | --- | --- | --- |
-| Instance data, 5 CIM/XML profiles (EQ, GL, TP, SSH, SV) | [statnett/Nordic44](https://github.com/statnett/Nordic44) | **CC BY-NC-SA 4.0** |
-| Ontology, 7 CGMES RDFS profiles | [entsoe/application-profiles-library](https://github.com/entsoe/application-profiles-library) | Apache-2.0 |
+| Instance data, 6 CIM/XML profiles (EQ, GL, TP, SSH, SV, DL) | [statnett/Nordic44](https://github.com/statnett/Nordic44) | **CC BY-NC-SA 4.0** |
+| Ontology, 8 CGMES RDFS profiles | [entsoe/application-profiles-library](https://github.com/entsoe/application-profiles-library) | Apache-2.0 |
 
 `describe()` prints the full provenance, including the pinned revisions and
 where the files went:
@@ -138,7 +138,7 @@ assert "Statnett" in text
 
 ### One profile more than the tests use
 
-The demo loads the **Operation** profile in addition to the six the test suite
+The demo loads the **Operation** profile in addition to the seven the test suite
 runs against. Measurement classes are declared there, so without it a creation
 fails:
 
@@ -249,6 +249,22 @@ its ontology: that adds the W3C DX-PROF descriptors which tie each application
 profile to its vocabulary. The example notebook
 [`examples/Svedala Grid.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Svedala%20Grid.ipynb)
 walks through it.
+
+To see the demo models drawn, Network Code data included, open the notebooks
+[`examples/Drawing Nordic44.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Drawing%20Nordic44.ipynb)
+and
+[`examples/Drawing Svedala.ipynb`](https://github.com/p-swamp/LazyCIM/blob/main/examples/Drawing%20Svedala.ipynb),
+or start with [Drawing in five minutes](../guide/drawing/index.md).
+
+## Country outlines
+
+`natural_earth_countries()` returns Natural Earth's country outlines at
+1:50 million, as GeoJSON, downloading them once into the cache. They are what
+`figure.land()` draws under a map by default.
+
+| Part | Source | Licence |
+| --- | --- | --- |
+| Admin-0 countries, 1:50m (release v5.1.2) | [nvkelso/natural-earth-vector](https://github.com/nvkelso/natural-earth-vector) | public domain |
 
 ## Licensing
 
