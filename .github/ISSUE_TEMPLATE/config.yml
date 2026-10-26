@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://p-swamp.github.io/LazyCIM/
+    about: The guide, the troubleshooting page and the API reference.
+  - name: Report a security problem
+    url: https://github.com/p-swamp/LazyCIM/security/advisories/new
+    about: Please report vulnerabilities privately, not as an issue.

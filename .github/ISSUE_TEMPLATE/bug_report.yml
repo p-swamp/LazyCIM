@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work the way the documentation says it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal example
+      description: >-
+        The smallest code that shows the problem. `lazycim.demo.load_toy()` needs no
+        network, so it is a good model to build the example on.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or traceback
+      render: text
+  - type: input
+    id: lazycim-version
+    attributes:
+      label: LazyCIM version
+      description: "`python -c \"import importlib.metadata as m; print(m.version('lazycim'))\"`"
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, macOS, Windows, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options: [RDFLib, Oxigraph (embedded), Oxigraph (server), GraphDB, kgraphpy, Other]
