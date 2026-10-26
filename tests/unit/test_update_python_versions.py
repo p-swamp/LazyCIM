@@ -5,6 +5,7 @@ It lives in ``scripts/`` rather than in the package, so it is loaded by path.
 
 import importlib.util
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -98,3 +99,132 @@ def test_the_committed_state_file_is_valid_and_has_a_supported_version():
     state = script.load_state(ROOT / ".github" / "python-versions.json")
 
     assert any(entry["status"] == "supported" for entry in state)
+
+
+# --- lifecycle: what changes as Python releases and reaches end of life ---------
+
+
+def _cycle(version, released, eol=False):
+    """An entry of https://endoflife.date/api/python.json."""
+    return {"cycle": version, "releaseDate": released, "eol": eol}
+
+
+TODAY = date(2026, 10, 26)
+
+
+def test_a_newer_cycle_close_to_its_release_is_added_as_experimental():
+    state = _state(("3.14", "supported"))
+    cycles = [_cycle("3.15", "2026-12-01")]
+
+    new = script.plan(state, cycles, TODAY)
+
+    assert new == _state(("3.14", "supported"), ("3.15", "experimental"))
+
+
+def test_a_cycle_far_from_its_release_is_not_added_yet():
+    state = _state(("3.14", "supported"))
+    cycles = [_cycle("3.15", "2027-10-01")]
+
+    assert script.plan(state, cycles, TODAY) == state
+
+
+def test_a_cycle_older_than_every_listed_version_is_never_added_back():
+    state = _state(("3.13", "supported"), ("3.14", "supported"))
+    cycles = [_cycle("3.12", "2023-10-02", "2028-10-31")]
+
+    assert script.plan(state, cycles, TODAY) == state
+
+
+def test_an_experimental_version_is_promoted_once_it_has_been_out_for_a_while():
+    state = _state(("3.14", "supported"), ("3.15", "experimental"))
+
+    early = script.plan(state, [_cycle("3.15", "2026-10-09")], TODAY)
+    later = script.plan(state, [_cycle("3.15", "2026-09-01")], TODAY)
+
+    assert early == state
+    assert later == _state(("3.14", "supported"), ("3.15", "supported"))
+
+
+def test_a_cycle_released_long_ago_is_added_straight_as_supported():
+    state = _state(("3.13", "supported"))
+    cycles = [_cycle("3.14", "2025-10-07", "2030-10-31")]
+
+    assert script.plan(state, cycles, TODAY) == _state(
+        ("3.13", "supported"), ("3.14", "supported")
+    )
+
+
+def test_a_version_past_its_end_of_life_is_dropped():
+    state = _state(("3.12", "supported"), ("3.13", "supported"))
+    cycles = [
+        _cycle("3.12", "2023-10-02", "2026-10-01"),
+        _cycle("3.13", "2024-10-07", "2029-10-31"),
+    ]
+
+    assert script.plan(state, cycles, TODAY) == _state(("3.13", "supported"))
+
+
+def test_a_version_not_yet_at_end_of_life_is_kept():
+    state = _state(("3.12", "supported"))
+    cycles = [_cycle("3.12", "2023-10-02", "2026-10-31")]
+
+    assert script.plan(state, cycles, TODAY) == state
+
+
+def test_planning_twice_changes_nothing_more():
+    state = _state(("3.12", "supported"), ("3.14", "supported"))
+    cycles = [
+        _cycle("3.12", "2023-10-02", "2026-10-01"),
+        _cycle("3.14", "2025-10-07", "2030-10-31"),
+        _cycle("3.15", "2026-10-09", "2031-10-31"),
+    ]
+
+    once = script.plan(state, cycles, TODAY)
+
+    assert script.plan(once, cycles, TODAY) == once
+
+
+def test_the_update_command_rewrites_the_state_file_and_says_what_changed(
+    tmp_path, capsys
+):
+    state_file = tmp_path / "python-versions.json"
+    state_file.write_text(json.dumps(_state(("3.12", "supported"))))
+    cycles_file = tmp_path / "cycles.json"
+    cycles_file.write_text(
+        json.dumps(
+            [
+                _cycle("3.12", "2023-10-02", "2026-10-01"),
+                _cycle("3.13", "2024-10-07", "2029-10-31"),
+            ]
+        )
+    )
+
+    script.main(
+        [
+            "update",
+            "--state",
+            str(state_file),
+            "--cycles",
+            str(cycles_file),
+            "--today",
+            "2026-10-26",
+        ]
+    )
+
+    assert json.loads(state_file.read_text()) == _state(("3.13", "supported"))
+    summary = capsys.readouterr().out
+    assert "add 3.13 (supported)" in summary
+    assert "drop 3.12" in summary
+
+
+def test_the_update_command_is_quiet_when_nothing_changes(tmp_path, capsys):
+    state_file = tmp_path / "python-versions.json"
+    text = json.dumps(_state(("3.14", "supported")))
+    state_file.write_text(text)
+    cycles_file = tmp_path / "cycles.json"
+    cycles_file.write_text(json.dumps([_cycle("3.14", "2025-10-07", "2030-10-31")]))
+
+    script.main(["update", "--state", str(state_file), "--cycles", str(cycles_file)])
+
+    assert capsys.readouterr().out == ""
+    assert state_file.read_text() == text
