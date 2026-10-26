@@ -1,6 +1,8 @@
 name: Dependency review
 
-# Fails a pull request that adds a dependency with a known vulnerability.
+# Fails a pull request that adds a dependency with a known vulnerability. It
+# needs a public repository, or the dependency graph and GitHub Advanced
+# Security, so the job is skipped while the repository is private or internal.
 on:
   pull_request:
 
@@ -9,6 +11,7 @@ permissions: {}
 jobs:
   review:
     name: Review dependency changes
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

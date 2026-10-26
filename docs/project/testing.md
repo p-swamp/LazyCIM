@@ -322,6 +322,10 @@ runs `pip-audit` on the dependencies a user would install, weekly and when
 dependencies, so it tests what a user gets. The OpenSSF Scorecard is published
 weekly. All actions are pinned by commit.
 
+CodeQL, the dependency review and the Scorecard need a public repository (or
+GitHub Advanced Security), so their jobs are skipped while the repository is
+private or internal and start on their own once it is public.
+
 The unit job passes `-m "not integration"`, which replaces the default marker
 expression rather than adding to it, so it collects the docs-marked tests as
 well; they skip when the corpora cannot be downloaded.
