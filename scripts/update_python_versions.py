@@ -130,6 +130,56 @@ def describe_changes(old, new):
     return lines
 
 
+def pr_title(old, new):
+    """A Conventional Commit title, so release-please reads the change correctly.
+
+    Dropping a version raises `requires-python`, which breaks users still on
+    it; a newly supported version is a feature; an experimental one is only a
+    change to CI.
+    """
+    before = {entry["version"]: entry["status"] for entry in old}
+    after = {entry["version"]: entry["status"] for entry in new}
+
+    def versions(selected):
+        return ", ".join(sorted(selected, key=version_key))
+
+    dropped = before.keys() - after.keys()
+    if dropped:
+        return f"feat!: drop support for Python {versions(dropped)}"
+    supported = {
+        version
+        for version, status in after.items()
+        if status == "supported" and before.get(version) != "supported"
+    }
+    if supported:
+        return f"feat: support Python {versions(supported)}"
+    added = after.keys() - before.keys()
+    if added:
+        return f"ci: test on Python {versions(added)} (experimental)"
+    return "ci: bring the Python version files in step"
+
+
+def pr_body(old, new, synced):
+    lines = [
+        (
+            "Opened by `.github/workflows/python-versions.yml` from the release "
+            f"cycle at {CYCLES_URL}."
+        ),
+        "",
+        *(f"- {change}" for change in describe_changes(old, new) + synced),
+    ]
+    dropped = {e["version"] for e in old} - {e["version"] for e in new}
+    if dropped:
+        lines += [
+            "",
+            (
+                "Dropping a version raises `requires-python`, which is a breaking "
+                "change for anyone still on it."
+            ),
+        ]
+    return "\n".join(lines) + "\n"
+
+
 def _substitute(path, text, pattern, replacement):
     new, count = re.subn(pattern, replacement, text, flags=re.MULTILINE)
     if not count:
@@ -242,6 +292,11 @@ def main(argv=None):
     update.add_argument(
         "--root", type=Path, default=ROOT, help="the repository to bring in step"
     )
+    update.add_argument(
+        "--output",
+        type=Path,
+        help="write the pull request title and body here, as JSON, if anything changed",
+    )
     update.add_argument("--today", type=date.fromisoformat)
     args = parser.parse_args(argv)
 
@@ -258,12 +313,18 @@ def main(argv=None):
         changes = describe_changes(old, new)
         if changes:
             args.state.write_text(dump_state(new), encoding="utf-8")
-        changes += [
+        synced = [
             f"sync {path.relative_to(args.root).as_posix()}"
             for path in sync_files(args.root, new)
         ]
-        if changes:
-            print("\n".join(changes))
+        if changes or synced:
+            print("\n".join(changes + synced))
+            if args.output:
+                pull_request = {
+                    "title": pr_title(old, new),
+                    "body": pr_body(old, new, synced),
+                }
+                args.output.write_text(json.dumps(pull_request), encoding="utf-8")
     return 0
 
 

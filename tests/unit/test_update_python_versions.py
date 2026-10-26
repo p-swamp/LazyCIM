@@ -387,3 +387,135 @@ def test_the_repository_files_agree_with_the_committed_state():
     stale = script.sync_files(ROOT, state, write=False)
 
     assert [path.name for path in stale] == []
+
+
+# --- the pull request the workflow opens ------------------------------------------
+
+
+def test_dropping_a_version_is_a_breaking_change():
+    old = _state(("3.12", "supported"), ("3.13", "supported"))
+    new = _state(("3.13", "supported"))
+
+    assert script.pr_title(old, new) == "feat!: drop support for Python 3.12"
+
+
+def test_promoting_a_version_is_a_feature():
+    old = _state(("3.14", "supported"), ("3.15", "experimental"))
+    new = _state(("3.14", "supported"), ("3.15", "supported"))
+
+    assert script.pr_title(old, new) == "feat: support Python 3.15"
+
+
+def test_a_version_added_straight_as_supported_is_a_feature():
+    old = _state(("3.13", "supported"))
+    new = _state(("3.13", "supported"), ("3.14", "supported"))
+
+    assert script.pr_title(old, new) == "feat: support Python 3.14"
+
+
+def test_adding_an_experimental_version_is_only_a_ci_change():
+    old = _state(("3.14", "supported"))
+    new = _state(("3.14", "supported"), ("3.15", "experimental"))
+
+    assert script.pr_title(old, new) == "ci: test on Python 3.15 (experimental)"
+
+
+def test_a_drop_wins_over_a_promotion_in_the_title():
+    old = _state(("3.12", "supported"), ("3.14", "experimental"))
+    new = _state(("3.14", "supported"))
+
+    assert script.pr_title(old, new) == "feat!: drop support for Python 3.12"
+
+
+def test_files_that_drifted_with_an_unchanged_state_are_only_a_ci_change():
+    state = _state(("3.12", "supported"))
+
+    assert script.pr_title(state, state) == "ci: bring the Python version files in step"
+
+
+def test_the_body_lists_the_changes_and_warns_about_a_drop():
+    old = _state(("3.12", "supported"), ("3.13", "supported"))
+    new = _state(("3.13", "supported"))
+
+    body = script.pr_body(old, new, ["sync pyproject.toml"])
+
+    assert "- drop 3.12" in body
+    assert "- sync pyproject.toml" in body
+    assert "breaking change" in body
+    assert "endoflife.date" in body
+
+
+def test_the_body_has_no_warning_when_nothing_is_dropped():
+    old = _state(("3.14", "supported"))
+    new = _state(("3.14", "supported"), ("3.15", "experimental"))
+
+    assert "breaking change" not in script.pr_body(old, new, [])
+
+
+def test_the_output_option_writes_the_title_and_body_for_the_workflow(tmp_path):
+    state_file = tmp_path / "python-versions.json"
+    state_file.write_text(json.dumps(_state(("3.12", "supported"))))
+    cycles_file = tmp_path / "cycles.json"
+    cycles_file.write_text(
+        json.dumps(
+            [
+                _cycle("3.12", "2023-10-02", "2026-10-01"),
+                _cycle("3.13", "2024-10-07", "2029-10-31"),
+            ]
+        )
+    )
+    root = tmp_path / "repo"
+    root.mkdir()
+    _tree(root)
+    output = tmp_path / "pull-request.json"
+
+    script.main(
+        [
+            "update",
+            "--state",
+            str(state_file),
+            "--cycles",
+            str(cycles_file),
+            "--root",
+            str(root),
+            "--today",
+            "2026-10-26",
+            "--output",
+            str(output),
+        ]
+    )
+
+    written = json.loads(output.read_text())
+    assert written["title"] == "feat!: drop support for Python 3.12"
+    assert "- add 3.13 (supported)" in written["body"]
+
+
+def test_the_output_option_writes_nothing_when_nothing_changes(tmp_path):
+    state_file = tmp_path / "python-versions.json"
+    state_file.write_text(json.dumps(_state(("3.12", "supported"))))
+    cycles_file = tmp_path / "cycles.json"
+    cycles_file.write_text(json.dumps([_cycle("3.12", "2023-10-02", "2028-10-31")]))
+    root = tmp_path / "repo"
+    root.mkdir()
+    _tree(root)
+    # _tree also lists 3.13 in the classifiers, so bring it in step first.
+    script.sync_files(root, _state(("3.12", "supported")))
+    output = tmp_path / "pull-request.json"
+
+    script.main(
+        [
+            "update",
+            "--state",
+            str(state_file),
+            "--cycles",
+            str(cycles_file),
+            "--root",
+            str(root),
+            "--today",
+            "2026-10-26",
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert not output.exists()
