@@ -304,8 +304,8 @@ Monday, using [endoflife.date](https://endoflife.date/python) and
 `scripts/update_python_versions.py`. A new Python is added as experimental
 about when its first beta ships, promoted to supported a month after its
 release, and dropped once it is past end of life. When something changes the
-script rewrites `requires-python`, the classifiers, the ruff target,
-`.python-version` and the Python floor named in these docs, and the workflow
+script rewrites `requires-python`, the classifiers, the ruff and mypy
+targets, `.python-version` and the Python floor named in these docs, and the workflow
 opens a pull request. Merging it is the decision to change what is supported:
 dropping a version is titled as a breaking change. The other workflows take
 their Python from `.python-version`, so they follow along.

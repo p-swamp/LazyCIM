@@ -211,8 +211,8 @@ def _classifiers(path, text, supported):
 def sync_files(root, state, write=True):
     """Make the files that name Python versions agree with the state.
 
-    The oldest supported version is the floor everywhere it appears, and the
-    classifiers list the supported versions; an experimental version is not
+    The oldest supported version is the floor everywhere it appears (including
+    the Python that ruff and mypy target), and the classifiers list the supported versions; an experimental version is not
     advertised. Returns the files that differ, and rewrites them unless `write`
     is false. A file that no longer contains the text to rewrite is an error,
     so a reworded file cannot silently drop out of sync.
@@ -231,6 +231,9 @@ def sync_files(root, state, write=True):
         )
         text = _substitute(
             path, text, r'(target-version\s*=\s*"py)\d+(")', rf"\g<1>{compact}\2"
+        )
+        text = _substitute(
+            path, text, r'(python_version\s*=\s*")\d+\.\d+(")', rf"\g<1>{oldest}\2"
         )
         return _classifiers(path, text, supported)
 

@@ -274,6 +274,9 @@ classifiers = [
 
 [tool.ruff]
 target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
 """
 
 
@@ -303,6 +306,7 @@ def test_dropping_the_oldest_version_moves_every_floor_up(tmp_path):
     pyproject = (tmp_path / "pyproject.toml").read_text()
     assert 'requires-python = ">=3.13"' in pyproject
     assert 'target-version = "py313"' in pyproject
+    assert 'python_version = "3.13"' in pyproject
     assert (tmp_path / ".python-version").read_text() == "3.13\n"
     assert (
         "**Python 3.13 or newer**"
