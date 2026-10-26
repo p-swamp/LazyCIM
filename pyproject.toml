@@ -173,6 +173,16 @@ do_not_mutate = [
     # mutmut's trampoline replaces, so even the unmutated run fails.
     "src/lazycim/utils.py",
 ]
+# Every mutant is tested in a fork of one process that has already imported
+# pytest, lazycim and the test modules, instead of paying for that again per
+# mutant (about 2.5 s each over a bind mount).
+process_isolation = "forkserver"
+forkserver_warmup = "collect"
+# The limit is (estimated test time + 1) * multiplier * 2 CPU-seconds. A mutant
+# that loops forever in a function nearly every test reaches would otherwise run
+# for over an hour; tests/conftest.py also interrupts any single test after a
+# minute, so this only catches what that cannot.
+timeout_multiplier = 3
 pytest_add_cli_args_test_selection = [
     "tests/unit/",
     "tests/performance/",
