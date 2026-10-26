@@ -266,9 +266,13 @@ is.
 
 ## CI
 
-`.github/workflows/ci.yml` runs lint, unit on Python 3.12/3.13/3.14,
-integration (with an Oxigraph server started as a container), the docs
-examples, then the combined coverage gate. It also builds the docs, audits the
+`.github/workflows/ci.yml` runs lint, the unit tests, integration (with an
+Oxigraph server started as a container), the docs examples, then the combined
+coverage gate. The unit tests run on every Python version listed in
+`.github/python-versions.json` on Linux, and on the oldest and newest
+supported version on Windows and macOS; everything else is Linux-only. A
+version marked `experimental` in that file runs but may fail without blocking
+the build. The coverage gate counts the Linux runs only. CI also builds the docs, audits the
 workflows with zizmor, and on `main` opens the release pull request and
 publishes: a development build to TestPyPI on every push, a release to PyPI
 when release-please tags one.
