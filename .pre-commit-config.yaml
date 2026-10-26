@@ -9,12 +9,16 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
     hooks:
+      # mkdocs.yml uses python/name tags that a plain YAML loader rejects.
       - id: check-yaml
+        exclude: ^mkdocs\.yml$
       - id: check-toml
       - id: check-added-large-files
       - id: end-of-file-fixer
+        exclude: \.svg$
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
+        exclude: \.svg$
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: a56c0b927e6465d37cae3e97d35d4d18ab2b96cd # v0.16.9
