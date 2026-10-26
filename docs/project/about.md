@@ -5,9 +5,9 @@
 LazyCIM is a Python library for querying, navigating and editing CIM/CGMES
 power system models as native Python objects.
 
-It is developed for **p-SWAMP**, a project hosted by
-[LF Energy](https://lfenergy.org/), and funded by
-[Statnett](https://www.statnett.no/en/).
+It is developed at [SINTEF Energy Research](https://www.sintef.no/en/), for
+**p-SWAMP**, a project hosted by [LF Energy](https://lfenergy.org/), and funded
+by [Statnett](https://www.statnett.no/en/).
 
 LazyCIM is a toolbox used by p-SWAMP rather than p-SWAMP itself — this
 repository is one component, not the project as a whole.
@@ -29,10 +29,20 @@ See also the LF Projects [policies](https://lfprojects.org/policies/) and
 
 ## Authors
 
-- Louis Pauchet, SINTEF
-- Hallvar Haugdal, SINTEF
+- Louis Pauchet, SINTEF Energy Research
+- Hallvar Haugdal, SINTEF Energy Research
 
 Contributions are welcome — see [Contributing](contributing.md).
+
+## How it was built
+
+This software was developed with the assistance of Claude Code. The code has
+not been reviewed line by line. Confidence in its behaviour rests on functional
+review, a large automated test suite (a 95% coverage gate, integration tests
+against real CGMES models and triple stores, mutation testing) and static
+tooling: linting everywhere, and type checking on the part of the code base
+that already passes it. The authors remain responsible for it; please report
+any problem you find as an issue.
 
 ## The design, in one paragraph
 
