@@ -486,7 +486,7 @@ class Figure:
             from IPython import get_ipython
 
             shell = get_ipython()
-        except ImportError:  # pragma: no cover - IPython comes with notebooks
+        except ImportError:  # IPython comes with notebooks, not with LazyCIM
             shell = None
         if shell is not None and getattr(shell, "kernel", None) is not None:
             from IPython.display import display

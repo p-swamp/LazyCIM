@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from lazycim import L
@@ -515,31 +517,34 @@ def test_the_kept_matplotlib_figure_is_a_figure_again_after_a_change(small_grid)
     assert isinstance(figure.to_matplotlib(), MplFigure)
 
 
-def test_show_in_a_notebook_displays_the_figure_inline(small_grid, monkeypatch):
-    import IPython
-    import IPython.display
-    import matplotlib.pyplot as plt
+@pytest.fixture
+def ipython(monkeypatch):
+    """A stand-in IPython, so these tests run whether or not it is installed.
 
-    shown, windows = [], []
+    IPython comes with Jupyter (the ``dev`` extra), not with ``tests``, which is
+    all CI installs. ``ipython.shell`` is what ``get_ipython()`` returns, and
+    ``ipython.shown`` what ``display()`` was given.
+    """
+    import types
 
-    class Kernel:
-        kernel = object()
+    fake = types.ModuleType("IPython")
+    display = types.ModuleType("IPython.display")
+    fake.display = display
+    # matplotlib reads this from any IPython it finds when it opens a window;
+    # a recent version tells it there is nothing to patch.
+    fake.version_info = (9, 0, 0)
+    fake.shell = None
+    fake.shown = []
+    fake.get_ipython = lambda: fake.shell
+    display.display = fake.shown.append
+    monkeypatch.setitem(sys.modules, "IPython", fake)
+    monkeypatch.setitem(sys.modules, "IPython.display", display)
+    return fake
 
-    monkeypatch.setattr(IPython, "get_ipython", lambda: Kernel())
-    monkeypatch.setattr(IPython.display, "display", shown.append)
-    monkeypatch.setattr(plt, "show", lambda *a, **k: windows.append(True))
 
-    figure = draw(small_grid)
-    figure.show()
-
-    assert shown == [figure]
-    assert windows == []
-
-
-def test_show_outside_a_notebook_draws_into_a_window_the_size_of_the_page(
-    small_grid, monkeypatch
-):
-    import IPython
+@pytest.fixture
+def windows(monkeypatch):
+    """The matplotlib windows show() opens, without opening any."""
     import matplotlib.pyplot as plt
 
     opened = []
@@ -549,19 +554,49 @@ def test_show_outside_a_notebook_draws_into_a_window_the_size_of_the_page(
         opened.append(real_figure(*args, **kwargs))
         return opened[-1]
 
-    monkeypatch.setattr(IPython, "get_ipython", lambda: None)
     monkeypatch.setattr(plt, "figure", figure_of)
     monkeypatch.setattr(plt, "show", lambda *a, **k: None)
+    yield opened
+    for window in opened:
+        plt.close(window)
+
+
+def test_show_in_a_notebook_displays_the_figure_inline(small_grid, ipython, windows):
+    class Kernel:
+        kernel = object()
+
+    ipython.shell = Kernel()
 
     figure = draw(small_grid)
     figure.show()
 
-    (window,) = opened
+    assert ipython.shown == [figure]
+    assert windows == []
+
+
+def test_show_outside_a_notebook_draws_into_a_window_the_size_of_the_page(
+    small_grid, ipython, windows
+):
+    ipython.shell = None  # IPython installed, but no kernel: a plain script
+
+    figure = draw(small_grid)
+    figure.show()
+
+    (window,) = windows
     width, height = window.get_size_inches()
     assert width == pytest.approx(figure.scene.width / 72.0)
     assert height == pytest.approx(figure.scene.height / 72.0)
     assert window.axes
-    plt.close(window)
+
+
+def test_show_without_ipython_installed_draws_into_a_window(
+    small_grid, monkeypatch, windows
+):
+    monkeypatch.setitem(sys.modules, "IPython", None)  # `import IPython` fails
+
+    draw(small_grid).show()
+
+    assert len(windows) == 1
 
 
 def test_the_interactive_figure_names_what_it_shows(small_grid):
