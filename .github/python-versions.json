@@ -1,5 +1,6 @@
 [
   { "version": "3.12", "status": "supported" },
   { "version": "3.13", "status": "supported" },
-  { "version": "3.14", "status": "supported" }
+  { "version": "3.14", "status": "supported" },
+  { "version": "3.15", "status": "experimental" }
 ]
