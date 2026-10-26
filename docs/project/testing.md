@@ -193,10 +193,35 @@ arguments:
 ```powershell
 .\scripts\mutmut.ps1 run "lazycim.query.x*"
 .\scripts\mutmut.ps1 browse
+.\scripts\mutmut.ps1 export     # the stats, survivors and .meta files, to mutants\export\
+.\scripts\mutmut.ps1 reset      # forget every result
 ```
 
-Results are kept in `mutants/`, which is gitignored; a rerun only retests what
-changed. Delete it to start over.
+On Linux, results are kept in `mutants/`, which is gitignored; a rerun only
+retests what changed. Delete it to start over. The container copies the
+repository onto its own disk and keeps the results in the named volume
+`lazycim-mutants`, because every mutant writes a result file and every test run
+imports through the mount, which is slow over OneDrive.
+
+### What a run costs
+
+A mutant that the tests catch stops at the first failing test; one they miss
+runs every test that reaches the function, and some functions are reached by
+nearly the whole suite. Three settings keep a full run affordable:
+
+- `process_isolation = "forkserver"` in `[tool.mutmut]` imports pytest, the test
+  modules and `lazycim` once and forks that process for each mutant, instead of
+  paying for the imports every time.
+- `tests/conftest.py` orders a mutant's tests so that the ones named after the
+  mutated module, then the quickest, run first, and interrupts a test that runs
+  for a minute, which is how a mutant that loops forever is caught. This is
+  inert in a normal pytest run (`tests/_mutation_order.py`).
+- `LAZYCIM_MUTATION_CAP=300` judges each mutant by at most its first 300 tests.
+  It is off unless set. A mutant that only a more distant test would catch then
+  *looks* like a survivor, so those are listed in `capped.txt`, and
+  `.\scripts\mutmut.ps1 confirm` reruns the ones that survived without the cap.
+  Read a capped survivor as "not caught by the nearest tests", not as proof of a
+  missing assertion.
 
 Three modules are not mutated, as listed under `[tool.mutmut]` in
 `pyproject.toml`: `demo.py` and `_corpora.py` are exercised by the docs and
