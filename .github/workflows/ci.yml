@@ -40,6 +40,24 @@ jobs:
       - run: uv run ruff check --output-format=github .
       - run: uv run ruff format --check .
 
+  typecheck:
+    name: Types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install the pinned type checker
+        run: uv sync --extra typecheck
+      - run: uv run mypy
+
   # The tested Python versions live in .github/python-versions.json; this turns
   # them into the unit matrix, so adding or dropping one is a one-file change.
   python-matrix:
@@ -324,7 +342,7 @@ jobs:
 
   release-please:
     name: Release PR / tag
-    needs: [lint, coverage, docs-build, workflow-lint]
+    needs: [lint, typecheck, coverage, docs-build, workflow-lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -350,7 +368,7 @@ jobs:
 
   build-dev:
     name: Build dev distribution
-    needs: [lint, coverage, docs-build, workflow-lint]
+    needs: [lint, typecheck, coverage, docs-build, workflow-lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
