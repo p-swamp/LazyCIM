@@ -264,6 +264,19 @@ uv run ruff format --check .
 Ruff is pinned, so CI and local runs cannot disagree about what a lint error
 is.
 
+### Types
+
+```bash
+uv sync --extra typecheck
+uv run mypy
+```
+
+mypy is pinned for the same reason. It checks `src/lazycim` with the pydantic
+plugin. Modules that do not type-check yet are listed in the baseline override
+in `pyproject.toml` (`ignore_errors = true`); every other module, and any new
+one, is checked in full. To pay the debt down, delete a module from that list,
+run `mypy` and fix what it reports.
+
 ## CI
 
 `.github/workflows/ci.yml` runs lint, the unit tests, integration (with an

@@ -79,6 +79,15 @@ tests = [
 # not need it.
 mutation = ["mutmut==3.8.0", "pytest<9.2"]
 
+# Pinned like ruff, so CI and local runs report the same errors. The stubs are
+# for the libraries that do not ship their own types.
+typecheck = [
+    "mypy==2.4.0",
+    "pandas-stubs",
+    "types-requests",
+    "LazyCIM[oxigraph]",
+]
+
 dev = [
     "ipykernel>=7.3.0",
     "jupyter>=1.1.1",
@@ -89,6 +98,7 @@ dev = [
     "LazyCIM[validation]",
     "LazyCIM[tops]",
     "LazyCIM[lint]",
+    "LazyCIM[typecheck]",
     "LazyCIM[docs]",
     "LazyCIM[viz]",
     "LazyCIM[geo]",
@@ -127,6 +137,54 @@ extend-select = ["I", "UP", "B", "RUF"]
 #       truthiness, so the usual "use `if x:`" advice does not apply here.
 # B018: a bare attribute access inside `pytest.raises` is the assertion.
 "tests/**" = ["E712", "B018"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/lazycim"]
+plugins = ["pydantic.mypy"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+# Optional dependencies that are not installed, or ship no types.
+[[tool.mypy.overrides]]
+module = ["kgraphpy.*", "kgverifypy.*", "tops.*"]
+ignore_missing_imports = true
+
+# The baseline: modules that do not type-check yet. Everything else, and any new
+# module, is checked in full. To pay the debt down, delete a module from this
+# list, run `mypy`, and fix what it reports.
+[[tool.mypy.overrides]]
+module = [
+    "lazycim._header",
+    "lazycim._namespaces",
+    "lazycim._ontology",
+    "lazycim._rdf",
+    "lazycim.backend",
+    "lazycim.backends._sparql",
+    "lazycim.backends._store_export",
+    "lazycim.backends.graphdb",
+    "lazycim.backends.kgraphpy",
+    "lazycim.backends.memory",
+    "lazycim.backends.oxigraph",
+    "lazycim.backends.oxigraph_server",
+    "lazycim.cache",
+    "lazycim.cimxml_text",
+    "lazycim.demo",
+    "lazycim.export",
+    "lazycim.frame",
+    "lazycim.graphs",
+    "lazycim.lazy",
+    "lazycim.models",
+    "lazycim.query",
+    "lazycim.repository",
+    "lazycim.sim.base",
+    "lazycim.sim.controllers",
+    "lazycim.sim.topology",
+    "lazycim.sim.tops",
+    "lazycim.stats",
+    "lazycim.utils",
+]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
