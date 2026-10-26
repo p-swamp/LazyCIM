@@ -19,9 +19,13 @@ extras, plus Jupyter for the notebooks. Python 3.12 or newer.
 ```bash
 uv run ruff check .
 uv run ruff format --check .
+uv run mypy
 uv run pytest
 uv run pytest -m docs
 ```
+
+To run the lint checks on every commit, install the optional hooks with
+`uvx pre-commit install`.
 
 If you touched the query compiler, the repository or a backend, run the
 integration tier too — it is the only thing that exercises a real ontology:
