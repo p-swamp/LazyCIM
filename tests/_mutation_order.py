@@ -11,7 +11,8 @@ The hooks in conftest.py use this module, and only while a mutant is under test:
   survivor, so those mutants are listed in ``capped.txt`` to be run again
   without the cap;
 - a test that runs for HANG_SECONDS is interrupted, so a mutant that loops
-  forever is caught within a minute rather than at mutmut's timeout.
+  forever, or makes every call slow, is caught within seconds rather than at
+  mutmut's timeout.
 """
 
 from __future__ import annotations
@@ -24,8 +25,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-# The slowest test the mutants reach takes under two seconds.
-HANG_SECONDS = 60
+# The slowest test the mutants reach takes under two seconds. A mutant that makes
+# every call expensive, rather than endless, would otherwise run each test for
+# seconds before one fails.
+HANG_SECONDS = 10
 
 # mutmut's own phases also set MUTANT_UNDER_TEST, to values that are not names.
 _MUTANT = re.compile(r"__mutmut_\d+$")

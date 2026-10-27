@@ -219,4 +219,4 @@ class TestHangGuard:
 
 
 def test_a_hung_test_is_cut_off_well_above_the_slowest_real_one():
-    assert 30 <= HANG_SECONDS <= 120
+    assert 5 <= HANG_SECONDS <= 30

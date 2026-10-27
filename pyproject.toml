@@ -182,7 +182,7 @@ forkserver_warmup = "collect"
 # process running alone, and a mutant that no test catches runs every test, so
 # with all cores busy a multiplier of 3 reported such survivors as timeouts,
 # which count as caught. tests/conftest.py interrupts any single test after a
-# minute, so this only catches what that cannot.
+# few seconds, so this only catches what that cannot.
 timeout_multiplier = 8
 pytest_add_cli_args_test_selection = [
     "tests/unit/",

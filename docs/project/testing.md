@@ -214,7 +214,8 @@ nearly the whole suite. Three settings keep a full run affordable:
   paying for the imports every time.
 - `tests/conftest.py` orders a mutant's tests so that the ones named after the
   mutated module, then the quickest, run first, and interrupts a test that runs
-  for a minute, which is how a mutant that loops forever is caught. This is
+  for ten seconds (the slowest real one takes under two), which is how a mutant
+  that loops forever, or makes every call slow, is caught. This is
   inert in a normal pytest run (`tests/_mutation_order.py`).
 - `LAZYCIM_MUTATION_CAP=300` judges each mutant by at most its first 300 tests.
   It is off unless set. A mutant that only a more distant test would catch then
