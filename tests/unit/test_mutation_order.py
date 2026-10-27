@@ -72,6 +72,15 @@ class TestPlan:
         kept, _ = plan(IDS, MUTANT, {}, 0)
         assert kept[0] == "tests/unit/test_backends_sparql.py::test_b"
 
+    def test_a_plural_module_name_matches_a_singular_file_name(self):
+        mutant = "lazycim._namespaces.xǁNamespaceRegistryǁinvalidate__mutmut_2"
+        ids = [
+            "tests/unit/test_alpha.py::t",
+            "tests/unit/test_namespace_registry.py::t",
+        ]
+        kept, _ = plan(ids, mutant, {}, 0)
+        assert kept[0] == "tests/unit/test_namespace_registry.py::t"
+
     def test_a_closer_match_comes_before_a_partial_one(self):
         kept, _ = plan(IDS, MUTANT, {}, 0)
         assert kept[:3] == [

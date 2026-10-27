@@ -202,9 +202,31 @@ def pytest_collection_modifyitems(
         record_capped(_MUTMUT_CAPPED, mutant)
 
 
+def _guarded_by_mutation_timeout() -> bool:
+    return mutant_under_test(os.environ) is not None and hasattr(signal, "SIGALRM")
+
+
+# A mutant in the code every fixture builds a repository with hangs in setup,
+# not in the test body, so all three phases are guarded.
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item):
+    if not _guarded_by_mutation_timeout():
+        return (yield)
+    with hang_guard(HANG_SECONDS):
+        return (yield)
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item):
-    if mutant_under_test(os.environ) is None or not hasattr(signal, "SIGALRM"):
+    if not _guarded_by_mutation_timeout():
+        return (yield)
+    with hang_guard(HANG_SECONDS):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item):
+    if not _guarded_by_mutation_timeout():
         return (yield)
     with hang_guard(HANG_SECONDS):
         return (yield)

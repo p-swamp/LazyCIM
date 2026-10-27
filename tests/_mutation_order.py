@@ -62,7 +62,10 @@ def target_module(mutant: str) -> str:
 def _affinity(nodeid: str, mutant: str) -> int:
     """How many parts of the module's name appear in the test's file path."""
     path = nodeid.split("::", 1)[0].lower()
-    parts = [p.lstrip("_").lower() for p in target_module(mutant).split(".")[1:]]
+    # Without a plural s: lazycim._namespaces is tested in test_namespace_*.py.
+    parts = [
+        p.lstrip("_").lower().rstrip("s") for p in target_module(mutant).split(".")[1:]
+    ]
     return sum(1 for part in parts if part and part in path)
 
 
