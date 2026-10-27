@@ -16,12 +16,15 @@ import pytest
 from .._mutation_order import (
     HANG_SECONDS,
     MutantHang,
+    function_key,
     hang_guard,
     load_durations,
+    load_killers,
     mutant_under_test,
     plan,
     read_cap,
     record_capped,
+    record_killer,
     record_timing,
     select,
     target_module,
@@ -56,6 +59,16 @@ class TestTargetModule:
     )
     def test_the_module_comes_before_the_mangled_function(self, mutant, module):
         assert target_module(mutant) == module
+
+
+class TestFunctionKey:
+    def test_the_mutant_number_is_dropped(self):
+        assert function_key(MUTANT) == "lazycim.backends._sparql.xǁSparqlRenderǁupdate"
+
+    def test_mutants_of_one_function_share_a_key(self):
+        assert function_key("lazycim.query.x_run__mutmut_1") == function_key(
+            "lazycim.query.x_run__mutmut_12"
+        )
 
 
 IDS = [
@@ -121,6 +134,29 @@ class TestPlan:
     def test_the_order_does_not_depend_on_the_order_given(self):
         assert plan(IDS, MUTANT, {}, 0) == plan(IDS[::-1], MUTANT, {}, 0)
 
+    def test_the_tests_that_killed_a_sibling_come_first_in_the_order_given(self):
+        killers = [
+            "tests/unit/test_zeta.py::test_slow",
+            "tests/unit/test_sparql.py::test_a",
+        ]
+        kept, _ = plan(IDS, MUTANT, {}, 0, killers=killers)
+        assert kept[:2] == killers
+
+    def test_the_rest_keeps_the_usual_order_after_the_killers(self):
+        killers = ["tests/unit/test_zeta.py::test_slow"]
+        kept, _ = plan(IDS, MUTANT, {}, 0, killers=killers)
+        assert kept[1:] == plan([i for i in IDS if i not in killers], MUTANT, {}, 0)[0]
+
+    def test_a_killer_that_is_not_among_the_tests_is_ignored(self):
+        kept, _ = plan(IDS, MUTANT, {}, 0, killers=["tests/unit/test_gone.py::t"])
+        assert kept == plan(IDS, MUTANT, {}, 0)[0]
+
+    def test_a_cap_keeps_the_killers(self):
+        killers = ["tests/unit/test_zeta.py::test_slow"]
+        kept, truncated = plan(IDS, MUTANT, {}, 1, killers=killers)
+        assert kept == killers
+        assert truncated is True
+
 
 class TestReadCap:
     @pytest.mark.parametrize(
@@ -173,6 +209,41 @@ class TestSelect:
         assert len(kept) == len(items)
         assert dropped == []
         assert truncated is False
+
+    def test_killers_are_passed_on_to_the_plan(self):
+        items = [Item(i) for i in IDS]
+        kept, _, _ = select(items, MUTANT, {}, 0, killers=[IDS[0]])
+        assert kept[0].nodeid == IDS[0]
+
+
+class TestKillers:
+    SIBLING = "lazycim.backends._sparql.xǁSparqlRenderǁupdate__mutmut_9"
+    OTHER = "lazycim.query.x_run__mutmut_1"
+
+    def test_a_kill_is_one_tab_separated_line(self, tmp_path):
+        path = tmp_path / "killers.tsv"
+        record_killer(path, MUTANT, "tests/unit/test_a.py::t")
+        assert path.read_text(encoding="utf-8").splitlines() == [
+            f"{MUTANT}\ttests/unit/test_a.py::t"
+        ]
+
+    def test_killers_are_grouped_by_function_and_most_frequent_first(self, tmp_path):
+        path = tmp_path / "killers.tsv"
+        record_killer(path, MUTANT, "a::once")
+        record_killer(path, MUTANT, "a::twice")
+        record_killer(path, self.SIBLING, "a::twice")
+        record_killer(path, self.OTHER, "b::elsewhere")
+        killers = load_killers(path)
+        assert killers[function_key(MUTANT)] == ["a::twice", "a::once"]
+        assert killers[function_key(self.OTHER)] == ["b::elsewhere"]
+
+    def test_a_missing_file_gives_no_killers(self, tmp_path):
+        assert load_killers(tmp_path / "killers.tsv") == {}
+
+    def test_a_half_written_line_is_skipped(self, tmp_path):
+        path = tmp_path / "killers.tsv"
+        path.write_text(f"{MUTANT}\ta::t\nno tab here\n{MUTANT}", encoding="utf-8")
+        assert load_killers(path) == {function_key(MUTANT): ["a::t"]}
 
 
 class TestRecordCapped:

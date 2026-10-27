@@ -11,7 +11,8 @@
 #                                    were judged by a capped set of tests
 #   export                           write the cicd stats, survivors.txt, capped.txt,
 #                                    timings.tsv (the CPU each mutant took; mutmut's own
-#                                    fork server records none) and the .meta files to
+#                                    fork server records none), killers.tsv (the test that
+#                                    killed each mutant) and the .meta files to
 #                                    mutants/export/ on the host
 set -eu
 
@@ -43,6 +44,7 @@ export)
     cp mutants/mutmut-cicd-stats.json mutants/survivors.txt /export/
     if [ -f mutants/capped.txt ]; then sort -u mutants/capped.txt >/export/capped.txt; fi
     if [ -f mutants/timings.tsv ]; then cp mutants/timings.tsv /export/; fi
+    if [ -f mutants/killers.tsv ]; then cp mutants/killers.tsv /export/; fi
     (cd mutants && find src -name '*.meta' | tar -c -T -) | tar -C /export -x
     echo "Exported to mutants/export/"
     ;;

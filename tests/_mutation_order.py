@@ -4,8 +4,9 @@ mutmut passes pytest the tests that reach a mutated function, as an unordered
 set, and stops at the first failure. A mutant the tests miss runs all of them.
 The hooks in conftest.py use this module, and only while a mutant is under test:
 
-- the tests named after the mutated module run first, then the quickest, so a
-  mutant that is caught is caught early;
+- the tests that killed other mutants of the same function run first (each kill
+  is recorded in ``killers.tsv``), then the tests named after the mutated
+  module, then the quickest, so a mutant that is caught is caught early;
 - LAZYCIM_MUTATION_CAP=N keeps only the first N of them, which bounds what a
   survivor costs. A mutant only a distant test would catch then looks like a
   survivor, so those mutants are listed in ``capped.txt`` to be run again
@@ -21,6 +22,7 @@ import contextlib
 import json
 import re
 import signal
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -34,6 +36,7 @@ HANG_SECONDS = 10
 _MUTANT = re.compile(r"__mutmut_\d+$")
 # lazycim.backends._sparql.xǁSparqlRenderǁupdate__mutmut_4 -> lazycim.backends._sparql
 _MODULE = re.compile(r"^(?P<module>.+?)\.x[_ǁ]")
+_NUMBER = re.compile(r"__mutmut_\d+$")
 
 
 class _HasNodeId(Protocol):
@@ -62,6 +65,11 @@ def target_module(mutant: str) -> str:
     return match["module"] if match else mutant
 
 
+def function_key(mutant: str) -> str:
+    """The mutant's name without its number, shared by every mutant of a function."""
+    return _NUMBER.sub("", mutant)
+
+
 def _affinity(nodeid: str, mutant: str) -> int:
     """How many parts of the module's name appear in the test's file path."""
     path = nodeid.split("::", 1)[0].lower()
@@ -77,10 +85,23 @@ def plan(
     mutant: str,
     durations: Mapping[str, float],
     cap: int,
+    killers: Sequence[str] = (),
 ) -> tuple[list[str], bool]:
-    """The tests to run, in order, and whether the cap cut any of them."""
+    """The tests to run, in order, and whether the cap cut any of them.
+
+    ``killers`` are the tests that killed other mutants of the same function,
+    best first. They run before everything else.
+    """
+    rank = {nodeid: n for n, nodeid in enumerate(killers)}
+    unranked = len(rank)
     ordered = sorted(
-        nodeids, key=lambda i: (-_affinity(i, mutant), durations.get(i, 0.0), i)
+        nodeids,
+        key=lambda i: (
+            rank.get(i, unranked),
+            -_affinity(i, mutant),
+            durations.get(i, 0.0),
+            i,
+        ),
     )
     truncated = 0 < cap < len(ordered)
     return (ordered[:cap] if truncated else ordered), truncated
@@ -91,10 +112,11 @@ def select[T: _HasNodeId](
     mutant: str,
     durations: Mapping[str, float],
     cap: int,
+    killers: Sequence[str] = (),
 ) -> tuple[list[T], list[T], bool]:
     """``plan`` over pytest items: the ones to run, the ones dropped, and whether any were."""
     by_id = {item.nodeid: item for item in items}
-    kept_ids, truncated = plan(list(by_id), mutant, durations, cap)
+    kept_ids, truncated = plan(list(by_id), mutant, durations, cap, killers)
     kept = [by_id[i] for i in kept_ids]
     dropped = [item for item in items if item.nodeid not in set(kept_ids)]
     return kept, dropped, truncated
@@ -117,6 +139,35 @@ def record_capped(path: Path, mutant: str) -> None:
     """
     with path.open("a", encoding="utf-8") as file:
         file.write(mutant + "\n")
+
+
+def record_killer(path: Path, mutant: str, nodeid: str) -> None:
+    """Note which test failed on a mutant, so its siblings can run it first.
+
+    One short appended line per call, so parallel workers do not interleave.
+    """
+    with path.open("a", encoding="utf-8") as file:
+        file.write(f"{mutant}\t{nodeid}\n")
+
+
+def load_killers(path: Path) -> dict[str, list[str]]:
+    """The recorded killers by function, the most frequent first.
+
+    Empty when the file is missing; a line cut short by a concurrent write is skipped.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    counts: dict[str, Counter[str]] = {}
+    for line in lines:
+        mutant, tab, nodeid = line.partition("\t")
+        if tab and nodeid:
+            counts.setdefault(function_key(mutant), Counter())[nodeid] += 1
+    return {
+        function: [nodeid for nodeid, _ in counter.most_common()]
+        for function, counter in counts.items()
+    }
 
 
 def record_timing(

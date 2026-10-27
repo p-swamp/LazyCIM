@@ -29,11 +29,14 @@ from lazycim.backends.memory import InMemoryGraphBackend
 
 from ._mutation_order import (
     HANG_SECONDS,
+    function_key,
     hang_guard,
     load_durations,
+    load_killers,
     mutant_under_test,
     read_cap,
     record_capped,
+    record_killer,
     record_timing,
     select,
 )
@@ -154,6 +157,7 @@ _LAZYCIM_DIR = Path(lazycim.__file__).parent
 _MUTMUT_STATS = Path("mutmut-stats.json")
 _MUTMUT_CAPPED = Path("capped.txt")
 _MUTMUT_TIMINGS = Path("timings.tsv")
+_MUTMUT_KILLERS = Path("killers.tsv")
 
 
 @functools.cache
@@ -192,14 +196,22 @@ def pytest_collection_modifyitems(
     mutant = mutant_under_test(os.environ)
     if mutant is None:
         return
+    # Read again for every mutant: the other workers add to it as they go.
+    killers = load_killers(_MUTMUT_KILLERS).get(function_key(mutant), [])
     kept, dropped, truncated = select(
-        items, mutant, _test_durations(), read_cap(os.environ)
+        items, mutant, _test_durations(), read_cap(os.environ), killers
     )
     items[:] = kept
     if dropped:
         config.hook.pytest_deselected(items=dropped)
     if truncated:
         record_capped(_MUTMUT_CAPPED, mutant)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    mutant = mutant_under_test(os.environ)
+    if mutant is not None and report.failed:
+        record_killer(_MUTMUT_KILLERS, mutant, report.nodeid)
 
 
 def _guarded_by_mutation_timeout() -> bool:

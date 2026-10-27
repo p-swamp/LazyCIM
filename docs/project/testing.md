@@ -212,8 +212,12 @@ nearly the whole suite. Three settings keep a full run affordable:
 - `process_isolation = "forkserver"` in `[tool.mutmut]` imports pytest, the test
   modules and `lazycim` once and forks that process for each mutant, instead of
   paying for the imports every time.
-- `tests/conftest.py` orders a mutant's tests so that the ones named after the
-  mutated module, then the quickest, run first, and interrupts a test that runs
+- `tests/conftest.py` orders a mutant's tests so that the ones that killed other
+  mutants of the same function (recorded in `killers.tsv`) run first, then the
+  ones named after the mutated module, then the quickest. Naming alone did not
+  find the killers of a mutant in code that most tests reach: all of the twelve
+  survivors checked without the cap were killed, but only after 600 to 1,700
+  tests. It also interrupts a test that runs
   for ten seconds (the slowest real one takes under two), which is how a mutant
   that loops forever, or makes every call slow, is caught. This is
   inert in a normal pytest run (`tests/_mutation_order.py`).
