@@ -178,11 +178,12 @@ do_not_mutate = [
 # mutant (about 2.5 s each over a bind mount).
 process_isolation = "forkserver"
 forkserver_warmup = "collect"
-# The limit is (estimated test time + 1) * multiplier * 2 CPU-seconds. A mutant
-# that loops forever in a function nearly every test reaches would otherwise run
-# for over an hour; tests/conftest.py also interrupts any single test after a
+# The wall limit is (estimated test time + 1) * multiplier. The estimate is one
+# process running alone, and a mutant that no test catches runs every test, so
+# with all cores busy a multiplier of 3 reported such survivors as timeouts,
+# which count as caught. tests/conftest.py interrupts any single test after a
 # minute, so this only catches what that cannot.
-timeout_multiplier = 3
+timeout_multiplier = 8
 pytest_add_cli_args_test_selection = [
     "tests/unit/",
     "tests/performance/",
