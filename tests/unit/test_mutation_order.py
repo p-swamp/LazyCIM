@@ -94,6 +94,27 @@ class TestPlan:
         kept, _ = plan(ids, mutant, {}, 0)
         assert kept[0] == "tests/unit/test_namespace_registry.py::t"
 
+    def test_a_test_named_after_the_function_comes_before_an_unrelated_one(self):
+        mutant = "lazycim._namespaces.xǁNamespaceRegistryǁ_validate_aliases__mutmut_18"
+        ids = ["tests/unit/test_aaa.py::t", "tests/unit/test_alias_mapping.py::t"]
+        kept, _ = plan(ids, mutant, {}, 0)
+        assert kept[0] == "tests/unit/test_alias_mapping.py::t"
+
+    def test_a_function_named_without_a_class_matches_too(self):
+        mutant = "lazycim._namespaces.x_derive_prefix__mutmut_4"
+        ids = ["tests/unit/test_alpha.py::t", "tests/unit/test_prefix_rules.py::t"]
+        kept, _ = plan(ids, mutant, {}, 0)
+        assert kept[0] == "tests/unit/test_prefix_rules.py::t"
+
+    def test_the_module_name_outranks_the_function_name(self):
+        mutant = "lazycim._namespaces.xǁNamespaceRegistryǁ_validate_aliases__mutmut_18"
+        ids = [
+            "tests/unit/test_alias_mapping.py::t",
+            "tests/unit/test_namespace_x.py::t",
+        ]
+        kept, _ = plan(ids, mutant, {}, 0)
+        assert kept[0] == "tests/unit/test_namespace_x.py::t"
+
     def test_a_closer_match_comes_before_a_partial_one(self):
         kept, _ = plan(IDS, MUTANT, {}, 0)
         assert kept[:3] == [

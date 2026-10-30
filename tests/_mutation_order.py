@@ -70,14 +70,27 @@ def function_key(mutant: str) -> str:
     return _NUMBER.sub("", mutant)
 
 
+def _function_parts(mutant: str) -> list[str]:
+    """The words of the mutated function's name, without a plural ending."""
+    tail = function_key(mutant).removeprefix(target_module(mutant) + ".")
+    name = tail.rsplit("ǁ", 1)[-1] if "ǁ" in tail else tail.removeprefix("x_")
+    # Without a plural ending: validate_aliases is tested in test_alias_*.py.
+    return [w.rstrip("es") for w in name.split("_") if len(w) >= 4]
+
+
 def _affinity(nodeid: str, mutant: str) -> int:
-    """How many parts of the module's name appear in the test's file path."""
+    """How closely the test's file path is named after the mutant.
+
+    A part of the module's name counts twice, a word of the function's name once.
+    """
     path = nodeid.split("::", 1)[0].lower()
     # Without a plural s: lazycim._namespaces is tested in test_namespace_*.py.
     parts = [
         p.lstrip("_").lower().rstrip("s") for p in target_module(mutant).split(".")[1:]
     ]
-    return sum(1 for part in parts if part and part in path)
+    in_module = sum(1 for part in parts if part and part in path)
+    in_function = sum(1 for word in _function_parts(mutant) if word.lower() in path)
+    return 2 * in_module + in_function
 
 
 def plan(
