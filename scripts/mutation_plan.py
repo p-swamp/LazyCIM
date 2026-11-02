@@ -8,6 +8,12 @@ table that is kept in the repository.
 
     python scripts/mutation_plan.py costs timings.tsv > scripts/mutation_cost.json
     python scripts/mutation_plan.py matrix scripts/mutation_cost.json BUDGET MODULE...
+    python scripts/mutation_plan.py combine JOBS_DIR OUT_DIR
+    python scripts/mutation_plan.py report SCOPE RUN_URL OUT_DIR GLOB...
+
+``matrix`` prints the jobs as JSON, in CPU-seconds of budget. ``combine`` merges
+what each job uploaded into the folder the next run restores. ``report`` writes
+the pull-request comment for the mutants the globs select.
 
 Only the standard library, so a CI job can run it before anything is installed.
 """
@@ -18,6 +24,7 @@ import json
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -125,32 +132,73 @@ def merge_meta(metas: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return merged
 
 
-def merge(groups: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Combine the results the jobs uploaded.
+# mutmut 3.8.0's status_by_exit_code (mutmut/stats.py); any other code is "suspicious".
+STATUS_BY_EXIT_CODE: dict[int | None, str] = {
+    1: "killed",
+    3: "killed",
+    0: "survived",
+    5: "no_tests",
+    2: "check_was_interrupted_by_user",
+    None: "not_checked",
+    33: "no_tests",
+    34: "skipped",
+    35: "suspicious",
+    36: "timeout",
+    37: "caught_by_type_check",
+    -24: "timeout",
+    24: "timeout",
+    152: "timeout",
+    255: "timeout",
+    -11: "segfault",
+    -9: "segfault",
+}
 
-    A group is ``{"stats": mutmut's cicd stats, "results": the lines of
-    `mutmut results`, "capped": mutants judged by a capped set of tests,
-    "confirmed": capped mutants that were rerun without the cap}``.
+
+# The order the outcomes appear in the report.
+_REPORTED = (
+    "killed",
+    "survived",
+    "timeout",
+    "no_tests",
+    "skipped",
+    "suspicious",
+    "segfault",
+    "check_was_interrupted_by_user",
+    "caught_by_type_check",
+)
+
+
+def summarize(
+    metas: Iterable[Mapping[str, Any]], globs: Sequence[str]
+) -> dict[str, Any]:
+    """What the ``.meta`` files say about the mutants the patterns select.
+
+    Counted here, not by ``mutmut export-cicd-stats``, because the restored cache
+    holds every module and a pattern selects only some of them.
     """
-    stats: dict[str, int] = {}
+    stats = dict.fromkeys(_REPORTED, 0)
+    stats["total"] = 0
     not_killed: dict[str, str] = {}
-    capped: set[str] = set()
-    confirmed: set[str] = set()
-    for group in groups:
-        for outcome, count in group["stats"].items():
-            stats[outcome] = stats.get(outcome, 0) + count
-        for line in group["results"]:
-            name, sep, status = line.strip().partition(": ")
-            if sep and status != "not checked":
+    for meta in metas:
+        for name, code in meta["exit_code_by_key"].items():
+            if not any(fnmatchcase(name, glob) for glob in globs):
+                continue
+            stats["total"] += 1
+            status = STATUS_BY_EXIT_CODE.get(code, "suspicious")
+            if status == "not_checked":
+                continue
+            stats[status] += 1
+            if status != "killed":
                 not_killed[name] = status
-        capped.update(group["capped"])
-        confirmed.update(group["confirmed"])
+    return {"stats": stats, "not_killed": not_killed}
+
+
+def unconfirmed(
+    not_killed: Mapping[str, str], capped: Iterable[str], confirmed: Iterable[str]
+) -> set[str]:
+    """Survivors judged by a capped set of tests that no uncapped rerun has confirmed."""
     survivors = {name for name, status in not_killed.items() if status == "survived"}
-    return {
-        "stats": stats,
-        "not_killed": not_killed,
-        "unconfirmed": survivors & capped - confirmed,
-    }
+    return survivors & set(capped) - set(confirmed)
 
 
 def render_report(
@@ -159,7 +207,7 @@ def render_report(
     """The pull-request comment. GitHub rejects comments over 65,536 characters."""
     out = ["<!-- mutmut-report -->", "## Mutation testing", ""]
     stats = merged["stats"]
-    if not stats:
+    if not stats.get("total"):
         out.append(
             "No mutated module changed in this pull request, so no mutants were run."
         )
@@ -200,7 +248,7 @@ def render_report(
 
 
 def _main(argv: Sequence[str]) -> int:
-    command, *args = argv
+    command, *args = argv or ["help"]
     if command == "costs":
         lines = Path(args[0]).read_text(encoding="utf-8").splitlines()
         heavy = float(args[1]) if len(args) > 1 else 3 * 3600.0
@@ -228,11 +276,19 @@ def _main(argv: Sequence[str]) -> int:
         )
         return 0
     if command == "report":
-        scope, run_url, root = args
-        groups = [
-            _read_group(path) for path in sorted(Path(root).iterdir()) if path.is_dir()
+        scope, run_url, root, *globs = args
+        root_path = Path(root)
+        metas = [
+            json.loads(f.read_text(encoding="utf-8"))
+            for f in sorted(root_path.glob("src/**/*.meta"))
         ]
-        print(render_report(merge(groups), scope=scope, run_url=run_url), end="")
+        found = summarize(metas, globs)
+        found["unconfirmed"] = unconfirmed(
+            found["not_killed"],
+            _lines(root_path / "capped.txt"),
+            _lines(root_path / "confirmed.txt"),
+        )
+        print(render_report(found, scope=scope, run_url=run_url), end="")
         return 0
     if command == "combine":
         root, out = map(Path, args)
@@ -255,7 +311,7 @@ def _combine(group_dirs: Sequence[Path], out: Path) -> None:
         target = out / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(merge_meta(found), indent=4), encoding="utf-8")
-    for name in ("capped.txt", "killers.tsv"):
+    for name in ("capped.txt", "killers.tsv", "confirmed.txt"):
         lines: set[str] = set()
         for group in group_dirs:
             if (group / name).exists():
@@ -270,22 +326,9 @@ def _combine(group_dirs: Sequence[Path], out: Path) -> None:
             break
 
 
-def _read_group(path: Path) -> dict[str, Any]:
-    """One job's uploaded files; any of them may be missing if the job failed."""
-
-    def lines(name: str) -> list[str]:
-        file = path / name
-        return file.read_text(encoding="utf-8").splitlines() if file.exists() else []
-
-    stats = path / "mutmut-cicd-stats.json"
-    return {
-        "stats": json.loads(stats.read_text(encoding="utf-8"))
-        if stats.exists()
-        else {},
-        "results": lines("survivors.txt"),
-        "capped": lines("capped.txt"),
-        "confirmed": lines("confirmed.txt"),
-    }
+def _lines(path: Path) -> list[str]:
+    """The lines of a file the jobs may not have written."""
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
 
 if __name__ == "__main__":

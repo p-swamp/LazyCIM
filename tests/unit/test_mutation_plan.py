@@ -26,21 +26,6 @@ def line(mutant: str, cpu: float) -> str:
     return f"{mutant}\t{cpu:.3f}\t{cpu:.3f}\t10"
 
 
-def group(killed=0, survived=0, timeout=0, results=(), capped=(), confirmed=()):
-    return {
-        "stats": {
-            "killed": killed,
-            "survived": survived,
-            "timeout": timeout,
-            "skipped": 0,
-            "total": 999,
-        },
-        "results": [f"    {name}: {status}" for name, status in results],
-        "capped": list(capped),
-        "confirmed": list(confirmed),
-    }
-
-
 def meta(exit_codes, hashes=None, durations=None):
     return {
         "exit_code_by_key": exit_codes,
@@ -96,80 +81,149 @@ class TestMergeMeta:
         assert plan.merge_meta([only]) == only
 
 
-class TestMerge:
-    def test_the_outcomes_of_every_group_are_added(self):
-        merged = plan.merge([group(killed=8, survived=2), group(killed=5, timeout=1)])
-        assert merged["stats"]["killed"] == 13
-        assert merged["stats"]["survived"] == 2
-        assert merged["stats"]["timeout"] == 1
+class TestCommandLine:
+    """CI calls the script, so the entry point itself is checked."""
 
-    def test_the_survivors_come_from_the_results_lines(self):
-        merged = plan.merge(
-            [
-                group(
-                    results=[
-                        ("lazycim.q.x_a__mutmut_1", "survived"),
-                        ("lazycim.q.x_b__mutmut_2", "timeout"),
-                    ]
-                )
-            ]
+    def run(self, *args):
+        import subprocess
+        import sys
+
+        return subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", str(_PATH), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
         )
-        assert merged["not_killed"] == {
-            "lazycim.q.x_a__mutmut_1": "survived",
-            "lazycim.q.x_b__mutmut_2": "timeout",
+
+    def test_without_a_command_it_explains_itself_and_fails(self):
+        result = self.run()
+        assert result.returncode == 2
+        assert "mutation_plan.py matrix" in result.stderr
+
+    def test_the_matrix_command_prints_one_json_entry_per_job(self, tmp_path):
+        import json
+
+        table = tmp_path / "cost.json"
+        table.write_text(
+            json.dumps(
+                {"modules": {"lazycim.a": 100, "lazycim.b": 100}, "functions": {}}
+            ),
+            encoding="utf-8",
+        )
+        result = self.run("matrix", str(table), "150", "lazycim.a", "lazycim.b")
+        assert result.returncode == 0
+        assert json.loads(result.stdout) == [
+            {"name": "group-01", "globs": "lazycim.a.x*"},
+            {"name": "group-02", "globs": "lazycim.b.x*"},
+        ]
+
+
+class TestSummarize:
+    """The outcome of a run, read from the merged .meta files rather than from mutmut."""
+
+    def metas(self):
+        return [
+            meta({"lazycim.q.x_a__mutmut_1": 1, "lazycim.q.x_a__mutmut_2": 0}),
+            meta({"lazycim.c.x_b__mutmut_1": 36, "lazycim.c.x_b__mutmut_2": None}),
+        ]
+
+    def test_each_exit_code_is_counted_under_its_status(self):
+        stats = plan.summarize(self.metas(), ["lazycim.q.x*", "lazycim.c.x*"])["stats"]
+        assert (stats["killed"], stats["survived"], stats["timeout"]) == (1, 1, 1)
+
+    def test_a_mutant_nobody_has_judged_is_not_counted_as_tested(self):
+        stats = plan.summarize(self.metas(), ["lazycim.c.x*"])["stats"]
+        assert stats["total"] == 2
+        assert sum(v for k, v in stats.items() if k != "total") == 1
+
+    def test_only_the_mutants_in_scope_are_counted(self):
+        summary = plan.summarize(self.metas(), ["lazycim.q.x*"])
+        assert summary["stats"]["total"] == 2
+        assert summary["stats"]["timeout"] == 0
+
+    def test_the_mutants_that_were_not_killed_are_named_with_their_status(self):
+        summary = plan.summarize(self.metas(), ["lazycim.q.x*", "lazycim.c.x*"])
+        assert summary["not_killed"] == {
+            "lazycim.q.x_a__mutmut_2": "survived",
+            "lazycim.c.x_b__mutmut_1": "timeout",
         }
 
-    def test_a_capped_survivor_nobody_confirmed_is_unconfirmed(self):
-        merged = plan.merge(
-            [
-                group(
-                    results=[
-                        ("lazycim.q.x_a__mutmut_1", "survived"),
-                        ("lazycim.q.x_b__mutmut_2", "survived"),
-                        ("lazycim.q.x_c__mutmut_3", "survived"),
-                    ],
-                    capped=["lazycim.q.x_a__mutmut_1", "lazycim.q.x_b__mutmut_2"],
-                    confirmed=["lazycim.q.x_b__mutmut_2"],
-                )
-            ]
+    def test_an_exit_code_mutmut_does_not_know_is_suspicious(self):
+        summary = plan.summarize([meta({"m.x_a__mutmut_1": 77})], ["m.x*"])
+        assert summary["not_killed"] == {"m.x_a__mutmut_1": "suspicious"}
+
+    def test_a_function_pattern_selects_only_that_functions_mutants(self):
+        summary = plan.summarize(
+            [meta({"m.x_a__mutmut_1": 0, "m.x_b__mutmut_1": 0})], ["m.x_a__mutmut_*"]
         )
-        assert merged["unconfirmed"] == {"lazycim.q.x_a__mutmut_1"}
+        assert summary["not_killed"] == {"m.x_a__mutmut_1": "survived"}
+
+
+class TestUnconfirmed:
+    def test_a_capped_survivor_nobody_confirmed_is_unconfirmed(self):
+        not_killed = {
+            "q.x_a__mutmut_1": "survived",
+            "q.x_b__mutmut_2": "survived",
+            "q.x_c__mutmut_3": "survived",
+        }
+        result = plan.unconfirmed(
+            not_killed,
+            capped=["q.x_a__mutmut_1", "q.x_b__mutmut_2"],
+            confirmed=["q.x_b__mutmut_2"],
+        )
+        assert result == {"q.x_a__mutmut_1"}
 
     def test_a_capped_mutant_that_was_killed_is_not_unconfirmed(self):
-        merged = plan.merge([group(capped=["lazycim.q.x_a__mutmut_1"])])
-        assert merged["unconfirmed"] == set()
+        assert plan.unconfirmed({}, capped=["q.x_a__mutmut_1"], confirmed=[]) == set()
+
+    def test_a_timeout_is_not_a_survivor(self):
+        not_killed = {"q.x_a__mutmut_1": "timeout"}
+        assert (
+            plan.unconfirmed(not_killed, capped=["q.x_a__mutmut_1"], confirmed=[])
+            == set()
+        )
+
+
+def summary(killed=0, survived=0, timeout=0, not_killed=(), unconfirmed=()):
+    return {
+        "stats": {
+            "killed": killed,
+            "survived": survived,
+            "timeout": timeout,
+            "skipped": 0,
+            "total": killed + survived + timeout,
+        },
+        "not_killed": dict(not_killed),
+        "unconfirmed": set(unconfirmed),
+    }
 
 
 class TestRenderReport:
-    def render(self, groups, **kwargs):
+    def render(self, merged, **kwargs):
         return plan.render_report(
-            plan.merge(groups),
-            scope="`lazycim.q.x*`",
-            run_url="https://example/run/1",
-            **kwargs,
+            merged, scope="`lazycim.q.x*`", run_url="https://example/run/1", **kwargs
         )
 
     def test_it_starts_with_the_marker_the_comment_is_found_by(self):
-        assert self.render([group(killed=9, survived=1)]).startswith(
+        assert self.render(summary(killed=9, survived=1)).startswith(
             "<!-- mutmut-report -->"
         )
 
     def test_the_score_counts_timeouts_as_caught(self):
-        report = self.render([group(killed=8, survived=1, timeout=1)])
+        report = self.render(summary(killed=8, survived=1, timeout=1))
         assert "**Score: 90.0%** (9 of 10 mutants caught)" in report
 
-    def test_the_survivors_are_listed_by_module_with_the_unconfirmed_marked(self):
+    def test_the_unconfirmed_survivors_are_marked(self):
         report = self.render(
-            [
-                group(
-                    survived=2,
-                    results=[
-                        ("lazycim.q.x_a__mutmut_1", "survived"),
-                        ("lazycim.q.x_b__mutmut_2", "survived"),
-                    ],
-                    capped=["lazycim.q.x_a__mutmut_1"],
-                )
-            ]
+            summary(
+                survived=2,
+                not_killed={
+                    "lazycim.q.x_a__mutmut_1": "survived",
+                    "lazycim.q.x_b__mutmut_2": "survived",
+                },
+                unconfirmed={"lazycim.q.x_a__mutmut_1"},
+            )
         )
         assert (
             "lazycim.q.x_a__mutmut_1: survived (unconfirmed, judged by a capped set of tests)"
@@ -178,14 +232,14 @@ class TestRenderReport:
         assert "lazycim.q.x_b__mutmut_2: survived\n" in report
 
     def test_a_long_list_is_cut_to_fit_a_github_comment(self):
-        results = [(f"lazycim.q.x_a__mutmut_{i}", "survived") for i in range(2000)]
-        report = self.render([group(survived=2000, results=results)], limit=5_000)
+        not_killed = {f"lazycim.q.x_a__mutmut_{i}": "survived" for i in range(2000)}
+        report = self.render(summary(survived=2000, not_killed=not_killed), limit=5_000)
         assert len(report) < 7_000
         assert "truncated" in report
 
-    def test_no_groups_says_nothing_was_run(self):
+    def test_nothing_in_scope_says_nothing_was_run(self):
         report = plan.render_report(
-            plan.merge([]), scope="", run_url="https://example/run/1"
+            summary(), scope="", run_url="https://example/run/1"
         )
         assert "No mutated module changed" in report
 
