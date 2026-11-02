@@ -289,3 +289,26 @@ def test_switches_can_be_told_not_to_join_nodes():
     assert set(connectivity_buses(repo, switches=False).values()) == {"CN1"}
     repo = _repo(switch("Breaker", "B1", "CN1", "CN2", open=False))
     assert connectivity_buses(repo, switches=False) == {"CN1": "CN1", "CN2": "CN2"}
+
+
+def test_a_line_with_no_impedance_can_be_told_not_to_join_nodes():
+    repo = _repo(_line_with(0.0, 0.0))
+
+    assert connectivity_buses(repo, zero_impedance_lines=False) == {
+        "CN1": "CN1",
+        "CN2": "CN2",
+    }
+
+
+def test_nodes_stay_apart_when_neither_switches_nor_lines_join_them():
+    repo = _repo(
+        switch("Breaker", "B1", "CN1", "CN2", open=False),
+        _line_with(0.0, 0.0),
+        line("L2", "CN2", "CN3"),
+    )
+
+    assert connectivity_buses(repo, switches=False, zero_impedance_lines=False) == {
+        "CN1": "CN1",
+        "CN2": "CN2",
+        "CN3": "CN3",
+    }

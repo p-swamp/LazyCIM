@@ -72,6 +72,7 @@ def connectivity_buses(
     terminals: pd.DataFrame | None = None,
     *,
     switches: bool = True,
+    zero_impedance_lines: bool = True,
 ) -> dict[str, str]:
     """Group ConnectivityNodes into buses.
 
@@ -86,6 +87,10 @@ def connectivity_buses(
     switches : bool
         Whether switches join nodes. With ``False`` they never do, so a caller
         that models them as branches gets a bus per node.
+    zero_impedance_lines : bool
+        Whether a line with no impedance joins its nodes. With ``False`` it never
+        does, for a caller that models it as a switch, as a node-breaker model
+        does.
 
     Returns
     -------
@@ -120,12 +125,13 @@ def connectivity_buses(
         if not is_open:
             join(mrid)
 
-    lines = repo.query(L.ACLineSegments).to_dataframe(mRID=F.mRID, r=F.r, x=F.x)
-    for mrid, r, x in zip(
-        lines.get("mRID", ()), lines.get("r", ()), lines.get("x", ()), strict=True
-    ):
-        if r == 0 and x == 0:
-            join(mrid)
+    if zero_impedance_lines:
+        lines = repo.query(L.ACLineSegments).to_dataframe(mRID=F.mRID, r=F.r, x=F.x)
+        for mrid, r, x in zip(
+            lines.get("mRID", ()), lines.get("r", ()), lines.get("x", ()), strict=True
+        ):
+            if r == 0 and x == 0:
+                join(mrid)
 
     return {node: find(node) for node in parent}
 
