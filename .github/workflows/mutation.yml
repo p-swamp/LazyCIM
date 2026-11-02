@@ -164,10 +164,14 @@ jobs:
           uv run --no-sync pytest "${selection[@]}" -x -q --tb=short -p no:randomly -p no:cacheprovider 2>&1 | tail -80
 
       # A survivor judged by only 100 tests is often killed by a later one.
-      # Only on a pull request, and only for what this run judged.
+      # Only on a pull request that changed some modules, and only for what this
+      # run judged: a survivor that no test kills runs the whole suite, about five
+      # minutes, so a run that retests everything (79 survivors in one job) would
+      # take hours. The limit keeps the results of the run safe; survivors not
+      # confirmed in time stay labelled "survived at the cap".
       - name: Confirm the capped survivors without the cap
-        if: github.event_name == 'pull_request'
-        run: sh scripts/mutmut-confirm.sh
+        if: github.event_name == 'pull_request' && needs.scope.outputs.mode == 'subset'
+        run: timeout 2700 sh scripts/mutmut-confirm.sh || echo "Stopped confirming after 45 minutes."
 
       - name: Collect the results
         if: always()
