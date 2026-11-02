@@ -422,6 +422,17 @@ class TestMutationTestSelection:
         # lacks, so they fail there and mutmut would stop at its clean run.
         assert "--ignore=tests/unit/test_mutation_plan.py" in self.selection()
 
+    def test_the_mutation_extra_keeps_pytest_below_the_release_that_broke_mutmut(self):
+        # pytest 9.2 removed Node._nodeid, which mutmut 3.8.0's stats plugin reads
+        # when the first test finishes, so every job failed to "collect stats".
+        import tomllib
+
+        config = tomllib.loads(
+            (self.ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        requirements = config["project"]["optional-dependencies"]["mutation"]
+        assert "pytest<9.2" in [r.replace(" ", "") for r in requirements]
+
     def test_the_test_it_names_still_exists(self):
         path, _, name = self.DOCSTRING_TEST.partition("::")
         assert f"def {name}(" in (self.ROOT / path).read_text(encoding="utf-8")
