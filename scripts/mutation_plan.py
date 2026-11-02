@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 # lazycim.backends._sparql.xǁSparqlRenderǁupdate__mutmut_4 -> lazycim.backends._sparql
-_MODULE = re.compile(r"^(?P<module>.+?)\.x[_ǁ]")
+_MODULE = re.compile(r"^(?P<module>.+?)\.x[_ǁ*]")
 _NUMBER = re.compile(r"__mutmut_\d+$")
 
 # What a module missing from the table is assumed to cost, in CPU-seconds.
@@ -37,7 +37,7 @@ DEFAULT_COST = 1800.0
 
 
 def module_of(mutant: str) -> str:
-    """The dotted module a mutant belongs to."""
+    """The dotted module a mutant, or a pattern that selects mutants, belongs to."""
     match = _MODULE.match(mutant)
     return match["module"] if match else mutant
 
@@ -110,6 +110,24 @@ def balance(
         else:
             bins.append((cost, [glob]))
     return [sorted(globs) for _, globs in bins]
+
+
+def filter_meta(meta: Mapping[str, Any], globs: Sequence[str]) -> dict[str, Any]:
+    """The part of a ``.meta`` file that the patterns select.
+
+    A job restores the whole cache but reruns only some mutants, so only those are
+    its to report; the rest would overwrite another job's newer verdicts.
+    """
+
+    def selected(name: str) -> bool:
+        return any(fnmatchcase(name, glob) for glob in globs)
+
+    return {
+        field: {k: v for k, v in value.items() if selected(k)}
+        if isinstance(value, dict) and field != "hash_by_function_name"
+        else value
+        for field, value in meta.items()
+    }
 
 
 def merge_meta(metas: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -303,9 +321,18 @@ def _combine(group_dirs: Sequence[Path], out: Path) -> None:
     the stats file, and the lists of capped mutants and their killers."""
     metas: dict[Path, list[dict[str, Any]]] = {}
     for group in group_dirs:
+        globs = _lines(group / "globs.txt")
+        globs = " ".join(globs).split()
+        modules = {module_of(glob) for glob in globs}
         for file in sorted(group.glob("src/**/*.meta")):
+            module = ".".join(
+                file.relative_to(group / "src").with_suffix("").with_suffix("").parts
+            )
+            if module.removesuffix(".__init__") not in modules:
+                continue
+            found = json.loads(file.read_text(encoding="utf-8"))
             metas.setdefault(file.relative_to(group), []).append(
-                json.loads(file.read_text(encoding="utf-8"))
+                filter_meta(found, globs)
             )
     for relative, found in metas.items():
         target = out / relative

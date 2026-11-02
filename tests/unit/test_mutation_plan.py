@@ -36,6 +36,109 @@ def meta(exit_codes, hashes=None, durations=None):
     }
 
 
+class TestFilterMeta:
+    """A job's .meta files also hold what it restored, which only the owner may report."""
+
+    def test_only_the_mutants_the_patterns_select_are_kept(self):
+        filtered = plan.filter_meta(
+            meta(
+                {"m.x_a__mutmut_1": 1, "m.x_b__mutmut_1": 0},
+                durations={"m.x_a__mutmut_1": 1.0, "m.x_b__mutmut_1": 2.0},
+            ),
+            ["m.x_a__mutmut_*"],
+        )
+        assert filtered["exit_code_by_key"] == {"m.x_a__mutmut_1": 1}
+        assert filtered["durations_by_key"] == {"m.x_a__mutmut_1": 1.0}
+
+    def test_the_function_hashes_are_kept_whole(self):
+        filtered = plan.filter_meta(
+            meta({"m.x_a__mutmut_1": 1}, hashes={"x_a": "aa", "x_b": "bb"}),
+            ["m.x_a__mutmut_*"],
+        )
+        assert filtered["hash_by_function_name"] == {"x_a": "aa", "x_b": "bb"}
+
+    def test_a_pattern_for_a_whole_module_keeps_every_mutant(self):
+        only = meta({"m.x_a__mutmut_1": 1, "m.xǁCǁb__mutmut_1": 0})
+        assert plan.filter_meta(only, ["m.x*"]) == only
+
+
+class TestModuleOfAPattern:
+    def test_a_whole_module_pattern(self):
+        assert (
+            plan.module_of("lazycim.viz.builder.base.x*") == "lazycim.viz.builder.base"
+        )
+
+    def test_a_function_pattern(self):
+        assert plan.module_of("lazycim.big.xǁBǁone__mutmut_*") == "lazycim.big"
+
+
+class TestCombine:
+    """The report job merges the jobs' uploads into the folder the next run restores."""
+
+    def write_job(self, root, name, globs, exit_codes, capped=()):
+        import json
+
+        job = root / name
+        file = job / "src" / "lazycim" / "big.py.meta"
+        file.parent.mkdir(parents=True)
+        file.write_text(json.dumps(meta(exit_codes)), encoding="utf-8")
+        (job / "globs.txt").write_text(globs, encoding="utf-8")
+        (job / "capped.txt").write_text("\n".join(capped), encoding="utf-8")
+
+    def test_each_job_owns_only_the_mutants_it_was_asked_to_run(self, tmp_path):
+        import json
+
+        # Both jobs restored the same old cache; each reran only its own function.
+        self.write_job(
+            tmp_path / "jobs",
+            "group-01",
+            "lazycim.big.x_a__mutmut_*",
+            {"lazycim.big.x_a__mutmut_1": 1, "lazycim.big.x_b__mutmut_1": 0},
+        )
+        self.write_job(
+            tmp_path / "jobs",
+            "group-02",
+            "lazycim.big.x_b__mutmut_*",
+            {"lazycim.big.x_a__mutmut_1": 0, "lazycim.big.x_b__mutmut_1": 1},
+        )
+        result = TestCommandLine().run(
+            "combine", str(tmp_path / "jobs"), str(tmp_path / "out")
+        )
+        assert result.returncode == 0, result.stderr
+        merged = json.loads(
+            (tmp_path / "out" / "src" / "lazycim" / "big.py.meta").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert merged["exit_code_by_key"] == {
+            "lazycim.big.x_a__mutmut_1": 1,
+            "lazycim.big.x_b__mutmut_1": 1,
+        }
+
+    def test_a_module_no_job_was_asked_to_run_is_left_out(self, tmp_path):
+        self.write_job(
+            tmp_path / "jobs",
+            "group-01",
+            "lazycim.other.x*",
+            {"lazycim.big.x_a__mutmut_1": 1},
+        )
+        TestCommandLine().run("combine", str(tmp_path / "jobs"), str(tmp_path / "out"))
+        assert not (tmp_path / "out" / "src").exists()
+
+    def test_the_capped_lists_are_joined_without_repeats(self, tmp_path):
+        self.write_job(
+            tmp_path / "jobs", "group-01", "lazycim.big.x*", {}, capped=["a", "b"]
+        )
+        self.write_job(
+            tmp_path / "jobs", "group-02", "lazycim.big.x*", {}, capped=["b", "c"]
+        )
+        TestCommandLine().run("combine", str(tmp_path / "jobs"), str(tmp_path / "out"))
+        lines = (
+            (tmp_path / "out" / "capped.txt").read_text(encoding="utf-8").splitlines()
+        )
+        assert lines == ["a", "b", "c"]
+
+
 class TestMergeMeta:
     """Two jobs may each judge some functions of one module; both verdicts are kept."""
 
