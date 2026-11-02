@@ -32,12 +32,14 @@ print(bus, "is", sim.ids["buses"][bus])
 
 Run it in TOPS, with `pip install tops`:
 
-<!-- skip -->
+<!-- requires: tops -->
 ```python
 import tops.dynamic as dps
 
 ps = dps.PowerSystemModel(model=sim.model)
 ps.init_dyn_sim()
+
+assert len(ps.buses) == 44
 ```
 
 The notebook `examples/Nordic44 TOPS Simulation.ipynb` walks through the whole chain on
@@ -199,7 +201,7 @@ By default the nodes a closed switch joins become one bus, so a breaker is not i
 the model. With `switches_as_branches=True` every ConnectivityNode is a bus and
 every switch a near-zero-impedance line, named after the switch, with its mRID in
 `sim.ids["lines"]`. A breaker, a bus coupler included, is exactly one line, so
-`Line.event` can open or close it live.
+`ps.apply_event` can open or close it live.
 
 ```python
 sim = get_exporter("tops", repo, switches_as_branches=True).build()
@@ -213,7 +215,7 @@ assert len(sim.ids["open_switches"]) == 26
 <!-- skip -->
 ```python
 breaker = "ARENDAL 300T1  AB_S"  # a name from sim.ids["lines"]
-ps.lines["Line"].event(ps, breaker, "disconnect")
+ps.apply_event("lines", "Line", breaker, "disconnect")
 ```
 
 TOPS cannot start a line out of service, so a switch that is open in the graph

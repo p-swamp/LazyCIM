@@ -97,7 +97,7 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   matrix from every row, so an open switch cannot simply be left disconnected:
   by default it gets `X = open_impedance`, and with `open_switches="post_init"`
   it is exported closed and tripped by `disconnect_open_switches` once
-  `init_dyn_sim` has built the reduced matrix, which is what `Line.event` edits.
+  `init_dyn_sim` has built the reduced matrix, which is what `ps.apply_event` edits.
   A switch with a disconnected terminal counts as open. A switch whose name is a
   line's gets a short mRID suffix.
 - **Voltage target.** `voltage_fallback="sv"` reads the `SvVoltage` of the
