@@ -76,6 +76,8 @@ values. The `SimDelta` lists:
 - `changes`: each value that moved, by component, row name and column, with the
   mRID of the row's CIM object;
 - `added` and `removed`: the `(component, row name)` of rows that came or went;
+  where TOPS keeps a table per model, the component says which: `generators/GEN`,
+  `gov/TGOV1`;
 - `rebuilt` and `reason`: set when the structure changed, because rows came or
   went or any value in a `bus`, `from_bus` or `to_bus` column changed: a line
   or transformer moved to other buses, but also a load, shunt or machine moved

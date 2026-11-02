@@ -100,25 +100,36 @@ class SimDelta:
 def _tables(model: dict[str, Any]) -> dict[str, list[list[Any]]]:
     """The tables of a model: a header row, then rows that start with their name.
 
-    A component can also hold tables by name, as TOPS does for generators; the
-    component then stands for each of them.
+    A component can also hold a table per model, as TOPS does for generators
+    and controllers; each is keyed ``component/Model``, so models of one
+    component never share a header. Row names are unique across the component,
+    which is why :attr:`SimModel.ids` keys them by the component alone.
     """
     tables: dict[str, list[list[Any]]] = {}
     for component, value in model.items():
         if isinstance(value, dict):
-            value = next(iter(value.values()), None)
-        if isinstance(value, list) and value and isinstance(value[0], list):
+            for kind, table in value.items():
+                if _is_table(table):
+                    tables[f"{component}/{kind}"] = table
+        elif _is_table(value):
             tables[component] = value
     return tables
+
+
+def _is_table(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and isinstance(value[0], list)
 
 
 def diff_models(old: SimModel, new: SimModel) -> SimDelta:
     """What differs between two models built the way :class:`SimModel` says.
 
-    Rows are matched by name within a component, columns by the header.
+    Rows are matched by name within a table, columns by the header. A table of
+    a component that holds one per model is reported as ``component/Model``.
     """
     delta = SimDelta()
     before, after = _tables(old.model), _tables(new.model)
+    # A setting is whatever no table stands for, whole components included.
+    held = {key.partition("/")[0] for key in (*before, *after)}
 
     for component in [*before, *(c for c in after if c not in before)]:
         old_rows = {row[0]: row for row in before.get(component, [[]])[1:]}
@@ -129,14 +140,14 @@ def diff_models(old: SimModel, new: SimModel) -> SimDelta:
         for name, row in new_rows.items():
             if name not in old_rows:
                 continue
-            mrid = new.ids.get(component, {}).get(name)
+            mrid = new.ids.get(component.partition("/")[0], {}).get(name)
             delta.changes += [
                 RowChange(component, name, mrid, column, was, now)
                 for column, was, now in zip(header, old_rows[name], row, strict=False)
                 if was != now
             ]
 
-    settings = (k for k in new.model if k not in after and k not in before)
+    settings = (k for k in new.model if k not in held)
     delta.changes += [
         RowChange("model", "", None, key, old.model.get(key), new.model[key])
         for key in settings
