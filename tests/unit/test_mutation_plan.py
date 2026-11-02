@@ -135,6 +135,30 @@ class TestRenderReport:
         assert "No mutated module changed" in report
 
 
+class TestMutationTestSelection:
+    """mutmut judges mutants by the unit tier, minus tests that only slow it down."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+    DOCSTRING_TEST = (
+        "tests/unit/viz/test_package.py::test_the_docstring_examples_are_accurate"
+    )
+
+    def selection(self) -> list[str]:
+        import tomllib
+
+        config = tomllib.loads(
+            (self.ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        return config["tool"]["mutmut"]["pytest_add_cli_args_test_selection"]
+
+    def test_the_docstring_examples_are_not_among_the_tests_that_judge_a_mutant(self):
+        assert f"--deselect={self.DOCSTRING_TEST}" in self.selection()
+
+    def test_the_test_it_names_still_exists(self):
+        path, _, name = self.DOCSTRING_TEST.partition("::")
+        assert f"def {name}(" in (self.ROOT / path).read_text(encoding="utf-8")
+
+
 class TestBuildCosts:
     def test_the_cpu_of_a_modules_mutants_is_summed(self):
         costs = plan.build_costs(
