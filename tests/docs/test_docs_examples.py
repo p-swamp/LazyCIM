@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.docs.extract import extract_examples
+from tests.docs.extract import extract_examples, missing_requirements
 
 pytestmark = pytest.mark.docs
 
@@ -46,8 +46,13 @@ def test_page_examples(page: Path, warm_demo_corpus):
         pytest.skip("no runnable examples")
 
     namespace: dict[str, object] = {"__name__": "__docs__"}
+    left_out: list[str] = []
 
     for block in blocks:
+        if missing := missing_requirements(block):
+            left_out.append(f"line {block.line} needs {', '.join(missing)}")
+            continue
+
         compiled = compile(block.source, f"{_page_id(page)}:{block.line}", "exec")
         try:
             exec(compiled, namespace)  # noqa: S102 - running the docs is the point
@@ -58,6 +63,11 @@ def test_page_examples(page: Path, warm_demo_corpus):
                 f"{_page_id(page)} example {block.index + 1} "
                 f"(line {block.line}) failed: {error!r}"
             ) from error
+
+    # Everything that could run did, and passed; say what was not run, so a
+    # missing extra shows in the report instead of looking like a clean page.
+    if left_out:
+        pytest.skip("optional packages missing: " + "; ".join(left_out))
 
 
 def test_there_are_pages_to_check():
