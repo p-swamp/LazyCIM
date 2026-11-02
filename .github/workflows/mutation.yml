@@ -139,6 +139,7 @@ jobs:
       # them. The cap keeps a survivor in code most tests reach from running a
       # thousand tests.
       - name: Run mutmut
+        id: run
         env:
           GLOBS: ${{ matrix.globs }}
           LAZYCIM_MUTATION_CAP: "100"
@@ -152,6 +153,15 @@ jobs:
             echo "Retesting $(wc -w <<< "$pending") functions."
             uv run --no-sync mutmut run $pending
           fi
+
+      # mutmut hides the output of its clean test run, so when it reports that it
+      # "failed to collect stats" there is nothing to read. Run the same tests
+      # here, with the same selection, and show where they stop.
+      - name: Show why the clean test run failed
+        if: failure() && steps.run.outcome == 'failure'
+        run: |
+          mapfile -t selection < <(python3 -c 'import tomllib; print("\n".join(tomllib.load(open("pyproject.toml", "rb"))["tool"]["mutmut"]["pytest_add_cli_args_test_selection"]))')
+          uv run --no-sync pytest "${selection[@]}" -x -q --tb=short -p no:randomly -p no:cacheprovider 2>&1 | tail -80
 
       # A survivor judged by only 100 tests is often killed by a later one.
       # Only on a pull request, and only for what this run judged.
