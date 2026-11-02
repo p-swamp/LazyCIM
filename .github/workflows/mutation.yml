@@ -131,16 +131,27 @@ jobs:
           if [ -d cache ]; then cp -r cache/. mutants/; fi
           echo "CAPPED_FROM=$(cat mutants/capped.txt 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
 
-      # `set -f` so the shell passes the patterns to mutmut rather than
-      # expanding them against the working tree. The cap keeps a survivor in code
-      # that most tests reach from running a thousand tests.
+      # mutmut skips a cached verdict only when given no names, and then it runs
+      # every module; given names it retests them all. So: a request that matches
+      # nothing makes it regenerate the mutants (resetting the verdicts of changed
+      # functions) and fail, and then only the functions with an unjudged mutant are
+      # named. `set -f` so the shell passes the patterns on rather than expanding
+      # them. The cap keeps a survivor in code most tests reach from running a
+      # thousand tests.
       - name: Run mutmut
         env:
           GLOBS: ${{ matrix.globs }}
           LAZYCIM_MUTATION_CAP: "100"
         run: |
           set -f
-          uv run --no-sync mutmut run $GLOBS
+          uv run --no-sync mutmut run "no-such-module.x*" || true
+          pending=$(python3 scripts/mutation_plan.py pending mutants $GLOBS | tr '\n' ' ')
+          if [ -z "$pending" ]; then
+            echo "Every mutant in scope already has a verdict."
+          else
+            echo "Retesting $(wc -w <<< "$pending") functions."
+            uv run --no-sync mutmut run $pending
+          fi
 
       # A survivor judged by only 100 tests is often killed by a later one.
       # Only on a pull request, and only for what this run judged.

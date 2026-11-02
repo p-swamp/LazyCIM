@@ -8,10 +8,12 @@ table that is kept in the repository.
 
     python scripts/mutation_plan.py costs timings.tsv > scripts/mutation_cost.json
     python scripts/mutation_plan.py matrix scripts/mutation_cost.json BUDGET MODULE...
+    python scripts/mutation_plan.py pending MUTANTS_DIR GLOB...
     python scripts/mutation_plan.py combine JOBS_DIR OUT_DIR
     python scripts/mutation_plan.py report SCOPE RUN_URL OUT_DIR GLOB...
 
-``matrix`` prints the jobs as JSON, in CPU-seconds of budget. ``combine`` merges
+``matrix`` prints the jobs as JSON, in CPU-seconds of budget. ``pending`` prints
+the functions in scope that still have an unjudged mutant. ``combine`` merges
 what each job uploaded into the folder the next run restores. ``report`` writes
 the pull-request comment for the mutants the globs select.
 
@@ -211,6 +213,22 @@ def summarize(
     return {"stats": stats, "not_killed": not_killed}
 
 
+def pending(metas: Iterable[Mapping[str, Any]], globs: Sequence[str]) -> list[str]:
+    """Patterns for the functions in scope that still have an unjudged mutant.
+
+    ``mutmut run`` skips a cached verdict only when given no names, and then it runs
+    every module; given names it reruns them all. So a job names exactly the
+    functions that need work, after the mutants were regenerated and the verdicts of
+    changed functions reset.
+    """
+    functions: set[str] = set()
+    for meta in metas:
+        for name, code in meta["exit_code_by_key"].items():
+            if code is None and any(fnmatchcase(name, glob) for glob in globs):
+                functions.add(f"{function_key(name)}__mutmut_*")
+    return sorted(functions)
+
+
 def unconfirmed(
     not_killed: Mapping[str, str], capped: Iterable[str], confirmed: Iterable[str]
 ) -> set[str]:
@@ -307,6 +325,14 @@ def _main(argv: Sequence[str]) -> int:
             _lines(root_path / "confirmed.txt"),
         )
         print(render_report(found, scope=scope, run_url=run_url), end="")
+        return 0
+    if command == "pending":
+        root, *globs = args
+        metas = [
+            json.loads(f.read_text(encoding="utf-8"))
+            for f in sorted(Path(root).glob("src/**/*.meta"))
+        ]
+        print("\n".join(pending(metas, globs)))
         return 0
     if command == "combine":
         root, out = map(Path, args)

@@ -222,6 +222,57 @@ class TestCommandLine:
         ]
 
 
+class TestPending:
+    """mutmut skips a cached verdict only when asked for no names, so the jobs name
+    exactly the functions that still have an unjudged mutant."""
+
+    def metas(self):
+        return [
+            meta(
+                {
+                    "lazycim.q.x_a__mutmut_1": 1,
+                    "lazycim.q.x_a__mutmut_2": None,
+                    "lazycim.q.xǁCǁb__mutmut_1": 0,
+                    "lazycim.q.xǁCǁc__mutmut_1": None,
+                    "lazycim.q.xǁCǁc__mutmut_2": None,
+                    "lazycim.other.x_d__mutmut_1": None,
+                }
+            )
+        ]
+
+    def test_a_function_with_an_unjudged_mutant_is_named_once(self):
+        assert plan.pending(self.metas(), ["lazycim.q.x*"]) == [
+            "lazycim.q.x_a__mutmut_*",
+            "lazycim.q.xǁCǁc__mutmut_*",
+        ]
+
+    def test_a_function_whose_mutants_are_all_judged_is_left_out(self):
+        pending = plan.pending(self.metas(), ["lazycim.q.x*"])
+        assert "lazycim.q.xǁCǁb__mutmut_*" not in pending
+
+    def test_only_the_modules_in_scope_are_considered(self):
+        assert plan.pending(self.metas(), ["lazycim.other.x*"]) == [
+            "lazycim.other.x_d__mutmut_*"
+        ]
+
+    def test_nothing_unjudged_gives_nothing_to_run(self):
+        assert (
+            plan.pending([meta({"lazycim.q.x_a__mutmut_1": 1})], ["lazycim.q.x*"]) == []
+        )
+
+    def test_the_command_prints_the_patterns_one_per_line(self, tmp_path):
+        import json
+
+        file = tmp_path / "src" / "lazycim" / "q.py.meta"
+        file.parent.mkdir(parents=True)
+        file.write_text(json.dumps(self.metas()[0]), encoding="utf-8")
+        result = TestCommandLine().run("pending", str(tmp_path), "lazycim.q.x*")
+        assert result.stdout.splitlines() == [
+            "lazycim.q.x_a__mutmut_*",
+            "lazycim.q.xǁCǁc__mutmut_*",
+        ]
+
+
 class TestSummarize:
     """The outcome of a run, read from the merged .meta files rather than from mutmut."""
 
