@@ -34,17 +34,28 @@ def ps(exported):
     return system
 
 
+def make_solver(ps, t_end):
+    """The solver every simulation here steps, from the power flow's solution."""
+    return solvers.ModifiedEulerDAE(
+        ps.state_derivatives,
+        ps.solve_algebraic,
+        0,
+        ps.x_0.copy(),
+        v0=ps.v0.copy(),
+        t_end=t_end,
+        max_step=5e-3,
+    )
+
+
 def simulate(ps, t_end, trip=None):
     """Run to ``t_end`` seconds, tripping line ``trip`` at 0.5 s; return the
     speeds of every generator at each step."""
-    solver = solvers.ModifiedEulerDAE(
-        ps.state_derivatives, ps.solve_algebraic, 0, ps.x_0.copy(), t_end, max_step=5e-3
-    )
+    solver = make_solver(ps, t_end)
     speeds, t, tripped = [], 0.0, False
     while t < t_end:
         if trip and t > 0.5 and not tripped:
             tripped = True
-            ps.lines["Line"].event(ps, trip, "disconnect")
+            ps.apply_event("lines", "Line", trip, "disconnect")
         solver.step()
         t = solver.t
         speeds.append(ps.gen["GEN"].speed(solver.y, solver.v).copy())
@@ -100,6 +111,18 @@ def test_the_power_flow_agrees_with_the_voltages_of_the_state_variables(exported
 
 def test_the_initial_state_is_an_equilibrium(ps):
     assert np.abs(ps.state_derivatives(0, ps.x_0, ps.v_0)).max() < 1e-8
+
+
+def test_the_solver_starts_from_the_power_flow_and_stops_at_its_end_time(ps):
+    """TOPS 0.4 put ``v0`` before the solvers' other arguments, so a call written
+    for older TOPS runs without an error, with its end time as the voltage guess
+    and no end time at all."""
+    power_flow = ps.v0.copy()
+
+    solver = make_solver(ps, 2.0)
+
+    assert solver.t_end == 2.0
+    assert np.allclose(solver.v, power_flow, atol=1e-6)
 
 
 def test_an_undisturbed_simulation_stays_at_equilibrium(ps):
