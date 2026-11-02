@@ -199,7 +199,7 @@ jobs:
           enable-cache: true
 
       - name: Install
-        run: uv sync --extra tests --extra kgraphpy --extra validation --extra oxigraph
+        run: uv sync --extra tests --extra kgraphpy --extra validation --extra oxigraph --extra tops
 
       # The Oxigraph tests run against a real server, in memory and with its
       # default (non-union) default graph, which is how a central graph runs.
@@ -268,9 +268,9 @@ jobs:
 
       # The tier executes Markdown through pytest; it does not build the site,
       # so the docs extra is not needed here. The export pages load their model
-      # through kgraphpy.
+      # through kgraphpy, and the simulation guide runs its model in TOPS.
       - name: Install
-        run: uv sync --extra tests --extra kgraphpy
+        run: uv sync --extra tests --extra kgraphpy --extra tops
 
       # The same cache the integration tier uses, keyed the same way, so a run
       # downloads the corpora once between them.
@@ -300,6 +300,50 @@ jobs:
           path: .coverage.docs
           include-hidden-files: true
           if-no-files-found: error
+
+  notebooks:
+    name: TOPS notebooks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      # The kernel the notebooks name is `python3`, which ipykernel registers
+      # in this environment. kgraphpy loads the Nordic44 notebook's model.
+      - name: Install
+        run: uv sync --extra notebooks --extra kgraphpy
+
+      # The integration tier's cache, keyed the same way. The library caches
+      # corpora in the user's cache directory unless told otherwise, so point
+      # it at the cached folder.
+      - name: Cache CGMES corpora
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/data
+          key: >-
+            corpora-${{ hashFiles('src/lazycim/_corpora.py',
+            'tests/fixtures/corpora.py') }}
+
+      # Runs every cell and fails on the first error. The notebooks are
+      # executed in place, so nothing is written back to the checkout.
+      - name: Execute the TOPS notebooks
+        env:
+          LAZYCIM_DATA_DIR: ${{ github.workspace }}/tests/data
+        run: |
+          for nb in examples/*TOPS*.ipynb; do
+            echo "::group::$nb"
+            uv run jupyter execute "$nb"
+            echo "::endgroup::"
+          done
 
   coverage:
     name: Coverage gate

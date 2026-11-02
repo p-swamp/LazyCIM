@@ -40,7 +40,18 @@ oxigraph = ["pyoxigraph>=0.4", "requests>=2.31.0"]
 validation = ["kgverifypy"]
 
 # Runs the exported model in TOPS, for the simulator exporters' integration tests.
-tops = ["tops>=0.3"]
+# 0.6 is the first release with transformer events, a `connected` column,
+# `set_power` on loads and the `Switch` model that the exporter targets.
+tops = ["tops>=0.6"]
+
+# Executes the TOPS notebooks in examples/ (`jupyter execute`, which nbclient
+# provides), so CI notices when one stops running.
+notebooks = [
+    "nbclient>=0.10",
+    "ipykernel>=7.3.0",
+    "LazyCIM[tops]",
+    "LazyCIM[viz]",
+]
 
 # Pinned so CI and local runs cannot disagree about what a lint error is.
 lint = ["ruff==0.16.9"]
