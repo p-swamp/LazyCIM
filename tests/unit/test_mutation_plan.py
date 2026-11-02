@@ -366,6 +366,11 @@ class TestMutationTestSelection:
     def test_the_docstring_examples_are_not_among_the_tests_that_judge_a_mutant(self):
         assert f"--deselect={self.DOCSTRING_TEST}" in self.selection()
 
+    def test_the_tests_of_this_file_do_not_judge_a_mutant(self):
+        # They read scripts/ and pyproject.toml, which mutmut's copy of the tree
+        # lacks, so they fail there and mutmut would stop at its clean run.
+        assert "--ignore=tests/unit/test_mutation_plan.py" in self.selection()
+
     def test_the_test_it_names_still_exists(self):
         path, _, name = self.DOCSTRING_TEST.partition("::")
         assert f"def {name}(" in (self.ROOT / path).read_text(encoding="utf-8")

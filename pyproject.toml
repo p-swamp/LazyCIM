@@ -190,6 +190,8 @@ pytest_add_cli_args_test_selection = [
     # Checks the release configuration rather than lazycim, so it cannot kill a
     # mutant, and it reads a root file that mutmut does not copy into mutants/.
     "--ignore=tests/unit/test_release_config.py",
+    # Checks the CI plumbing in scripts/, which mutmut's copy of the tree lacks.
+    "--ignore=tests/unit/test_mutation_plan.py",
     # Runs every viz docstring example: the slowest test, and for a mutant in code
     # most tests reach it was often the only one that killed it, after hundreds of
     # others. Such a mutant now shows up as a survivor, which is what the unit
