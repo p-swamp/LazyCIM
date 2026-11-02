@@ -105,6 +105,26 @@ def balance(
     return [sorted(globs) for _, globs in bins]
 
 
+def merge_meta(metas: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Join the ``.meta`` files several jobs wrote for one module.
+
+    Jobs that split a module by function each know the verdicts of their own
+    functions and ``None`` for the rest, so a verdict beats ``None`` and, where
+    both judged a mutant, the later file wins.
+    """
+    merged: dict[str, Any] = {}
+    for meta in metas:
+        for field, value in meta.items():
+            if not isinstance(value, dict):
+                merged.setdefault(field, value)
+                continue
+            into = merged.setdefault(field, {})
+            for key, item in value.items():
+                if item is not None or key not in into:
+                    into[key] = item
+    return merged
+
+
 def merge(groups: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Combine the results the jobs uploaded.
 
@@ -214,8 +234,40 @@ def _main(argv: Sequence[str]) -> int:
         ]
         print(render_report(merge(groups), scope=scope, run_url=run_url), end="")
         return 0
+    if command == "combine":
+        root, out = map(Path, args)
+        _combine(sorted(p for p in root.iterdir() if p.is_dir()), out)
+        return 0
     print(__doc__, file=sys.stderr)
     return 2
+
+
+def _combine(group_dirs: Sequence[Path], out: Path) -> None:
+    """One folder holding what the next run restores: the merged ``.meta`` files,
+    the stats file, and the lists of capped mutants and their killers."""
+    metas: dict[Path, list[dict[str, Any]]] = {}
+    for group in group_dirs:
+        for file in sorted(group.glob("src/**/*.meta")):
+            metas.setdefault(file.relative_to(group), []).append(
+                json.loads(file.read_text(encoding="utf-8"))
+            )
+    for relative, found in metas.items():
+        target = out / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(merge_meta(found), indent=4), encoding="utf-8")
+    for name in ("capped.txt", "killers.tsv"):
+        lines: set[str] = set()
+        for group in group_dirs:
+            if (group / name).exists():
+                lines.update((group / name).read_text(encoding="utf-8").splitlines())
+        if lines:
+            (out / name).write_text("\n".join(sorted(lines)) + "\n", encoding="utf-8")
+    for group in group_dirs:
+        if (group / "mutmut-stats.json").exists():
+            (out / "mutmut-stats.json").write_bytes(
+                (group / "mutmut-stats.json").read_bytes()
+            )
+            break
 
 
 def _read_group(path: Path) -> dict[str, Any]:

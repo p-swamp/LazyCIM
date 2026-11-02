@@ -41,6 +41,61 @@ def group(killed=0, survived=0, timeout=0, results=(), capped=(), confirmed=()):
     }
 
 
+def meta(exit_codes, hashes=None, durations=None):
+    return {
+        "exit_code_by_key": exit_codes,
+        "hash_by_function_name": hashes or {},
+        "type_check_error_by_key": {},
+        "durations_by_key": durations or {},
+        "estimated_durations_by_key": {},
+    }
+
+
+class TestMergeMeta:
+    """Two jobs may each judge some functions of one module; both verdicts are kept."""
+
+    def test_a_verdict_one_job_has_and_the_other_lacks_is_kept(self):
+        merged = plan.merge_meta(
+            [
+                meta({"m.x_a__mutmut_1": 1, "m.x_b__mutmut_1": None}),
+                meta({"m.x_a__mutmut_1": None, "m.x_b__mutmut_1": 0}),
+            ]
+        )
+        assert merged["exit_code_by_key"] == {
+            "m.x_a__mutmut_1": 1,
+            "m.x_b__mutmut_1": 0,
+        }
+
+    def test_a_mutant_nobody_judged_stays_unjudged(self):
+        merged = plan.merge_meta(
+            [meta({"m.x_a__mutmut_1": None}), meta({"m.x_a__mutmut_1": None})]
+        )
+        assert merged["exit_code_by_key"] == {"m.x_a__mutmut_1": None}
+
+    def test_the_later_verdict_wins_when_both_judged_a_mutant(self):
+        merged = plan.merge_meta(
+            [meta({"m.x_a__mutmut_1": 0}), meta({"m.x_a__mutmut_1": 1})]
+        )
+        assert merged["exit_code_by_key"] == {"m.x_a__mutmut_1": 1}
+
+    def test_the_function_hashes_and_durations_are_joined(self):
+        merged = plan.merge_meta(
+            [
+                meta({}, hashes={"x_a": "aa"}, durations={"m.x_a__mutmut_1": 1.0}),
+                meta({}, hashes={"x_b": "bb"}, durations={"m.x_b__mutmut_1": 2.0}),
+            ]
+        )
+        assert merged["hash_by_function_name"] == {"x_a": "aa", "x_b": "bb"}
+        assert merged["durations_by_key"] == {
+            "m.x_a__mutmut_1": 1.0,
+            "m.x_b__mutmut_1": 2.0,
+        }
+
+    def test_a_single_file_comes_back_unchanged(self):
+        only = meta({"m.x_a__mutmut_1": 1}, hashes={"x_a": "aa"})
+        assert plan.merge_meta([only]) == only
+
+
 class TestMerge:
     def test_the_outcomes_of_every_group_are_added(self):
         merged = plan.merge([group(killed=8, survived=2), group(killed=5, timeout=1)])
