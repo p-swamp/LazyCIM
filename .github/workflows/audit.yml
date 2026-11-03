@@ -1,0 +1,40 @@
+name: Audit
+
+# Checks the dependencies LazyCIM installs for known vulnerabilities. There is no
+# lock file (CI resolves fresh dependencies on purpose), so this resolves them
+# the way a user's `pip install LazyCIM[oxigraph,graphdb]` would, then audits
+# the result. It also runs weekly, because a new advisory can land at any time.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - pyproject.toml
+      - .github/workflows/audit.yml
+  schedule:
+    - cron: "11 6 * * 4"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pip-audit:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - name: Resolve what a user would install
+        run: >
+          uv pip compile pyproject.toml --extra oxigraph --extra graphdb
+          --python-version "$(cat .python-version)"
+          --output-file "$RUNNER_TEMP/requirements.txt"
+      - name: Audit it
+        run: >
+          uvx pip-audit@2.10.1 --strict --no-deps --disable-pip
+          --requirement "$RUNNER_TEMP/requirements.txt"

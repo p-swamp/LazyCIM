@@ -1,6 +1,12 @@
 # LazyCIM
 
-[![Docs](https://github.com/p-swamp/LazyCIM/actions/workflows/docs.yml/badge.svg)](https://p-swamp.github.io/LazyCIM) [![CI](https://github.com/p-swamp/LazyCIM/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/p-swamp/LazyCIM/actions/workflows/ci.yml)
+[![Docs](https://github.com/p-swamp/LazyCIM/actions/workflows/docs.yml/badge.svg)](https://p-swamp.github.io/LazyCIM)
+[![CI](https://github.com/p-swamp/LazyCIM/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/p-swamp/LazyCIM/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/LazyCIM.svg)](https://pypi.org/project/LazyCIM/)
+[![Python versions](https://img.shields.io/pypi/pyversions/LazyCIM.svg)](https://pypi.org/project/LazyCIM/)
+[![License](https://img.shields.io/pypi/l/LazyCIM.svg)](https://github.com/p-swamp/LazyCIM/blob/main/LICENSE)
+[![Downloads](https://img.shields.io/pypi/dm/LazyCIM.svg)](https://pypi.org/project/LazyCIM/)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
 **LazyCIM is a Python library for querying, navigating, and editing CIM/CGMES models as native Python objects. Think SQLAlchemy for CIM knowledge graphs.**
 

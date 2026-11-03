@@ -221,7 +221,7 @@ class Figure:
             from lazycim.viz.results import read_values
 
             found = read_values(self._repository, self.graph, data)
-            changes = {
+            changes: dict[str, Any] = {
                 key: value
                 for key, value in (
                     ("label", label),

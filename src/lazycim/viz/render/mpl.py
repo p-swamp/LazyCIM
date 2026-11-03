@@ -49,7 +49,7 @@ __all__ = ["render_scene", "write_scene"]
 #: Settings that matter for a figure going into a paper. TrueType (type 42)
 #: fonts are embedded as real fonts, where the default type 3 is rejected by
 #: IEEE's PDF checker; dashes are exact in points, not scaled by line width.
-_RC: dict[str, Any] = {
+_RC: dict[Any, Any] = {
     "pdf.fonttype": 42,
     "ps.fonttype": 42,
     "svg.fonttype": "path",

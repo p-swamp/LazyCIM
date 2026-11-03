@@ -1,0 +1,59 @@
+name: Python versions
+
+# Follows Python's release cycle: a new Python is added to CI as experimental,
+# promoted to supported a month after its release, and dropped at end of life.
+# The versions live in .github/python-versions.json and
+# scripts/update_python_versions.py brings the other files in step; this opens
+# the pull request, and merging it is the decision to change what is supported.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: python-versions
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Follow the Python release cycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: update
+        run: |
+          pull_request="$RUNNER_TEMP/pull-request.json"
+          python3 scripts/update_python_versions.py update --output "$pull_request"
+          if [ -f "$pull_request" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "title=$(jq -r .title "$pull_request")" >> "$GITHUB_OUTPUT"
+            jq -r .body "$pull_request" > "$RUNNER_TEMP/body.md"
+          fi
+
+      # A PR opened with GITHUB_TOKEN does not trigger workflows, so CI would
+      # never run on it. The release-please token (a fine-grained PAT with
+      # contents and pull requests: read & write, this repo only) avoids that.
+      - if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          branch: ci/python-versions
+          delete-branch: true
+          commit-message: ${{ steps.update.outputs.title }}
+          title: ${{ steps.update.outputs.title }}
+          body-path: ${{ runner.temp }}/body.md
+          add-paths: |
+            .github/python-versions.json
+            .python-version
+            pyproject.toml
+            docs/start/install.md
+            docs/project/contributing.md
+            scripts/mutmut.ps1

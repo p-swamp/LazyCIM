@@ -34,22 +34,96 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
       - name: Install the pinned linter
         run: uv sync --extra lint
       - run: uv run ruff check --output-format=github .
       - run: uv run ruff format --check .
 
-  unit:
-    name: Tests (Python ${{ matrix.python-version }})
+  typecheck:
+    name: Types
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - name: Install the pinned type checker
+        run: uv sync --extra typecheck
+      - run: uv run mypy
+
+  # Installs the built wheel, with only its runtime dependencies, outside the
+  # checkout, so a file missing from the package or an import that only works
+  # next to the source shows up before a release does.
+  package:
+    name: Wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+      - name: Import it and load the bundled toy model
+        working-directory: ${{ runner.temp }}
+        run: >
+          uv run --no-project --isolated --python "$(cat "$GITHUB_WORKSPACE/.python-version")"
+          --with "$(ls "$RUNNER_TEMP"/dist/*.whl)"
+          python -I -c "import importlib.metadata as m, lazycim;
+          from lazycim.demo import load_toy;
+          print(m.version('lazycim'), lazycim.__file__);
+          load_toy()"
+
+  # The tested Python versions live in .github/python-versions.json; this turns
+  # them into the unit matrix, so adding or dropping one is a one-file change.
+  python-matrix:
+    name: Python versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      unit: ${{ steps.matrix.outputs.unit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: matrix
+        run: echo "unit=$(python3 scripts/update_python_versions.py matrix)" >> "$GITHUB_OUTPUT"
+
+  # Linux runs every version and the full suite with coverage. Windows and macOS
+  # run the unit tests on the oldest and newest supported version, to catch
+  # platform bugs; they need no coverage, and the docs tier is Linux-only.
+  unit:
+    name: >-
+      Tests (${{ matrix.os != 'ubuntu-latest' && format('{0}, ', matrix.os) || '' }}Python ${{ matrix.python }})
+    needs: python-matrix
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.python-matrix.outputs.unit) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +132,7 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ matrix.python }}
 
       - name: Install
         run: uv sync --extra tests --extra kgraphpy --extra oxigraph
@@ -66,22 +140,48 @@ jobs:
       # The 95% gate is applied once, on the combined report, so a partial run
       # here must not fail on coverage alone.
       - name: Run the default (non-integration) suite
+        if: runner.os == 'Linux'
         run: >
           uv run pytest -m "not integration"
           --cov --cov-report= --cov-fail-under=0
 
+      - name: Run the unit suite
+        if: runner.os != 'Linux'
+        run: uv run pytest -m "not integration and not docs"
+
       # pytest-cov writes a single combined `.coverage`; rename it so the
       # artifacts stay distinct and `coverage combine` picks them all up.
       - name: Name the coverage data
-        run: mv .coverage .coverage.unit-${{ matrix.python-version }}
+        if: runner.os == 'Linux'
+        run: mv .coverage .coverage.unit-${{ matrix.python }}
 
       - name: Upload coverage data
+        if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-unit-${{ matrix.python-version }}
-          path: .coverage.unit-${{ matrix.python-version }}
+          name: coverage-unit-${{ matrix.python }}
+          path: .coverage.unit-${{ matrix.python }}
           include-hidden-files: true
           if-no-files-found: error
+
+  # The matrix job names change with the supported Python versions, so a branch
+  # protection rule cannot name them. This one has a fixed name: require it, and
+  # it fails when any unit job failed, was cancelled or never ran. An
+  # experimental version does not count, as continue-on-error makes its job
+  # report success.
+  unit-gate:
+    name: Unit tests
+    needs: unit
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every unit job passed
+        env:
+          RESULT: ${{ needs.unit.result }}
+        run: |
+          echo "The unit jobs finished as: $RESULT"
+          [ "$RESULT" = success ]
 
   integration:
     name: Integration (real CGMES corpora)
@@ -97,7 +197,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install
         run: uv sync --extra tests --extra kgraphpy --extra validation --extra oxigraph
@@ -166,7 +265,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       # The tier executes Markdown through pytest; it does not build the site,
       # so the docs extra is not needed here. The export pages load their model
@@ -218,7 +316,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install
         run: uv sync --extra tests
@@ -258,7 +355,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install
         run: uv sync --extra docs
@@ -291,7 +387,7 @@ jobs:
 
   release-please:
     name: Release PR / tag
-    needs: [lint, coverage, docs-build, workflow-lint]
+    needs: [lint, typecheck, coverage, docs-build, workflow-lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -317,7 +413,7 @@ jobs:
 
   build-dev:
     name: Build dev distribution
-    needs: [lint, coverage, docs-build, workflow-lint]
+    needs: [lint, typecheck, coverage, docs-build, workflow-lint]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -332,7 +428,6 @@ jobs:
         with:
           # A cache PR runs can write to must not feed a published build.
           enable-cache: false
-          python-version: "3.12"
 
       # TestPyPI refuses to overwrite a version, e.g. 0.1.0 -> 0.1.1.dev42.
       - name: Set a unique dev version
@@ -390,7 +485,6 @@ jobs:
         with:
           # A cache PR runs can write to must not feed a published build.
           enable-cache: false
-          python-version: "3.12"
 
       - run: uv build
       - run: uvx twine@7.0.0 check --strict dist/*

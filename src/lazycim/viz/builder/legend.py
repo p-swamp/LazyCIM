@@ -9,7 +9,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from lazycim.viz.builder.ink import BAR_HEIGHT, EDGE, SWATCH, Z_LINE, Z_NODE
+from lazycim.viz.builder.state import SceneState
 from lazycim.viz.scene import Colorbar, Marker, Polyline, Text, text_extent
+from lazycim.viz.style import VoltageStyle
 
 
 @dataclass(frozen=True)
@@ -25,7 +27,7 @@ class LegendItem:
     upright: bool = False
 
 
-class LegendLayer:
+class LegendLayer(SceneState):
     """The part of a scene builder that draws the legend and title; mixed into it."""
 
     def _legend_row_height(self) -> float:
@@ -40,11 +42,15 @@ class LegendLayer:
         items: list[LegendItem] = []
 
         bands: dict[tuple, list[float]] = defaultdict(list)
-        looks: dict[tuple, object] = {}
+        looks: dict[tuple, VoltageStyle] = {}
         voltages = {
-            *(n.nominal_kv for n in self.graph.nodes.values()),
-            *(b.nominal_kv for b in self.graph.branches.values()),
-        } - {None}
+            kv
+            for kv in (
+                *(n.nominal_kv for n in self.graph.nodes.values()),
+                *(b.nominal_kv for b in self.graph.branches.values()),
+            )
+            if kv is not None
+        }
         colour_only = bool(self.node_values) and bool(self.branch_values)
         if not colour_only:
             for kv in sorted(voltages, reverse=True):

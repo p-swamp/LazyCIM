@@ -163,7 +163,7 @@ def _in_lonlat(
     ValueError
         For positions in more than one coordinate system without pyproj.
     """
-    codes = sorted({located[r][1] for r in used if located[r][1] is not None})
+    codes = sorted({c for r in used if (c := located[r][1]) is not None})
     if len(codes) > 1:
         if not _has_pyproj():
             named = " and ".join(f"EPSG:{code}" for code in codes)
