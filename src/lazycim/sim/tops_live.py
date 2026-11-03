@@ -382,6 +382,32 @@ def _find(ids: dict[str, dict[str, str]], wanted: str) -> tuple[str, str, str, t
     return found[0]
 
 
+def cim_change(
+    ids: dict[str, dict[str, str]], event: Event
+) -> tuple[str, str, bool, float] | None:
+    """What an event says about the graph, or ``None`` when it says nothing.
+
+    Only the state of a switch or of a line or transformer is in the graph; a
+    load step is a disturbance of the simulation alone.
+
+    Returns
+    -------
+    tuple[str, str, bool, float] | None
+        The mRID, the property (``Switch.open`` for a switch,
+        ``ACDCTerminal.connected`` for a line or transformer, whose terminal the
+        caller picks), its new value and the time.
+    """
+    if (
+        event.action in ("open", "close")
+        and event.mrid in ids.get("switches", {}).values()
+    ):
+        return event.mrid, "Switch.open", event.action == "open", event.t
+    branches = {*ids.get("lines", {}).values(), *ids.get("transformers", {}).values()}
+    if event.action in ("connect", "disconnect") and event.mrid in branches:
+        return event.mrid, "ACDCTerminal.connected", event.action == "connect", event.t
+    return None
+
+
 #: What a current can be read on, per component of ``SimModel.ids``: the TOPS
 #: category and model.
 _CURRENTS = {
@@ -474,6 +500,12 @@ class LiveTops:
         self._stale: str | None = None
         #: Where things sit in the arrays of :attr:`ps`, built when first read.
         self._index: dict[str, dict[str, int]] | None = None
+        #: What the simulation did to the graph and :meth:`cim_changes` has not
+        #: handed over, how many of the scheduled events that covers, and the
+        #: commands a real-time simulation has not yet applied (frame, event, change).
+        self._log: list[tuple[str, str, bool, float]] = []
+        self._seen = 0
+        self._unconfirmed: list[tuple[int, tuple, tuple[str, str, bool, float]]] = []
         self.ps, self.baseline, self.simulator, self._rows, _ = self._build(
             resolve_events(self.sim.ids, events)
         )
@@ -559,6 +591,7 @@ class LiveTops:
         **options : Any
             Its arguments, such as ``rate`` and ``speed``.
         """
+        self._drain()
         pending, time, sol = self._pending(), self.time, self.simulator.sol
         rts = import_module("tops.realtime").RealTimeSimulator(
             self.ps, dt=self.dt, events=self._table(pending, time), **options
@@ -575,6 +608,7 @@ class LiveTops:
         )
         rts.x, rts.t = rts.sol.y, rts.sol.t
         self._offset, self.simulator, self._rows = time, rts, pending
+        self._seen = 0
         return rts
 
     # -- reading by CIM object ---------------------------------------------
@@ -689,6 +723,106 @@ class LiveTops:
             np.concatenate(i_to) if i_to else np.empty(0, complex),
         )
 
+    # -- steering by CIM object --------------------------------------------
+
+    def is_open(self, ref: Any) -> bool:
+        """Whether a switch is open in the simulation.
+
+        While a real-time simulation runs, a command it has not applied yet is
+        not seen.
+
+        Raises
+        ------
+        KeyError
+            If ``ref`` is no switch of the simulation.
+        """
+        name, _ = self._switch(ref)
+        mdl = self.ps.dyn_mdls_dict["switches"]["Switch"]
+        return not bool(mdl.connected[self._maps()["switches"][name]])
+
+    def open(self, ref: Any) -> bool:
+        """Open a switch, now, or at the next frame of a real-time simulation.
+
+        The graph is not written: :meth:`cim_changes` says what to write.
+
+        Returns
+        -------
+        bool
+            Whether the switch was closed; opening an open one does nothing.
+        """
+        return self._command(ref, "open")
+
+    def close(self, ref: Any) -> bool:
+        """Close a switch; see :meth:`open`."""
+        return self._command(ref, "close")
+
+    def cim_changes(self) -> list[tuple[str, str, bool, float]]:
+        """What the simulation did to the state of the grid since the last call.
+
+        That is, the switches opened or closed by :meth:`open` and :meth:`close`,
+        and the switches, lines and transformers its scheduled events opened,
+        closed, disconnected or connected. It is for the caller to write the
+        ones it wants into the graph; what :meth:`follow` read from the graph
+        is not here, and a load step is no change of the graph (see
+        :func:`cim_change`).
+
+        A command that a real-time simulation has been handed counts once a
+        frame has run since, and not if the simulation rejected it.
+
+        Returns
+        -------
+        list[tuple[str, str, bool, float]]
+            ``(mRID, property, value, time)``, in the order of their time.
+        """
+        self._drain()
+        if self._unconfirmed:
+            frame = getattr(self.simulator, "frame", 0)
+            rejected = [event for event, _ in getattr(self.simulator, "rejected", [])]
+            waiting = []
+            for sent, event, change in self._unconfirmed:
+                if frame <= sent:
+                    waiting.append((sent, event, change))
+                elif event not in rejected:
+                    self._log.append(change)
+            self._unconfirmed = waiting
+        changes, self._log = sorted(self._log, key=lambda change: change[3]), []
+        return changes
+
+    def _command(self, ref: Any, action: str) -> bool:
+        name, mrid = self._switch(ref)
+        if self.is_open(mrid) == (action == "open"):
+            return False
+        change = cim_change(self.sim.ids, Event(self.time, mrid, action))
+        if self._running:
+            self.simulator.submit("switches", "Switch", name, action)
+            event = ("switches", "Switch", name, action, {})
+            self._unconfirmed.append((self.simulator.frame, event, change))
+        else:
+            self.ps.apply_event("switches", "Switch", name, action)
+            self._log.append(change)
+        return True
+
+    def _switch(self, ref: Any) -> tuple[str, str]:
+        """The name and mRID of the switch ``ref`` is."""
+        wanted = getattr(ref, "mRID", ref)
+        found = [
+            (name, mrid)
+            for name, mrid in self.sim.ids.get("switches", {}).items()
+            if wanted in (name, mrid)
+        ]
+        if len(found) != 1:
+            raise KeyError(f"{wanted!r} is no switch of the simulation")
+        return found[0]
+
+    def _drain(self) -> None:
+        """Move the scheduled events that have fired into the log of changes."""
+        done = self.simulator.events._next
+        for event in self._rows[self._seen : done]:
+            change = cim_change(self.sim.ids, event)
+            if change is not None:
+                self._log.append(change)
+        self._seen = done
+
     def _maps(self) -> dict[str, dict[str, int]]:
         """Where each bus, PLL and branch sits in TOPS's arrays, found once per system."""
         if self._index is None:
@@ -762,12 +896,13 @@ class LiveTops:
         return [header, *rows] if rows else None
 
     def _schedule(self, events: list[Event]) -> None:
+        self._drain()
         events = sorted(events, key=lambda event: event.t)
         new = import_module("tops.simulator").EventSchedule(
             self._table(events, self._offset)
         )
         new.check(self.ps)
-        self.simulator.events, self._rows = new, events
+        self.simulator.events, self._rows, self._seen = new, events, 0
 
     def _build(
         self, events: list[Event], offset: float = 0.0
@@ -792,6 +927,7 @@ class LiveTops:
                 "stop the real-time simulation first"
             )
         time = self.time
+        self._drain()
         try:
             built = self._build(self._pending(), time)
         except Exception as error:  # noqa: BLE001 - the running system is kept
@@ -802,6 +938,7 @@ class LiveTops:
             return [message]
         self.ps, self.baseline, self.simulator, self._rows, dropped = built
         self._offset, self._stale, self._index = time, None, None
+        self._seen = 0
         built_again = (
             f"the model was built again ({reason}): "
             "the simulation starts over at steady state"
