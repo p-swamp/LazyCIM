@@ -43,7 +43,7 @@ validation = ["kgverifypy"]
 tops = ["tops>=0.3"]
 
 # Pinned so CI and local runs cannot disagree about what a lint error is.
-lint = ["ruff==0.16.9"]
+lint = ["ruff==0.17.3"]
 
 # Grid drawing (lazycim.viz). Pure Python, no Graphviz or other system binary.
 viz = [
@@ -124,7 +124,7 @@ Documentation = "https://p-swamp.github.io/LazyCIM/"
 # it is written is listed in docs/project/deploying-docs.md.
 
 [build-system]
-requires = ["uv_build>=0.12.5,<0.13.0"]
+requires = ["uv_build>=0.12.5,<0.14.0"]
 build-backend = "uv_build"
 
 
