@@ -192,12 +192,80 @@ raise the repository's `batch_size` to cut those.
 A refresh that finds nothing moved stops after step 1: `Tables.refresh` returns
 false and `refresh()` returns an empty delta without converting or comparing
 the models. What it still does is compare, frame by frame, the rows before and
-after, which is Python work rather than queries; on Nordic44 it takes about
-half a second on a laptop.
+after, which is Python work rather than queries. That comparison is vectorised
+per frame and each row's mRID is resolved once, and only if the row changed; on
+Nordic44 on a laptop an idle refresh went from 0.10 s to 0.06 s, and one with
+everything expired from 0.30 s to 0.15 s. Work counters in
+`tests/performance/test_live_frame_costs.py` pin it: no cell compared when
+nothing differs, one mRID resolved per row.
 
 Row names come from `unique_names`, which looks at the whole set of objects, so
 a rename can rename its neighbours. The delta then shows rows removed and
 added, and `rebuilt` is set.
+
+## How a live simulation follows the graph
+
+`lazycim.sim.tops_live` is the only module that runs TOPS. `apply()` reads TOPS
+through the `ps` it is given and `LiveTops` imports TOPS when one is made, so the
+package imports without the `tops` extra.
+
+**A delta becomes events.** `apply(ps, delta, baseline)` turns each
+`RowChange` into what TOPS has for it, and reports what it has not, which is
+never dropped silently:
+
+| Change | Applied as |
+|---|---|
+| a line or transformer `connected` | `apply_event("lines"` or `"trafos"`, ..., `"connect"` or `"disconnect")` |
+| a switch `closed` | `"open"` or `"close"`; TOPS ignores one already in that state, so the graph can echo a command |
+| a load `P` or `Q` | `"set_power"` (a constant impedance at the initial voltage) |
+| a machine `V` | the exciter's `bias` |
+| a machine `P` | the governor's `bias`, or the machine's `P_m` input with no governor |
+| anything else | "not followed live" |
+
+TOPS has no setpoint event for a machine, so a change moves a bias. The bias is
+set from a frozen `Baseline` read when the system was built (the value at the
+start plus the change from the graph's value then), never added to what it is
+now, so applying the same change twice leaves the same state. A power change in
+MW is divided by the machine's `P_nom` to per unit, then scaled to the
+governor's own convention: `R` for `TGOV1`, `R / A_t` for `HYGOV`,
+`P_nom / P_N` for `IEESGO` (1 when `P_N` is 0). TOPS reads the machine's power
+factor as `PF_n` in one place and `cosphi_n` in another, which is why a table
+that gives one can disagree with itself.
+
+**A rebuild keeps the clock and the schedule.** What `apply` cannot absorb
+(`delta.rebuilt`: rows came or went, or a bus column changed) builds the system
+again from the model as it is, and the simulation starts over at steady state.
+`LiveTops.time` is `offset + sol.t`, the offset being the time when the system
+was built, and the events not yet applied are carried over on that clock; one
+whose object has left the model is reported as dropped. If the new system
+cannot be built, the running one goes on and the message says why, and the
+stale flag stays set so that the next `follow()` tries again.
+
+**Real time.** `RealTimeSimulator` always starts from `ps.x0`, so `realtime()`
+replaces its solver by one at the current state. While it runs, `apply` is
+handed a stand-in whose `apply_event` is `submit`, which the simulator applies
+between frames; a rebuild raises, because it would replace the system under a
+running thread.
+
+**Reading and steering by CIM object.** Names, switches and branches are found
+through `sim.ids`, and where each sits in TOPS's arrays is computed once per
+system (`node_to_bus` maps a node or a terminal's node to its bus). A reading is
+`I_from`/`I_to` times 1000 for amperes; a switch has no `I_to` in TOPS 0.6, so
+its second end is the first reversed. The frequency is `f_n * (1 + freq_est)` of
+the bus's `PLL1`.
+
+**What the simulation did to the graph.** `cim_changes()` is a log of commands
+(`open`, `close`) and of the scheduled events that have fired, found by how far
+the schedule's index has moved, so no step has to look at them. It is drained
+before a rebuild or a new schedule replaces the index. What `follow()` applied
+came from the graph and is not in it. A command in real time is held until a
+frame has run since it and it is not among the simulator's `rejected` events,
+because TOPS says nothing when `submit()`'s event is applied.
+
+**Limits.** `limit()` reads every `CurrentLimit` once per system, keeps the one
+with no acceptable duration, else the longest, and the lowest value among
+equals. `breakers_isolating()` is the topology helper, over the graph's own
+switch states.
 
 ## Checked against
 

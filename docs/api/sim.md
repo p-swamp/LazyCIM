@@ -23,3 +23,19 @@ assert callable(get_exporter)
     options:
       show_root_heading: false
       members_order: source
+
+## Simulating in TOPS
+
+`LiveTops` runs the exporter's model and follows the graph. It needs the `tops`
+extra when one is made, not to import it.
+
+```python
+from lazycim.sim import LiveTops
+
+assert LiveTops.from_repo.__name__ == "from_repo"
+```
+
+::: lazycim.sim.tops_live
+    options:
+      show_root_heading: false
+      members_order: source

@@ -135,6 +135,119 @@ assert not SimDelta(rebuilt=True)
 assert issubclass(SimExportError, ValueError)
 ```
 
+## Simulate live
+
+`LiveTops` is the TOPS side of all this: it builds the model, starts the
+simulation, follows the graph when it changes and answers questions about CIM
+objects, so a script needs no TOPS code at all. It needs `pip install tops`, and
+imports TOPS only when one is made.
+
+<!-- requires: tops -->
+```python
+from lazycim.sim import LiveTops
+
+grid = load_nordic44(create_dynamic=True)
+live = LiveTops.from_repo(grid, plls=True)  # the options of get_exporter
+
+live.step(20)  # 20 time steps, 5 ms each
+print(f"{live.time:.2f} s")
+```
+
+Every reading takes the CIM object, or its mRID or name, and answers in
+engineering units: a bus's voltage in kV and degrees, its frequency in Hz (with
+`plls=True`), a line, transformer or switch's current in A at end 1 or 2.
+`snapshot()` reads them all at once, with the mRID of each next to its array.
+
+<!-- requires: tops -->
+```python
+node = next(iter(live.sim.ids["buses"].values()))
+kv, degrees = live.voltage(node)  # a node or a terminal
+hertz = live.frequency(node)
+amps = abs(live.current("300KRISTIAN-FEDA", end=1))
+
+snap = live.snapshot()
+assert abs(hertz - 50.0) < 0.01  # Nordic44 starts in equilibrium
+assert len(snap.buses) == len(snap.v_kv) == 74
+```
+
+A switch is opened and closed by CIM object. The graph is not written: what the
+simulation did is there to read with `cim_changes()`, as `(mRID, property, value,
+time)`, for you to write into the graph or not.
+
+<!-- requires: tops -->
+```python
+breaker = "ARENDAL 300T1  AB_S"  # a name from live.sim.ids["switches"]
+assert live.open(breaker) is True
+assert live.open(breaker) is False  # it already is
+live.step(5)
+
+assert live.is_open(breaker)
+print(live.cim_changes())  # [(mRID, "Switch.open", True, time)]
+
+live.close(breaker)
+assert [value for _, _, value, _ in live.cim_changes()] == [False]
+```
+
+Events scheduled by CIM object are the same, at times of `live.time`. A load
+step is a disturbance of the simulation alone, so `cim_changes()` leaves it out,
+and so it does what `follow()` read from the graph:
+
+<!-- requires: tops -->
+```python
+live.events(
+    [
+        ["t", "object", "action", "kwargs"],
+        [live.time + 0.01, "300KRISTIAN-FEDA", "disconnect", None],
+    ]
+)
+live.step(10)
+
+(mrid, prop, value, _), = live.cim_changes()
+assert (prop, value) == ("ACDCTerminal.connected", False)
+assert mrid == live.sim.ids["lines"]["300KRISTIAN-FEDA"]
+```
+
+The graph steers the simulation too. `follow()` reads what changed in it (see
+`refresh()` above), applies it to the running system and returns a line for each
+change; a change a running system cannot absorb builds the system again at steady
+state, and the time goes on.
+
+<!-- requires: tops -->
+```python
+name, load = next(iter(live.sim.ids["loads"].items()))
+repo_load = grid.from_mRID(load)
+repo_load.p = repo_load.p + 10.0
+grid.commit()
+
+print(live.follow())  # ['load <name>: P set to ...']
+```
+
+Where the graph knows more than the simulation, `LiveTops` hands it over: the
+permanent current limit of a branch end in A, and the breakers that cut it off,
+which are what `open()` takes.
+
+<!-- requires: tops -->
+```python
+limit = live.limit("300KRISTIAN-FEDA", end=1)  # None when the graph has none
+assert limit is None or limit > 0
+assert len(live.breakers_isolating("300KRISTIAN-FEDA", end=1)) == 1
+```
+
+For a clock-paced run, `live.realtime(speed=1)` returns TOPS's
+`RealTimeSimulator`, going on from where the simulation is. While it runs
+`open()`, `close()` and `follow()` hand their changes over as events between
+frames, and a change that needs the system built again waits until it is stopped.
+
+<!-- skip -->
+```python
+rts = live.realtime(speed=5)
+rts.start()
+live.open(breaker)  # applied before the next frame
+...
+rts.stop()
+rts.join()
+```
+
 ## Options
 
 Pass them to `get_exporter`, after the repository.
