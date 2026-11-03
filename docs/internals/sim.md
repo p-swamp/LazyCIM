@@ -104,12 +104,22 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   when the graph has it open or one of its terminals disconnected. A line with no
   impedance is one too, under the line's name and mRID, closed while both its
   terminals are connected. TOPS reads a `y` column as the admittance of a closed
-  switch and otherwise uses its own, `1e5` per unit on the system base; the
-  exporter writes the column only when `switch_admittance` is given. A table
-  holding only its header is ignored by TOPS, so with no switch there is no
-  `switches` entry. Names are unique across lines and switches: a switch whose
+  switch, per unit on the system base. Its own default is a conductance, `1e5`,
+  which leaves the load flow singular on Nordic44 whatever its size (1e5 to
+  1e-2 were tried) and converges with any admittance that has an inductive part,
+  so the exporter always writes `y`, `-1e4j` by default. A table holding only
+  its header is ignored by TOPS, so with no switch there is no `switches` entry. Names are unique across lines and switches: a switch whose
   name a line or an earlier switch took gets a short mRID suffix. A bus-branch
   model has no switch.
+- **De-energised parts.** After every row is built, a walk from the slack bus
+  over the lines and transformers with `connected` and the closed switches
+  (`topology.reachable`) finds the buses it reaches. The rest is left out, in
+  both topologies, with everything on it: lines, transformers and switches with
+  an end there, loads, shunts and machines, the controllers of those machines
+  and their PLLs. Their buses are in `ids["de_energised"]`, and their nodes stay
+  in `ids["node_to_bus"]`. A `slack_bus` the model has no bus for is an error,
+  since nothing would be reachable. An open breaker between two energised buses
+  is kept, as `closed` false.
 - **Voltage target.** `voltage_fallback="sv"` reads the `SvVoltage` of the
   terminal's TopologicalNode, in kV. A node with `v = 0` is dead and counts as
   having no state, as does a terminal with no TopologicalNode, which reads back
@@ -178,10 +188,10 @@ The Nordic44 model with `create_dynamic=True` runs in TOPS: the initial state is
 an equilibrium, an undisturbed simulation stays there, and a line trip is
 survived (`tests/integration/test_sim_tops.py`). So it is with
 `plls`, and with a governor, an exciter and a stabilizer on each of the 80
-machines, all as a bus-branch model. The node-breaker model (89 buses, 67 lines
-and 56 switches, 26 of them open) exports, but TOPS does not start it: the bays
-between open breakers have no path to the slack bus, and its load flow refuses
-them. Voltages of the power flow
+machines, as a bus-branch model, and the node-breaker one does too: 74 buses, 67
+lines and 30 closed switches, the other 15 nodes and the 26 open breakers that
+bound them being de-energised (`tests/integration/test_sim_tops.py`). Voltages
+of the power flow
 match the state variables of the model exactly on the buses with a machine and
 within 3% on the others. Ignoring the tap changers makes that 4.3%, and
 reversing them 6%, so the tap handling is right and what is left comes from the

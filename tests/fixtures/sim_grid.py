@@ -71,16 +71,19 @@ def tiny_grid(
     stabilizer: tuple[str, dict[str, Any]] | None = None,
     line_z: tuple[float, float] = (1.6, 16.0),
     line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
+    parallel_breaker: bool | None = None,
     parallel_line: bool | None = None,
     parallel_transformer: bool | None = None,
     **repo_kwargs: Any,
 ) -> CIMRepository:
     """The grid of the module docstring.
 
-    ``parallel_line`` and ``parallel_transformer`` add ``L1b`` beside ``L1`` and
-    ``T1b`` beside ``T1``, so that taking one out of service leaves the grid
-    joined: ``True`` for one in service, ``False`` for one whose second terminal
-    is disconnected, ``None`` (the default) for none.
+    ``parallel_breaker``, ``parallel_line`` and ``parallel_transformer`` add
+    ``B1b`` beside ``B1``, ``L1b`` beside ``L1`` and ``T1b`` beside ``T1``, so
+    that taking one out of service leaves the grid joined. ``True`` is for one in
+    service (a closed breaker), ``False`` for one out of service (an open
+    breaker, a branch whose second terminal is disconnected), ``None`` (the
+    default) for none.
     """
     g = Grid()
 
@@ -105,6 +108,11 @@ def tiny_grid(
     g.add("Breaker", "B1", "B1", Switch_open=breaker_open)
     g.terminal("B1", 1, "CN-A1")
     g.terminal("B1", 2, "CN-A2")
+
+    if parallel_breaker is not None:
+        g.add("Breaker", "B1b", "B1b", Switch_open=not parallel_breaker)
+        g.terminal("B1b", 1, "CN-A1")
+        g.terminal("B1b", 2, "CN-A2")
 
     # A2 -- line -- B
     g.add(

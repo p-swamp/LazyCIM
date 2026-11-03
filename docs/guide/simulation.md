@@ -2,7 +2,8 @@
 
 `lazycim.sim` reads a repository and returns the model a power system
 simulator expects, as plain Python data. Nothing in it imports the simulator,
-so the result also serves tools that are not written in Python.
+so the result also serves tools that are not written in Python. The one value
+that is not JSON is the admittance of a switch, a complex number.
 
 The first target is [TOPS](https://github.com/hallvar-h/TOPS), a dynamic RMS
 simulator.
@@ -30,20 +31,16 @@ bus = sim.model["buses"][1][0]
 print(bus, "is", sim.ids["buses"][bus])
 ```
 
-Run it in TOPS, with `pip install tops`. TOPS refuses a model with parts that
-no path joins to the slack bus, and Nordic44's open breakers leave such bays when
-every node is a bus, so this one merges the nodes first (see
-[Topology and switches](#topology-and-switches)):
+Run it in TOPS, with `pip install tops`:
 
 <!-- requires: tops -->
 ```python
 import tops.dynamic as dps
 
-sim = get_exporter("tops", repo, topology="bus_branch").build()
 ps = dps.PowerSystemModel(model=sim.model)
 ps.init_dyn_sim()
 
-assert len(ps.buses) == 44
+assert len(ps.buses) == 74
 ```
 
 The notebook `examples/Nordic44 TOPS Simulation.ipynb` walks through the whole chain on
@@ -150,7 +147,7 @@ Pass them to `get_exporter`, after the repository.
 | `load_model` | The TOPS model of every load | `"Z"` |
 | `defaults` | Dynamic parameters the graph has none for | none |
 | `topology` | `"node_breaker"`: a bus per ConnectivityNode and a `Switch` per switch; `"bus_branch"`: nodes merged through closed switches | `"node_breaker"` |
-| `switch_admittance` | Admittance of a closed switch, per unit on the system base | TOPS's own, `1e5` |
+| `switch_admittance` | Admittance of a closed switch, per unit on the system base: a positive number is a reactive admittance of that size, a complex number is taken as it is | `-1e4j`, a reactance of `1e-4` |
 | `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
 | `plls` | Add a PLL to every bus; a dict overrides its `T_filter` | `False` |
 | `controllers` | Export governors, AVRs and PSSs | `True` |
@@ -218,21 +215,31 @@ line's mRID. A breaker, a bus coupler included, is exactly one row, so
 sim = get_exporter("tops", repo).build()
 
 switches = sim.model["switches"]["Switch"]
-assert len(sim.model["buses"]) - 1 == 89
-assert len(switches) - 1 == 56  # the 55 switches and a line with no impedance
-open_switches = [row[0] for row in switches[1:] if not row[3]]
-print(len(open_switches), "switches are open in the graph")
-assert len(open_switches) == 26
+assert len(sim.model["buses"]) - 1 == 74
+assert len(switches) - 1 == 30  # breakers, disconnectors and a line with no impedance
+assert all(row[3] for row in switches[1:])  # none is open: see below
 ```
 
-<!-- skip -->
+<!-- requires: tops -->
 ```python
 breaker = "ARENDAL 300T1  AB_S"  # a name from sim.ids["switches"]
 ps.apply_event("switches", "Switch", breaker, "open")
 ```
 
-A closed switch is a series admittance, `1e5` per unit unless `switch_admittance`
-says otherwise; an open one is not in the network at all.
+A closed switch is a series reactance, `1e-4` per unit unless `switch_admittance`
+says otherwise. TOPS's own default is a conductance, whose load flow has no
+solution on a grid like Nordic44's. An open switch is not in the network at all.
+
+TOPS solves one connected grid, so what no branch in service joins to the slack
+bus is left out: the bays between open breakers, or a substation whose only line
+is out. They are listed in `sim.ids["de_energised"]`, and the open breakers that
+bound them go with them, which is why none of the 26 open breakers of Nordic44
+is a row. Bringing such a part back adds rows, so `refresh()` says the model was
+rebuilt and a running simulation starts over.
+
+```python
+assert len(sim.ids["de_energised"]) == 15  # the bays, with nothing else on them
+```
 
 With `topology="bus_branch"` the nodes that closed switches, and lines with no
 impedance, join become one bus, so no switch is exported.
@@ -243,10 +250,6 @@ merged = get_exporter("tops", repo, topology="bus_branch").build()
 assert len(merged.model["buses"]) - 1 == 44
 assert "switches" not in merged.model
 ```
-
-The bays between open breakers are in a node-breaker model, and TOPS refuses to
-start a model with parts that no path joins to the slack bus. Until the exporter
-leaves such parts out, run a model with open breakers in `"bus_branch"` form.
 
 ## Voltage target
 
@@ -270,7 +273,7 @@ get_exporter("tops", repo, voltage_fallback="sv").build()
 ```python
 sim = get_exporter("tops", repo, plls=True).build()
 
-assert len(sim.model["pll"]["PLL1"]) - 1 == 89  # a bus per node
+assert len(sim.model["pll"]["PLL1"]) - 1 == 74  # the energised buses
 ```
 
 ## Controllers

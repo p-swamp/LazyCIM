@@ -25,9 +25,13 @@ topology : str
     the switch with its mRID in ``sim.ids["switches"]``. A line with no impedance,
     which TOPS cannot take as a branch, is one too. ``"bus_branch"`` merges the
     nodes that closed switches and such lines join, and exports no switch.
-switch_admittance : float | None
-    The admittance of a closed switch, per unit on the system base. Default
-    ``None``: no ``y`` column, so TOPS uses its own (1e5).
+switch_admittance : float | complex
+    The admittance of a closed switch, per unit on the system base. A positive
+    number is a reactive admittance of that size, ``-1j * value``; a complex
+    number is taken as it is. Default ``-1e4j``, a reactance of 1e-4. TOPS's own
+    default is a conductance, which leaves the load flow of a grid with a chain
+    of switches between its machines singular, whatever its size. The ``y`` of a
+    ``Switch`` is a Python complex, so a model with switches is not JSON.
 controllers : bool
     Export the governors, exciters and stabilizers of the graph, as ``gov``,
     ``avr`` and ``pss`` rows named after their machine, with their mRIDs in
@@ -67,6 +71,7 @@ from lazycim.sim.controllers import SPECS, read_controllers
 from lazycim.sim.topology import (
     SWITCHES,
     connectivity_buses,
+    reachable,
     switch_states,
     terminal_table,
 )
@@ -113,7 +118,8 @@ _GEN_HEADER = ["name", "bus", "S_n", "V_n", "P", "V", *_DYNAMICS]
 
 
 _TOPOLOGIES = ("node_breaker", "bus_branch")
-_SWITCH_HEADER = ["name", "from_bus", "to_bus", "closed"]
+_SWITCH_HEADER = ["name", "from_bus", "to_bus", "closed", "y"]
+_SWITCH_ADMITTANCE = -1e4j
 
 #: Options an earlier version took, each with what replaced it.
 _REMOVED_OPTIONS = {
@@ -142,7 +148,14 @@ class TopsExporter(Exporter):
     def convert(self) -> SimModel:
         self.rows: dict[str, list[list[Any]]] = defaultdict(list)
         self.ids: dict[str, dict[str, str]] = {
-            c: {} for c in (*_HEADERS, "generators", "switches", "out_of_service")
+            c: {}
+            for c in (
+                *_HEADERS,
+                "generators",
+                "switches",
+                "out_of_service",
+                "de_energised",
+            )
         }
         self.used: set[str] = set()
         self.slack: str | None = None
@@ -155,9 +168,7 @@ class TopsExporter(Exporter):
         if topology not in _TOPOLOGIES:
             raise ValueError(f"topology must be one of {_TOPOLOGIES}, not {topology!r}")
         self.node_breaker = topology == "node_breaker"
-        self.switch_admittance = self.options.get("switch_admittance")
-        if self.switch_admittance is not None and not self.switch_admittance > 0:
-            raise ValueError("switch_admittance must be positive")
+        self.switch_admittance = self._switch_admittance()
         if self.options.get("voltage_fallback") not in _VOLTAGE_FALLBACKS:
             raise ValueError(
                 f"voltage_fallback must be one of {_VOLTAGE_FALLBACKS}, "
@@ -186,6 +197,7 @@ class TopsExporter(Exporter):
         self.generators()
         if self.options.get("controllers", True):
             self.controllers()
+        self._leave_out_unreachable()
 
         buses = sorted(self.used)
         self.rows["buses"] = [[name, self.kv[name]] for name in buses]
@@ -194,9 +206,12 @@ class TopsExporter(Exporter):
             self.rows["plls"] = [[name, pll["T_filter"], name] for name in buses]
             self.ids["plls"] = dict(self.ids["buses"])
         # The other way round: a node's mRID to its bus, since ids["buses"]
-        # only names the node a bus is called after.
+        # only names the node a bus is called after. A de-energised bus keeps
+        # its nodes, so that a lookup can tell it from a node of no bus.
         self.ids["node_to_bus"] = {
-            node: name for node, name in self.node_bus.items() if name in self.used
+            node: name
+            for node, name in self.node_bus.items()
+            if name in self.used or name in self.ids["de_energised"]
         }
 
         return SimModel(self._model(), self.ids)
@@ -277,6 +292,19 @@ class TopsExporter(Exporter):
 
         return [self.at[t][0] for t in terminals]
 
+    def _switch_admittance(self) -> complex:
+        """The admittance of a closed switch, from the option."""
+        value = self.options.get("switch_admittance")
+        if value is None:
+            return _SWITCH_ADMITTANCE
+        if isinstance(value, complex):
+            if value == 0:
+                raise ValueError("switch_admittance must not be zero")
+            return value
+        if not value > 0:
+            raise ValueError("switch_admittance must be positive")
+        return complex(0, -value)
+
     def _in_service(self, mrid: str) -> bool:
         """Whether every terminal of an equipment is connected."""
         return all(self.at[t][1] for t in self.ends.get(mrid, []))
@@ -318,8 +346,7 @@ class TopsExporter(Exporter):
         model["generators"] = {"GEN": [_GEN_HEADER, *self.rows["generators"]]}
         if self.rows["switches"]:
             # TOPS ignores a table that holds only its header, so leave it out.
-            header = [*_SWITCH_HEADER, *(["y"] if self.switch_admittance else [])]
-            model["switches"] = {"Switch": [header, *self.rows["switches"]]}
+            model["switches"] = {"Switch": [_SWITCH_HEADER, *self.rows["switches"]]}
         for group, models in self.controller_tables.items():
             model[group] = models
         if self.rows["plls"]:
@@ -396,10 +423,9 @@ class TopsExporter(Exporter):
             return
         if name in self.ids["lines"] or name in self.ids["switches"]:
             name = f"{name} [{mrid[:8]}]"
-        y = [] if self.switch_admittance is None else [self.switch_admittance]
         closed = not is_open and a_on and b_on
         self.used.update((a, b))
-        self._add("switches", mrid, name, a, b, closed, *y)
+        self._add("switches", mrid, name, a, b, closed, self.switch_admittance)
         if not closed:
             self._out_of_service(mrid, "switches")
 
@@ -597,6 +623,64 @@ class TopsExporter(Exporter):
         self.slack = self.options.get("slack_bus") or largest[1]
         if self.slack is None and not machines:
             self.fail("slack_bus", "no machine to take it from; pass one")
+
+    def _leave_out_unreachable(self) -> None:
+        """Leave out the buses no branch in service joins to the slack bus, and what is on them.
+
+        TOPS solves one connected grid: a bay between two open breakers, or a
+        substation whose only line is out, makes its load flow fail. What is
+        left out is de-energised, and listed in ``ids["de_energised"]``. A
+        branch with one end there goes too, since TOPS has no row for half a
+        branch; bringing the part back adds rows, which is a rebuild.
+        """
+        if self.slack is None:
+            return
+        if self.slack not in self.used:
+            self.fail("slack_bus", f"{self.slack} is not a bus of the model")
+            return
+
+        in_service = [
+            (row[1], row[2])
+            for component in ("lines", "transformers")
+            for row in self.rows[component]
+            if row[-1]
+        ] + [(row[1], row[2]) for row in self.rows["switches"] if row[3]]
+        dead = self.used - reachable(self.slack, in_service)
+        if not dead:
+            return
+
+        def drop(component: str, *columns: int) -> set[str]:
+            """Leave out the rows of ``component`` with a bus in ``dead``; their names."""
+            kept, gone = [], set()
+            for row in self.rows[component]:
+                if any(row[column] in dead for column in columns):
+                    gone.add(row[0])
+                    mrid = self.ids[component].pop(row[0])
+                    self.ids["out_of_service"].pop(mrid, None)
+                else:
+                    kept.append(row)
+            self.rows[component] = kept
+            return gone
+
+        for component in ("lines", "transformers", "switches"):
+            drop(component, 1, 2)
+        for component in ("loads", "shunts"):
+            drop(component, 1)
+        machines = drop("generators", 1)
+        for group, models in list(self.controller_tables.items()):
+            for model, rows in list(models.items()):
+                kept = [rows[0], *(row for row in rows[1:] if row[1] not in machines)]
+                if len(kept) > 1:
+                    models[model] = kept
+                else:
+                    del models[model]
+            if not models:
+                del self.controller_tables[group]
+            for name in machines:
+                self.ids.get(group, {}).pop(name, None)
+
+        self.used -= dead
+        self.ids["de_energised"] = {name: self.bus_id[name] for name in sorted(dead)}
 
     def controllers(self) -> None:
         """Governors, exciters and stabilizers, each a row of its TOPS model."""

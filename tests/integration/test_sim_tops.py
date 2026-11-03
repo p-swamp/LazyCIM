@@ -14,6 +14,7 @@ import pytest
 from lazycim import F, L
 from lazycim.demo import load_nordic44
 from lazycim.sim import get_exporter
+from lazycim.sim.topology import out_of_service_branches
 
 from ..fixtures.sim_grid import tiny_grid
 
@@ -149,28 +150,24 @@ def node_breaker():
     return repo, get_exporter("tops", repo).build()
 
 
-# TOPS cannot start with the bays between open breakers, which nothing joins to
-# the slack bus: its load flow refuses them (`_check_islands`). The exporter
-# leaves such parts out in a later step, and these tests then pass.
-_UNTIL_UNREACHABLE_PARTS_ARE_LEFT_OUT = pytest.mark.xfail(
-    strict=True, raises=ValueError, reason="the bays between open breakers"
-)
-
-
 def test_node_breaker_keeps_a_bus_per_node_and_a_switch_per_breaker(node_breaker):
     repo, sim = node_breaker
-    breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID)["mRID"])
     switches = sim.model["switches"]["Switch"][1:]
 
-    assert len(sim.model["buses"]) - 1 == 89
+    # 89 nodes, of which the bays between open breakers are not joined to the
+    # slack bus: 15 are left out, with the 26 open breakers that bound them.
+    assert len(sim.model["buses"]) - 1 == 74
+    assert len(sim.ids["de_energised"]) == 15
     assert len(sim.model["lines"]) - 1 == 67
-    # The breakers and disconnectors, and the line with no impedance.
-    assert len(switches) == 56
-    assert breakers <= set(sim.ids["switches"].values())
-    assert sum(1 for row in switches if not row[3]) == 26
+    # The breakers and disconnectors that join energised nodes, and the line
+    # with no impedance.
+    assert len(switches) == 30
+    assert all(row[3] for row in switches)
+    # Every branch the graph has out of service, which is every one of the 26
+    # open breakers, is gone with the bays it bounded.
+    assert not set(out_of_service_branches(repo)) & set(sim.ids["switches"].values())
 
 
-@_UNTIL_UNREACHABLE_PARTS_ARE_LEFT_OUT
 def test_the_node_breaker_model_starts_at_an_equilibrium(node_breaker):
     system = dps.PowerSystemModel(model=deepcopy(node_breaker[1].model))
     system.init_dyn_sim()
@@ -178,7 +175,6 @@ def test_the_node_breaker_model_starts_at_an_equilibrium(node_breaker):
     assert np.abs(system.state_derivatives(0, system.x_0, system.v_0)).max() < 1e-8
 
 
-@_UNTIL_UNREACHABLE_PARTS_ARE_LEFT_OUT
 def test_a_breaker_can_be_opened_live_through_its_switch(node_breaker):
     repo, sim = node_breaker
     breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID)["mRID"])
@@ -205,7 +201,9 @@ def test_a_switch_is_opened_and_closed_live_on_a_small_grid():
     assert list(switch.connected) == [True]
     system.apply_event("switches", "Switch", "B1", "open")
     assert list(switch.connected) == [False]
-    assert abs(system.y_bus_red - before).max() == switch.admittance[0].real
+    assert abs(system.y_bus_red - before).max() == pytest.approx(
+        abs(switch.admittance[0])
+    )
     system.apply_event("switches", "Switch", "B1", "close")
     assert list(switch.connected) == [True]
     assert abs(system.y_bus_red - before).max() == 0
