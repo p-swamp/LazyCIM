@@ -10,9 +10,11 @@ from lazycim.sim.base import (
     get_exporter,
     register,
 )
+from lazycim.sim.tops_live import LiveTops
 
 __all__ = [
     "Exporter",
+    "LiveTops",
     "RowChange",
     "SimDelta",
     "SimExportError",

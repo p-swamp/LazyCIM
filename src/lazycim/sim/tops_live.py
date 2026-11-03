@@ -5,8 +5,9 @@ them have an event in TOPS, which :func:`apply` triggers by name; a machine's
 voltage and power have none, so they move the bias of its controllers. What
 neither can follow is reported, never dropped.
 
-It reads TOPS only through the ``ps`` it is given, so it imports nothing from
-it.
+:func:`apply` reads TOPS only through the ``ps`` it is given. :class:`LiveTops`
+builds and steps the system itself, and imports TOPS only when it is made, so
+this module imports without the ``tops`` extra.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -14,11 +15,23 @@ it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from lazycim.sim.base import RowChange, SimDelta, SimModel
+    from lazycim.repository import CIMRepository
+    from lazycim.sim.base import Exporter, RowChange, SimDelta, SimModel
+
+#: What an event can act on, per component of ``SimModel.ids``: the TOPS
+#: category and model of its events, what to call it, and the events it has.
+_ACTORS = {
+    "lines": ("lines", "Line", "line", ("connect", "disconnect")),
+    "transformers": ("trafos", "Trafo", "transformer", ("connect", "disconnect")),
+    "switches": ("switches", "Switch", "switch", ("open", "close")),
+    "loads": ("loads", "Load", "load", ("set_power",)),
+}
 
 #: Per component, the TOPS category and model of its events, and what to call it.
 _BRANCHES = {
@@ -268,3 +281,327 @@ def _machine(ps: Any, baseline: Baseline, change: RowChange) -> str:
         )
     mdls["gov"][slot.model].set_input("bias", slot.bias + slot.gain * step, slot.index)
     return said
+
+
+@dataclass(frozen=True)
+class Event:
+    """Something to do to a CIM object at a time, as the simulation clock reads it.
+
+    Attributes
+    ----------
+    t : float
+        When, in seconds.
+    mrid : str
+        The object the event acts on.
+    action : str
+        A TOPS event of that object: ``connect`` or ``disconnect`` for a line or
+        transformer, ``open`` or ``close`` for a switch, ``set_power`` for a load.
+    kwargs : dict[str, Any]
+        Its arguments, such as ``{"P": 60.0}``.
+    """
+
+    t: float
+    mrid: str
+    action: str
+    kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+def target(ids: dict[str, dict[str, str]], mrid: str) -> tuple[str, str, str] | None:
+    """The TOPS ``(category, model, unit)`` of a CIM object, or ``None``.
+
+    Only what an event can act on has one: lines, transformers, switches and
+    loads.
+    """
+    for component, (category, model, _, _) in _ACTORS.items():
+        for name, found in ids.get(component, {}).items():
+            if found == mrid:
+                return category, model, name
+    return None
+
+
+def resolve_events(ids: dict[str, dict[str, str]], table: Any) -> list[Event]:
+    """Read an event table that names CIM objects.
+
+    Parameters
+    ----------
+    ids : dict[str, dict[str, str]]
+        :attr:`SimModel.ids <lazycim.sim.SimModel.ids>`, to find each object.
+    table : list[list] | pandas.DataFrame | None
+        A header row, then a row per event, with the columns ``t``, ``object``
+        (a name or an mRID) and ``action``, and optionally ``kwargs``.
+
+    Returns
+    -------
+    list[Event]
+        The events in the order of their time; equal times keep their order.
+
+    Raises
+    ------
+    ValueError
+        For a table without those columns, an object that is not in the
+        simulation or whose name two objects share, and an action its kind of
+        object has no event for.
+    """
+    if table is None:
+        return []
+    if hasattr(table, "columns"):
+        header, rows = list(table.columns), table.values.tolist()
+    else:
+        header, rows = (list(table[0]), table[1:]) if table else ([], [])
+    if not {"t", "object", "action"} <= set(header):
+        raise ValueError("an event table needs t, object and action")
+
+    events = []
+    for row in rows:
+        values = dict(zip(header, row, strict=False))
+        mrid, name, kind, allowed = _find(ids, values["object"])
+        if values["action"] not in allowed:
+            raise ValueError(f"{kind} {name} has no event {values['action']!r}")
+        extra = values.get("kwargs")
+        kwargs = dict(extra) if isinstance(extra, dict) else {}
+        events.append(Event(float(values["t"]), mrid, values["action"], kwargs))
+    return sorted(events, key=lambda event: event.t)
+
+
+def _find(ids: dict[str, dict[str, str]], wanted: str) -> tuple[str, str, str, tuple]:
+    """The mRID, name, kind and events of the object an event table calls ``wanted``."""
+    found = []
+    for component, (_, _, kind, allowed) in _ACTORS.items():
+        for name, mrid in ids.get(component, {}).items():
+            if wanted == mrid:
+                return mrid, name, kind, allowed
+            if wanted == name:
+                found.append((mrid, name, kind, allowed))
+    if not found:
+        raise ValueError(f"no object {wanted!r} that an event can act on")
+    if len(found) > 1:
+        kinds = " and a ".join(entry[2] for entry in found)
+        raise ValueError(f"{wanted!r} names a {kinds}: give its mRID")
+    return found[0]
+
+
+class _Submitting:
+    """A system whose events go to a real-time simulation, which applies them between frames.
+
+    The simulation runs in a thread of its own, so an event written to the system
+    from here would race with its steps. :func:`apply` only needs the model
+    dictionary and ``apply_event``.
+    """
+
+    def __init__(self, ps: Any, simulator: Any):
+        self.dyn_mdls_dict = ps.dyn_mdls_dict
+        self.apply_event = simulator.submit
+
+
+class LiveTops:
+    """A TOPS simulation of the graph that goes on when the graph changes.
+
+    The graph is exported and the system built and initialised; the simulation
+    steps from there. :meth:`follow` reads what changed in the graph and applies
+    it to the running system, or builds the system again, at steady state, when
+    the change is more than a running one can absorb; the time goes on either way.
+
+    Parameters
+    ----------
+    exporter : Exporter
+        A TOPS exporter, built or not.
+    dt : float
+        The time step, in seconds.
+    events : list | pandas.DataFrame | None
+        Events that name CIM objects, as :func:`resolve_events` reads them.
+
+    Attributes
+    ----------
+    sim : SimModel
+        What the exporter last built, kept up to date by :meth:`follow`.
+    ps : PowerSystemModel
+        The TOPS system that is running.
+    simulator : Simulator
+        TOPS's simulator over :attr:`ps`; a ``RealTimeSimulator`` after :meth:`realtime`.
+    baseline : Baseline
+        Where :attr:`ps` started, which :meth:`follow` applies changes against.
+    """
+
+    def __init__(self, exporter: Exporter, *, dt: float = 5e-3, events: Any = None):
+        self.exporter = exporter
+        self.dt = dt
+        self.sim = exporter.sim if exporter.sim is not None else exporter.build()
+        self._offset = 0.0
+        #: Why the system has to be built again, once a refresh says so.
+        self._stale: str | None = None
+        self.ps, self.baseline, self.simulator, self._rows, _ = self._build(
+            resolve_events(self.sim.ids, events)
+        )
+
+    @classmethod
+    def from_repo(
+        cls,
+        repo: CIMRepository,
+        *,
+        dt: float = 5e-3,
+        events: Any = None,
+        **export_options: Any,
+    ) -> LiveTops:
+        """Export ``repo`` with ``export_options`` (see the TOPS exporter) and simulate it."""
+        from lazycim.sim import get_exporter
+
+        return cls(get_exporter("tops", repo, **export_options), dt=dt, events=events)
+
+    @classmethod
+    def from_exporter(
+        cls, exporter: Exporter, *, dt: float = 5e-3, events: Any = None
+    ) -> LiveTops:
+        """Simulate what ``exporter`` has built, or builds now."""
+        return cls(exporter, dt=dt, events=events)
+
+    @property
+    def time(self) -> float:
+        """The simulated time, in seconds, which a new build does not start over."""
+        return self._offset + float(self.simulator.sol.t)
+
+    def step(self, n: int = 1) -> None:
+        """Advance ``n`` time steps."""
+        if self._running:
+            raise RuntimeError(
+                "the real-time simulation is running: stop it to step by hand"
+            )
+        for _ in range(n):
+            self.simulator.make_simulation_step()
+
+    def events(self, table: Any) -> None:
+        """Schedule events that name CIM objects, at times of :attr:`time`.
+
+        See :func:`resolve_events` for the table. The events already scheduled
+        and still to come are kept.
+        """
+        self._schedule([*self._pending(), *resolve_events(self.sim.ids, table)])
+
+    def follow(self) -> list[str]:
+        """Bring the simulation to what the graph says now.
+
+        Returns
+        -------
+        list[str]
+            What was done, one line for each change; see :func:`apply`.
+
+        Raises
+        ------
+        RuntimeError
+            When the system has to be built again while a real-time simulation is
+            running. Stop it, and :meth:`follow` builds the system.
+        SimExportError
+            When the graph holds something the exporter cannot represent. The
+            simulation goes on as it was.
+        """
+        if self._stale is None:
+            delta = self.exporter.refresh()
+            if not delta.rebuilt:
+                running = self._running
+                target = _Submitting(self.ps, self.simulator) if running else self.ps
+                return apply(target, delta, self.baseline)
+            self._stale = delta.reason
+        return self._rebuild()
+
+    def realtime(self, **options: Any) -> Any:
+        """A TOPS ``RealTimeSimulator`` that goes on from where the simulation is.
+
+        It becomes :attr:`simulator`; start it with ``start()``. While it runs,
+        :meth:`follow` hands it the changes as submitted events, and cannot build
+        the system again.
+
+        Parameters
+        ----------
+        **options : Any
+            Its arguments, such as ``rate`` and ``speed``.
+        """
+        pending, time, sol = self._pending(), self.time, self.simulator.sol
+        rts = import_module("tops.realtime").RealTimeSimulator(
+            self.ps, dt=self.dt, events=self._table(pending, time), **options
+        )
+        # It starts from the state of the power flow; go on from this one.
+        rts.sol = type(sol)(
+            self.ps.state_derivatives,
+            self.ps.solve_algebraic,
+            0,
+            sol.y.copy(),
+            sol.v.copy(),
+            max_step=self.dt,
+            first_step=self.dt,
+        )
+        rts.x, rts.t = rts.sol.y, rts.sol.t
+        self._offset, self.simulator, self._rows = time, rts, pending
+        return rts
+
+    # ----------------------------------------------------------------------
+
+    @property
+    def _running(self) -> bool:
+        return bool(getattr(self.simulator, "is_alive", lambda: False)())
+
+    def _pending(self) -> list[Event]:
+        """The events not yet applied, which TOPS counts but does not name."""
+        return self._rows[self.simulator.events._next :]
+
+    def _table(self, events: list[Event], offset: float) -> list[list[Any]] | None:
+        """``events`` as TOPS reads them, on a clock that is ``offset`` behind :attr:`time`."""
+        rows = []
+        for event in events:
+            category, model, unit = target(self.sim.ids, event.mrid)  # type: ignore[misc]
+            rows.append(
+                [event.t - offset, category, model, unit, event.action, event.kwargs]
+            )
+        header = ["t", "category", "model", "unit", "action", "kwargs"]
+        return [header, *rows] if rows else None
+
+    def _schedule(self, events: list[Event]) -> None:
+        events = sorted(events, key=lambda event: event.t)
+        new = import_module("tops.simulator").EventSchedule(
+            self._table(events, self._offset)
+        )
+        new.check(self.ps)
+        self.simulator.events, self._rows = new, events
+
+    def _build(
+        self, events: list[Event], offset: float = 0.0
+    ) -> tuple[Any, Baseline, Any, list[Event], list[Event]]:
+        """A system from the model as it is, a simulator over it, and what was left out."""
+        ps = import_module("tops.dynamic").PowerSystemModel(
+            model=deepcopy(self.sim.model)
+        )
+        ps.init_dyn_sim()
+        kept = [e for e in events if target(self.sim.ids, e.mrid) is not None]
+        simulator = import_module("tops.simulator").Simulator(
+            ps, dt=self.dt, events=self._table(kept, offset)
+        )
+        dropped = [e for e in events if e not in kept]
+        return ps, Baseline.capture(ps, self.sim), simulator, kept, dropped
+
+    def _rebuild(self) -> list[str]:
+        reason = self._stale
+        if self._running:
+            raise RuntimeError(
+                f"the model has to be built again ({reason}): "
+                "stop the real-time simulation first"
+            )
+        time = self.time
+        try:
+            built = self._build(self._pending(), time)
+        except Exception as error:  # noqa: BLE001 - the running system is kept
+            message = (
+                f"the model could not be built again ({reason}): {error}; "
+                "the simulation goes on as it was"
+            )
+            return [message]
+        self.ps, self.baseline, self.simulator, self._rows, dropped = built
+        self._offset, self._stale = time, None
+        built_again = (
+            f"the model was built again ({reason}): "
+            "the simulation starts over at steady state"
+        )
+        return [
+            built_again,
+            *(
+                f"event {e.action} at {e.t:g} s dropped: its object is no longer in the model"
+                for e in dropped
+            ),
+        ]
