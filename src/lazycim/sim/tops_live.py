@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 if TYPE_CHECKING:
     from lazycim.repository import CIMRepository
     from lazycim.sim.base import Exporter, RowChange, SimDelta, SimModel
@@ -380,6 +382,47 @@ def _find(ids: dict[str, dict[str, str]], wanted: str) -> tuple[str, str, str, t
     return found[0]
 
 
+#: What a current can be read on, per component of ``SimModel.ids``: the TOPS
+#: category and model.
+_CURRENTS = {
+    "lines": ("lines", "Line"),
+    "transformers": ("trafos", "Trafo"),
+    "switches": ("switches", "Switch"),
+}
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """The simulation at one instant, every reading at once.
+
+    Each array runs along the list of mRIDs beside it.
+
+    Attributes
+    ----------
+    time : float
+        The simulated time, in seconds.
+    buses : list[str]
+        The mRID of the node each bus is named after.
+    v_kv, angle_deg : numpy.ndarray
+        Each bus's voltage, in kV and degrees.
+    f_hz : numpy.ndarray | None
+        Each bus's frequency, in Hz; ``None`` without PLLs.
+    branches : list[str]
+        The mRIDs of the lines, then the transformers, then the switches.
+    i_from_a, i_to_a : numpy.ndarray
+        Each branch's complex current at its first and second end, in A.
+    """
+
+    time: float
+    buses: list[str]
+    v_kv: np.ndarray
+    angle_deg: np.ndarray
+    f_hz: np.ndarray | None
+    branches: list[str]
+    i_from_a: np.ndarray
+    i_to_a: np.ndarray
+
+
 class _Submitting:
     """A system whose events go to a real-time simulation, which applies them between frames.
 
@@ -429,6 +472,8 @@ class LiveTops:
         self._offset = 0.0
         #: Why the system has to be built again, once a refresh says so.
         self._stale: str | None = None
+        #: Where things sit in the arrays of :attr:`ps`, built when first read.
+        self._index: dict[str, dict[str, int]] | None = None
         self.ps, self.baseline, self.simulator, self._rows, _ = self._build(
             resolve_events(self.sim.ids, events)
         )
@@ -532,6 +577,169 @@ class LiveTops:
         self._offset, self.simulator, self._rows = time, rts, pending
         return rts
 
+    # -- reading by CIM object ---------------------------------------------
+
+    def voltage(self, ref: Any) -> tuple[float, float]:
+        """A bus's voltage magnitude (kV) and angle (degrees).
+
+        Parameters
+        ----------
+        ref : Any
+            A connectivity node or terminal, as an object or its mRID: the bus
+            it belongs to is read.
+
+        Returns
+        -------
+        tuple[float, float]
+            ``nan`` for both when the bus is de-energised.
+
+        Raises
+        ------
+        KeyError
+            If ``ref`` is no node or terminal of the simulation.
+        """
+        bus = self._bus(ref)
+        if bus is None:
+            return float("nan"), float("nan")
+        i = self._maps()["buses"][bus]
+        v = self.simulator.sol.v[i]
+        return float(abs(v) * self.ps.buses["V_n"][i]), float(np.degrees(np.angle(v)))
+
+    def frequency(self, ref: Any) -> float:
+        """A bus's frequency in Hz, as its PLL measures it.
+
+        Raises
+        ------
+        ValueError
+            Without PLLs; export with ``plls=True``.
+        KeyError
+            If ``ref`` is no node or terminal of the simulation.
+        """
+        if "plls" not in self.sim.ids:
+            raise ValueError("a frequency needs PLLs: export with plls=True")
+        bus = self._bus(ref)
+        if bus is None:
+            return float("nan")
+        sol = self.simulator.sol
+        deviation = self.ps.pll["PLL1"].freq_est(sol.y, sol.v)[
+            self._maps()["plls"][bus]
+        ]
+        return float(self.ps.f_n * (1.0 + deviation))
+
+    def current(self, ref: Any, end: int = 1) -> complex:
+        """The current into a line, transformer or switch at one of its ends, in A.
+
+        Parameters
+        ----------
+        ref : Any
+            The branch as an object, its mRID or its name in the model.
+        end : int
+            1 or 2. A switch has no second end in TOPS; its current there is
+            the first reversed.
+
+        Raises
+        ------
+        ValueError
+            For an ``end`` other than 1 or 2.
+        KeyError
+            If ``ref`` is no branch of the simulation.
+        """
+        if end not in (1, 2):
+            raise ValueError(f"end is 1 or 2, not {end!r}")
+        component, name = self._branch(ref)
+        category, model = _CURRENTS[component]
+        mdl = self.ps.dyn_mdls_dict[category][model]
+        i = self._maps()[component][name]
+        sol = self.simulator.sol
+        if component == "switches":
+            amps = mdl.I_from(sol.y, sol.v)[i] * (-1 if end == 2 else 1)
+        else:
+            amps = (mdl.I_from if end == 1 else mdl.I_to)(sol.y, sol.v)[i]
+        return complex(amps * 1000.0)
+
+    def snapshot(self) -> Snapshot:
+        """Every voltage, frequency and current at this instant."""
+        ids, ps, sol = self.sim.ids, self.ps, self.simulator.sol
+        names = list(ps.buses["name"])
+        v = np.asarray(sol.v)
+        f_hz = None
+        if "plls" in ids:
+            pll = ps.pll["PLL1"]
+            order = [self._maps()["plls"][name] for name in names]
+            f_hz = ps.f_n * (1.0 + pll.freq_est(sol.y, sol.v)[order])
+        branches, i_from, i_to = [], [], []
+        for component, (category, model) in _CURRENTS.items():
+            mdl = ps.dyn_mdls_dict.get(category, {}).get(model)
+            if mdl is None:
+                continue
+            branches += [ids[component][name] for name in mdl.par["name"]]
+            first = mdl.I_from(sol.y, sol.v) * 1000.0
+            i_from.append(first)
+            i_to.append(
+                -first if component == "switches" else mdl.I_to(sol.y, sol.v) * 1000.0
+            )
+        return Snapshot(
+            self.time,
+            [ids["buses"][name] for name in names],
+            np.abs(v) * np.asarray(ps.buses["V_n"]),
+            np.degrees(np.angle(v)),
+            f_hz,
+            branches,
+            np.concatenate(i_from) if i_from else np.empty(0, complex),
+            np.concatenate(i_to) if i_to else np.empty(0, complex),
+        )
+
+    def _maps(self) -> dict[str, dict[str, int]]:
+        """Where each bus, PLL and branch sits in TOPS's arrays, found once per system."""
+        if self._index is None:
+            ps = self.ps
+            self._index = {
+                "buses": {name: i for i, name in enumerate(ps.buses["name"])},
+                "plls": (
+                    {bus: i for i, bus in enumerate(ps.pll["PLL1"].par["bus"])}
+                    if "plls" in self.sim.ids
+                    else {}
+                ),
+            }
+            for component, (category, model) in _CURRENTS.items():
+                mdl = ps.dyn_mdls_dict.get(category, {}).get(model)
+                names = mdl.par["name"] if mdl is not None else []
+                self._index[component] = {name: i for i, name in enumerate(names)}
+        return self._index
+
+    def _bus(self, ref: Any) -> str | None:
+        """The name of the bus a node or terminal is on; ``None`` if it is de-energised."""
+        mrid = getattr(ref, "mRID", ref)
+        ids = self.sim.ids
+        bus = ids["node_to_bus"].get(mrid)
+        if bus is None:
+            try:
+                node = self.exporter.repo.from_mRID(mrid).ConnectivityNode
+            except (ValueError, AttributeError):
+                node = None
+            bus = ids["node_to_bus"].get(getattr(node, "mRID", None))
+        if bus is None:
+            raise KeyError(f"{mrid!r} is no node or terminal of the simulation")
+        return None if bus in ids["de_energised"] else bus
+
+    def _branch(self, ref: Any) -> tuple[str, str]:
+        """The component and model name of the line, transformer or switch ``ref`` names."""
+        wanted = getattr(ref, "mRID", ref)
+        by_name = []
+        for component in _CURRENTS:
+            for name, mrid in self.sim.ids.get(component, {}).items():
+                if wanted == mrid:
+                    return component, name
+                if wanted == name:
+                    by_name.append((component, name))
+        if len(by_name) == 1:
+            return by_name[0]
+        if by_name:
+            raise KeyError(f"{wanted!r} names more than one branch: give its mRID")
+        raise KeyError(
+            f"{wanted!r} is no line, transformer or switch of the simulation"
+        )
+
     # ----------------------------------------------------------------------
 
     @property
@@ -593,7 +801,7 @@ class LiveTops:
             )
             return [message]
         self.ps, self.baseline, self.simulator, self._rows, dropped = built
-        self._offset, self._stale = time, None
+        self._offset, self._stale, self._index = time, None, None
         built_again = (
             f"the model was built again ({reason}): "
             "the simulation starts over at steady state"
