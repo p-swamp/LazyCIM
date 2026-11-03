@@ -279,7 +279,11 @@ def test_the_layout_does_not_depend_on_the_signs_linear_algebra_picks(monkeypatc
 
     monkeypatch.setattr(auto.np.linalg, "eigh", flipped)
 
-    assert auto_layout(graph, "stress").positions == pytest.approx(plain.positions)
+    flipped_positions = auto_layout(graph, "stress").positions
+    assert flipped_positions.keys() == plain.positions.keys()
+    # Point by point: approx() refuses a mapping whose values are tuples.
+    for node, point in plain.positions.items():
+        assert flipped_positions[node] == pytest.approx(point)
 
 
 # ======================================================

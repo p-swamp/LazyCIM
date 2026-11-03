@@ -9,7 +9,11 @@ library itself grows.
 
 from __future__ import annotations
 
+import functools
+import os
+import signal
 import sys
+import time
 import types
 import warnings
 from pathlib import Path
@@ -23,6 +27,19 @@ import lazycim
 from lazycim import CIMRepository
 from lazycim.backends.memory import InMemoryGraphBackend
 
+from ._mutation_order import (
+    HANG_SECONDS,
+    function_key,
+    hang_guard,
+    load_durations,
+    load_killers,
+    mutant_under_test,
+    read_cap,
+    record_capped,
+    record_killer,
+    record_timing,
+    select,
+)
 from .fixtures.graphs import (
     CIM,
     add_sample_ontology,
@@ -131,6 +148,100 @@ def set_literal(store: InMemoryGraphBackend, uri: str, predicate: str, value) ->
 
 
 _LAZYCIM_DIR = Path(lazycim.__file__).parent
+
+
+# Hooks for mutation testing; tests/_mutation_order.py says what they do. They
+# are inert unless mutmut has set MUTANT_UNDER_TEST to a mutant's name. mutmut
+# runs pytest from mutants/, where it keeps the stats file and where capped.txt
+# and timings.tsv are written.
+_MUTMUT_STATS = Path("mutmut-stats.json")
+_MUTMUT_CAPPED = Path("capped.txt")
+_MUTMUT_TIMINGS = Path("timings.tsv")
+_MUTMUT_KILLERS = Path("killers.tsv")
+
+
+@functools.cache
+def _test_durations() -> dict[str, float]:
+    return load_durations(_MUTMUT_STATS)
+
+
+_started: list[float] = []
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Warm the cache while mutmut's fork server is still importing, so that the
+    # forked workers do not each parse an 18 MB file.
+    if "MUTANT_UNDER_TEST" in os.environ:
+        _test_durations()
+    _started[:] = [time.monotonic()]
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    mutant = mutant_under_test(os.environ)
+    if mutant is None or not _started:
+        return
+    # A forked worker's CPU clock starts at zero, so this is the mutant's own.
+    record_timing(
+        _MUTMUT_TIMINGS,
+        mutant,
+        cpu=time.process_time(),
+        wall=time.monotonic() - _started[0],
+        tests=session.testscollected,
+    )
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    mutant = mutant_under_test(os.environ)
+    if mutant is None:
+        return
+    # Read again for every mutant: the other workers add to it as they go.
+    killers = load_killers(_MUTMUT_KILLERS).get(function_key(mutant), [])
+    kept, dropped, truncated = select(
+        items, mutant, _test_durations(), read_cap(os.environ), killers
+    )
+    items[:] = kept
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    if truncated:
+        record_capped(_MUTMUT_CAPPED, mutant)
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    mutant = mutant_under_test(os.environ)
+    if mutant is not None and report.failed:
+        record_killer(_MUTMUT_KILLERS, mutant, report.nodeid)
+
+
+def _guarded_by_mutation_timeout() -> bool:
+    return mutant_under_test(os.environ) is not None and hasattr(signal, "SIGALRM")
+
+
+# A mutant in the code every fixture builds a repository with hangs in setup,
+# not in the test body, so all three phases are guarded.
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item):
+    if not _guarded_by_mutation_timeout():
+        return (yield)
+    with hang_guard(HANG_SECONDS):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    if not _guarded_by_mutation_timeout():
+        return (yield)
+    with hang_guard(HANG_SECONDS):
+        return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item):
+    if not _guarded_by_mutation_timeout():
+        return (yield)
+    with hang_guard(HANG_SECONDS):
+        return (yield)
 
 
 def reported_outside_lazycim(warning: warnings.WarningMessage) -> bool:

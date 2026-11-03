@@ -74,7 +74,10 @@ tests = [
 
 # Pinned so CI and local runs report the same mutants. mutmut needs fork(), so
 # it is not part of `dev`: on Windows run it through scripts/mutmut.ps1.
-mutation = ["mutmut==3.8.0"]
+# pytest 9.2 removed Node._nodeid, which mutmut 3.8.0's stats plugin reads, so
+# every run ended with "failed to collect stats". Drop the pin when mutmut does
+# not need it.
+mutation = ["mutmut==3.8.0", "pytest<9.2"]
 
 dev = [
     "ipykernel>=7.3.0",
@@ -173,10 +176,28 @@ do_not_mutate = [
     # mutmut's trampoline replaces, so even the unmutated run fails.
     "src/lazycim/utils.py",
 ]
+# Every mutant is tested in a fork of one process that has already imported
+# pytest, lazycim and the test modules, instead of paying for that again per
+# mutant (about 2.5 s each over a bind mount).
+process_isolation = "forkserver"
+forkserver_warmup = "collect"
+# The wall limit is (estimated test time + 1) * multiplier. The estimate is one
+# process running alone, and a mutant that no test catches runs every test, so
+# with all cores busy a multiplier of 3 reported such survivors as timeouts,
+# which count as caught. tests/conftest.py interrupts any single test after a
+# few seconds, so this only catches what that cannot.
+timeout_multiplier = 8
 pytest_add_cli_args_test_selection = [
     "tests/unit/",
     "tests/performance/",
     # Checks the release configuration rather than lazycim, so it cannot kill a
     # mutant, and it reads a root file that mutmut does not copy into mutants/.
     "--ignore=tests/unit/test_release_config.py",
+    # Checks the CI plumbing in scripts/, which mutmut's copy of the tree lacks.
+    "--ignore=tests/unit/test_mutation_plan.py",
+    # Runs every viz docstring example: the slowest test, and for a mutant in code
+    # most tests reach it was often the only one that killed it, after hundreds of
+    # others. Such a mutant now shows up as a survivor, which is what the unit
+    # tests say about it.
+    "--deselect=tests/unit/viz/test_package.py::test_the_docstring_examples_are_accurate",
 ]
