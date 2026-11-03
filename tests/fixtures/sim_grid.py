@@ -71,8 +71,17 @@ def tiny_grid(
     stabilizer: tuple[str, dict[str, Any]] | None = None,
     line_z: tuple[float, float] = (1.6, 16.0),
     line_ends: tuple[str, str] = ("CN-A2", "CN-B"),
+    parallel_line: bool | None = None,
+    parallel_transformer: bool | None = None,
     **repo_kwargs: Any,
 ) -> CIMRepository:
+    """The grid of the module docstring.
+
+    ``parallel_line`` and ``parallel_transformer`` add ``L1b`` beside ``L1`` and
+    ``T1b`` beside ``T1``, so that taking one out of service leaves the grid
+    joined: ``True`` for one in service, ``False`` for one whose second terminal
+    is disconnected, ``None`` (the default) for none.
+    """
     g = Grid()
 
     for kv, mrid in ((400, "BV-400"), (132, "BV-132")):
@@ -138,6 +147,38 @@ def tiny_grid(
         RatioTapChanger_neutralU=132.0,
         RatioTapChanger_TransformerEnd=uri("T1-E2"),
     )
+
+    if parallel_line is not None:
+        g.add(
+            "ACLineSegment",
+            "L1b",
+            "L1b",
+            ACLineSegment_r=line_z[0],
+            ACLineSegment_x=line_z[1],
+            ACLineSegment_bch=0.0001,
+            ConductingEquipment_BaseVoltage=uri("BV-400"),
+        )
+        g.terminal("L1b", 1, line_ends[0])
+        g.terminal("L1b", 2, line_ends[1], ACDCTerminal_connected=parallel_line)
+
+    if parallel_transformer is not None:
+        g.add("PowerTransformer", "T1b", "T1b")
+        parallel = (
+            g.terminal("T1b", 1, "CN-B"),
+            g.terminal("T1b", 2, "CN-C", ACDCTerminal_connected=parallel_transformer),
+        )
+        for number, terminal, rated_u in zip((1, 2), parallel, (400, 132), strict=True):
+            g.add(
+                "PowerTransformerEnd",
+                f"T1b-E{number}",
+                PowerTransformerEnd_endNumber=number,
+                PowerTransformerEnd_ratedU=rated_u,
+                PowerTransformerEnd_ratedS=300.0,
+                PowerTransformerEnd_r=0.4 if number == 1 else 0.0,
+                PowerTransformerEnd_x=24.0 if number == 1 else 0.0,
+                PowerTransformerEnd_PowerTransformer=uri("T1b"),
+                TransformerEnd_Terminal=uri(terminal),
+            )
 
     # Loads at C
     g.add("ConformLoad", "LD1", "LD1", EnergyConsumer_p=50.0, EnergyConsumer_q=10.0)

@@ -79,8 +79,8 @@ def test_every_node_maps_to_the_bus_it_was_merged_into():
 
 def test_a_line_is_in_ohm_between_the_buses_of_its_terminals(sim):
     assert sim.model["lines"] == [
-        ["name", "from_bus", "to_bus", "unit", "R", "X", "B"],
-        ["L1", "A2", "B", "Ohm", 1.6, 16.0, 0.0001],
+        ["name", "from_bus", "to_bus", "unit", "R", "X", "B", "connected"],
+        ["L1", "A2", "B", "Ohm", 1.6, 16.0, 0.0001, True],
     ]
     assert sim.ids["lines"] == {"L1": "L1"}
 
@@ -100,6 +100,7 @@ def test_a_transformer_is_per_unit_on_its_first_winding(sim):
         "X": pytest.approx(24 * 300 / 400**2),
         "ratio_from": pytest.approx(1.0125),
         "ratio_to": 1,
+        "connected": True,
     }
     assert sim.ids["transformers"] == {"T1": "T1"}
 
@@ -258,13 +259,6 @@ def test_a_model_with_no_machine_needs_a_slack_bus():
     assert get_exporter("tops", repo, slack_bus="B").build().model["slack_bus"] == "B"
 
 
-def test_equipment_with_a_disconnected_terminal_is_left_out():
-    sim = get_exporter("tops", tiny_grid(line_connected=False)).build()
-
-    assert sim.model["lines"] == [["name", "from_bus", "to_bus", "unit", "R", "X", "B"]]
-    assert sim.ids["lines"] == {}
-
-
 def test_a_line_must_have_two_terminals():
     repo = tiny_grid()
     repo.delete(repo.from_mRID("T-L1-2"))
@@ -282,7 +276,9 @@ def test_a_line_with_no_impedance_is_absorbed_into_its_bus_in_bus_branch():
     ).build()
 
     assert [row[0] for row in sim.model["buses"][1:]] == ["A1", "C"]
-    assert sim.model["lines"] == [["name", "from_bus", "to_bus", "unit", "R", "X", "B"]]
+    assert sim.model["lines"] == [
+        ["name", "from_bus", "to_bus", "unit", "R", "X", "B", "connected"]
+    ]
     assert sim.model["transformers"][1][1] == "A1"
 
 
@@ -401,7 +397,9 @@ def test_a_switch_admittance_must_be_positive(value):
 def test_a_line_with_no_impedance_is_a_switch_that_points_at_the_line():
     sim = _topology(grid={"line_z": (0.0, 0.0)})
 
-    assert sim.model["lines"] == [["name", "from_bus", "to_bus", "unit", "R", "X", "B"]]
+    assert sim.model["lines"] == [
+        ["name", "from_bus", "to_bus", "unit", "R", "X", "B", "connected"]
+    ]
     assert _switches(sim) == [
         {"name": "B1", "from_bus": "A1", "to_bus": "A2", "closed": True},
         {"name": "L1", "from_bus": "A2", "to_bus": "B", "closed": True},
@@ -461,6 +459,159 @@ def test_a_removed_option_is_an_error_that_says_what_replaced_it(
         _topology(**{option: value})
 
     assert str(error.value) == f"{option} was removed: {instead}"
+
+
+# ----------------------------------------------------------------------
+# out of service
+# ----------------------------------------------------------------------
+
+
+def _out(**options):
+    return get_exporter("tops", tiny_grid(**options.pop("grid", {})), **options).build()
+
+
+def _disconnect(repo, terminal: str):
+    write(repo, f"http://grid/{terminal}", "ACDCTerminal.connected", False)
+
+
+def add_stub_line(repo, *, connected: bool) -> None:
+    """Commit a line ``L9`` from B to a node ``D`` that nothing else reaches."""
+    graph = repo.db.graph
+    node, line = URIRef("http://grid/CN-D"), URIRef("http://grid/L9")
+    for subject, predicate, value in (
+        (node, RDF_TYPE, URIRef(f"{CIM}ConnectivityNode")),
+        (node, ID, Literal("CN-D")),
+        (node, NAME, Literal("D")),
+        (
+            node,
+            f"{CIM}ConnectivityNode.ConnectivityNodeContainer",
+            URIRef("http://grid/VL-400"),
+        ),
+        (line, RDF_TYPE, URIRef(f"{CIM}ACLineSegment")),
+        (line, ID, Literal("L9")),
+        (line, NAME, Literal("L9")),
+        (line, f"{CIM}ACLineSegment.r", Literal(1.0)),
+        (line, f"{CIM}ACLineSegment.x", Literal(10.0)),
+        (line, f"{CIM}ACLineSegment.bch", Literal(0.0001)),
+    ):
+        graph.add((subject, URIRef(predicate), value))
+    for number, at, on in ((1, "CN-B", True), (2, "CN-D", connected)):
+        terminal = URIRef(f"http://grid/T-L9-{number}")
+        for predicate, value in (
+            (RDF_TYPE, URIRef(f"{CIM}Terminal")),
+            (ID, Literal(f"T-L9-{number}")),
+            (f"{CIM}Terminal.ConductingEquipment", line),
+            (f"{CIM}Terminal.ConnectivityNode", URIRef(f"http://grid/{at}")),
+            (f"{CIM}Terminal.sequenceNumber", Literal(number)),
+            (f"{CIM}ACDCTerminal.connected", Literal(on)),
+        ):
+            graph.add((terminal, URIRef(predicate), value))
+
+
+def test_a_branch_is_in_service_while_its_terminals_are_connected(sim):
+    assert [row["connected"] for row in _rows(sim.model["lines"])] == [True]
+    assert [row["connected"] for row in _rows(sim.model["transformers"])] == [True]
+    assert sim.ids["out_of_service"] == {}
+
+
+def test_a_line_with_a_disconnected_terminal_stays_as_a_row_out_of_service():
+    sim = _out(grid={"line_connected": False})
+
+    (row,) = _rows(sim.model["lines"])
+    assert (row["name"], row["from_bus"], row["to_bus"], row["connected"]) == (
+        "L1",
+        "A2",
+        "B",
+        False,
+    )
+    assert sim.ids["lines"] == {"L1": "L1"}
+
+
+def test_a_transformer_with_a_disconnected_terminal_stays_as_a_row_out_of_service():
+    repo = tiny_grid()
+    _disconnect(repo, "T-T1-2")
+
+    (row,) = _rows(get_exporter("tops", repo).build().model["transformers"])
+
+    assert (row["name"], row["connected"]) == ("T1", False)
+    # Its values stay set, so that connecting it has something to stamp.
+    assert row["ratio_from"] == pytest.approx(1.0125)
+
+
+def test_a_bus_that_only_an_out_of_service_line_reaches_is_still_a_bus():
+    repo = tiny_grid()
+    add_stub_line(repo, connected=False)
+
+    sim = get_exporter("tops", repo).build()
+
+    assert sim.ids["buses"]["D"] == "CN-D"
+    assert {r["name"]: r["connected"] for r in _rows(sim.model["lines"])} == {
+        "L1": True,
+        "L9": False,
+    }
+
+
+def test_loads_shunts_and_machines_with_a_disconnected_terminal_are_left_out():
+    repo = tiny_grid()
+    _disconnect(repo, "T-SH1-1")
+    _disconnect(repo, "T-G1-1")
+
+    sim = get_exporter("tops", repo, slack_bus="B").build()
+
+    assert [row["name"] for row in _rows(sim.model["loads"])] == ["LD1"]
+    assert _rows(sim.model["shunts"]) == []
+    assert _rows(sim.model["generators"]["GEN"]) == []
+
+
+def test_every_branch_that_carries_no_current_is_listed_by_mrid_with_its_table():
+    repo = tiny_grid(breaker_open=True, line_connected=False)
+    _disconnect(repo, "T-T1-1")
+
+    sim = get_exporter("tops", repo).build()
+
+    assert sim.ids["out_of_service"] == {
+        "L1": "lines",
+        "T1": "transformers",
+        "B1": "switches",
+    }
+
+
+def test_a_line_with_no_impedance_that_is_out_of_service_is_listed_as_a_switch():
+    sim = _out(grid={"line_z": (0.0, 0.0), "line_connected": False})
+
+    assert sim.ids["out_of_service"] == {"L1": "switches"}
+
+
+def test_in_bus_branch_an_out_of_service_line_with_no_impedance_has_no_row():
+    """It is no branch, and it joined nothing, so there is nothing to keep."""
+    sim = _out(
+        grid={"line_z": (0.0, 0.0), "line_connected": False}, topology="bus_branch"
+    )
+
+    assert _rows(sim.model["lines"]) == []
+    assert sim.ids["out_of_service"] == {}
+
+
+def test_in_bus_branch_an_out_of_service_line_inside_one_bus_has_no_row():
+    """A closed switch merges its ends, and TOPS has no branch from a bus to itself."""
+    sim = _out(
+        grid={"line_ends": ("CN-A1", "CN-A2"), "line_connected": False},
+        topology="bus_branch",
+    )
+
+    assert _rows(sim.model["lines"]) == []
+
+
+def test_an_out_of_service_line_with_no_impedance_data_is_an_error_like_any_other():
+    repo = tiny_grid(line_connected=False)
+    repo.db.graph.remove(
+        (URIRef("http://grid/L1"), URIRef(f"{CIM}ACLineSegment.r"), None)
+    )
+
+    with pytest.raises(SimExportError) as error:
+        get_exporter("tops", repo).build()
+
+    assert error.value.problems == [("L1", "has no r, x or bch")]
 
 
 # ----------------------------------------------------------------------
@@ -636,7 +787,7 @@ def test_a_refresh_does_not_see_what_the_policy_keeps(watched, clock):
     assert sim.model["lines"][1][4] == 1.6
 
 
-def test_a_terminal_that_opens_takes_its_line_out_and_says_to_start_over(clock):
+def test_a_terminal_that_opens_takes_its_line_out_of_service_without_a_rebuild(clock):
     repo = tiny_grid(cache_policy=CachePolicy({L.Terminal: 10}), clock=clock)
     exporter = get_exporter("tops", repo)
     sim = exporter.build()
@@ -645,10 +796,46 @@ def test_a_terminal_that_opens_takes_its_line_out_and_says_to_start_over(clock):
 
     delta = exporter.refresh()
 
-    assert delta.removed == [("lines", "L1")]
-    assert sim.model["lines"] == [sim.model["lines"][0]]
-    assert delta.rebuilt
-    assert delta.reason == "rows were added or removed"
+    assert delta.changes == [
+        RowChange("lines", "L1", "L1", "connected", old=True, new=False)
+    ]
+    assert delta.added == [] and delta.removed == []
+    assert not delta.rebuilt
+    assert sim.model["lines"][1][-1] is False
+    assert sim.ids["out_of_service"] == {"L1": "lines"}
+
+
+def test_a_terminal_that_opens_takes_its_transformer_out_of_service_too(clock):
+    repo = tiny_grid(cache_policy=CachePolicy({L.Terminal: 10}), clock=clock)
+    exporter = get_exporter("tops", repo)
+    exporter.build()
+    write(repo, "http://grid/T-T1-1", "ACDCTerminal.connected", False)
+    clock.advance(10)
+
+    delta = exporter.refresh()
+
+    assert delta.changes == [
+        RowChange("transformers", "T1", "T1", "connected", old=True, new=False)
+    ]
+    assert not delta.rebuilt
+
+
+def test_a_terminal_that_closes_brings_the_line_back_without_a_rebuild(clock):
+    repo = tiny_grid(
+        line_connected=False, cache_policy=CachePolicy({L.Terminal: 10}), clock=clock
+    )
+    exporter = get_exporter("tops", repo)
+    sim = exporter.build()
+    write(repo, "http://grid/T-L1-2", "ACDCTerminal.connected", True)
+    clock.advance(10)
+
+    delta = exporter.refresh()
+
+    assert delta.changes == [
+        RowChange("lines", "L1", "L1", "connected", old=False, new=True)
+    ]
+    assert not delta.rebuilt
+    assert sim.ids["out_of_service"] == {}
 
 
 def test_a_breaker_that_opens_is_a_value_that_changed_and_nothing_to_rebuild(clock):

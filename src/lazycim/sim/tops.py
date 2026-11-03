@@ -74,7 +74,7 @@ from lazycim.sim.topology import (
 #: Header of each table TOPS reads, in the order the rows are written.
 _HEADERS = {
     "buses": ["name", "V_n"],
-    "lines": ["name", "from_bus", "to_bus", "unit", "R", "X", "B"],
+    "lines": ["name", "from_bus", "to_bus", "unit", "R", "X", "B", "connected"],
     "transformers": [
         "name",
         "from_bus",
@@ -87,6 +87,7 @@ _HEADERS = {
         "X",
         "ratio_from",
         "ratio_to",
+        "connected",
     ],
     "loads": ["name", "bus", "P", "Q", "model"],
     "shunts": ["name", "bus", "V_n", "Q", "model"],
@@ -141,7 +142,7 @@ class TopsExporter(Exporter):
     def convert(self) -> SimModel:
         self.rows: dict[str, list[list[Any]]] = defaultdict(list)
         self.ids: dict[str, dict[str, str]] = {
-            c: {} for c in (*_HEADERS, "generators", "switches")
+            c: {} for c in (*_HEADERS, "generators", "switches", "out_of_service")
         }
         self.used: set[str] = set()
         self.slack: str | None = None
@@ -257,16 +258,32 @@ class TopsExporter(Exporter):
             self.at[row.terminal] = (names[buses[row.node]], row.connected is not False)
             self.ends[row.equipment].append(row.terminal)
 
-    def _buses(self, mrid: str, count: int = 2) -> list[str] | None:
-        """The buses of an equipment's terminals, or ``None`` if it is out of service."""
+    def _buses(
+        self, mrid: str, count: int = 2, *, require_connected: bool = True
+    ) -> list[str] | None:
+        """The buses of an equipment's terminals.
+
+        ``None`` when the equipment has not ``count`` terminals, which is
+        reported, or, unless ``require_connected`` is false, when one of them is
+        disconnected: loads, shunts and machines are left out then, where a
+        branch is kept out of service.
+        """
         terminals = self.ends.get(mrid, [])
         if len(terminals) != count:
             self.fail(mrid, f"has {len(terminals)} terminals, expected {count}")
             return None
-        if not all(self.at[t][1] for t in terminals):
+        if require_connected and not self._in_service(mrid):
             return None
 
         return [self.at[t][0] for t in terminals]
+
+    def _in_service(self, mrid: str) -> bool:
+        """Whether every terminal of an equipment is connected."""
+        return all(self.at[t][1] for t in self.ends.get(mrid, []))
+
+    def _out_of_service(self, mrid: str, table: str) -> None:
+        """Record an exported row that carries no current."""
+        self.ids["out_of_service"][mrid] = table
 
     def _read(self, *tokens: Any, **columns: Any) -> list[tuple[Any, str]]:
         """Each object of the classes with the columns asked for, and its row name.
@@ -320,18 +337,34 @@ class TopsExporter(Exporter):
             if self.node_breaker and row.r == 0 and row.x == 0:
                 self._line_as_switch(row.mRID, name)
                 continue
-            buses = self._buses(row.mRID)
+            buses = self._buses(row.mRID, require_connected=False)
             if buses is None:
                 continue
-            if buses[0] == buses[1]:
-                if not (row.r == 0 and row.x == 0):
+            in_service = self._in_service(row.mRID)
+            no_impedance = row.r == 0 and row.x == 0
+            # A line with no impedance is merged into its bus, where it
+            # conducts, and is no branch where it does not.
+            if buses[0] == buses[1] or no_impedance:
+                if in_service and not no_impedance:
                     self.fail(row.mRID, "joins a bus to itself")
                 continue
             if any(_missing(v) for v in (row.r, row.x, row.bch)):
                 self.fail(row.mRID, "has no r, x or bch")
                 continue
             self.used.update(buses)
-            self._add("lines", row.mRID, name, *buses, "Ohm", row.r, row.x, row.bch)
+            self._add(
+                "lines",
+                row.mRID,
+                name,
+                *buses,
+                "Ohm",
+                row.r,
+                row.x,
+                row.bch,
+                in_service,
+            )
+            if not in_service:
+                self._out_of_service(row.mRID, "lines")
 
     def switches(self) -> None:
         """Every switch with two terminals, as a row of the ``Switch`` table."""
@@ -364,8 +397,11 @@ class TopsExporter(Exporter):
         if name in self.ids["lines"] or name in self.ids["switches"]:
             name = f"{name} [{mrid[:8]}]"
         y = [] if self.switch_admittance is None else [self.switch_admittance]
+        closed = not is_open and a_on and b_on
         self.used.update((a, b))
-        self._add("switches", mrid, name, a, b, not is_open and a_on and b_on, *y)
+        self._add("switches", mrid, name, a, b, closed, *y)
+        if not closed:
+            self._out_of_service(mrid, "switches")
 
     def transformers(self) -> None:
         """Two-winding PowerTransformers, per unit on the first winding.
@@ -411,8 +447,7 @@ class TopsExporter(Exporter):
                 self.fail(mrid, f"has {len(ends)} windings, only two are supported")
                 continue
             buses = [self.at[e.terminal][0] for e in ends]
-            if not all(self.at[e.terminal][1] for e in ends):
-                continue
+            in_service = all(self.at[e.terminal][1] for e in ends)
             first, second = ends
             if any(
                 _missing(v) for v in (first.r, first.x, first.rated_u, first.rated_s)
@@ -438,7 +473,10 @@ class TopsExporter(Exporter):
                 (first.x + (second.x or 0) * turns) / z_base,
                 ratio,
                 1,
+                in_service,
             )
+            if not in_service:
+                self._out_of_service(mrid, "transformers")
 
     def loads(self) -> None:
         """Loads, by the active and reactive power the graph says they draw."""

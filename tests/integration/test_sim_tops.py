@@ -211,6 +211,31 @@ def test_a_switch_is_opened_and_closed_live_on_a_small_grid():
     assert abs(system.y_bus_red - before).max() == 0
 
 
+def test_a_branch_out_of_service_is_a_row_that_can_be_connected_live():
+    repo = tiny_grid(parallel_line=False, parallel_transformer=False)
+    sim = get_exporter("tops", repo).build()
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
+    line, trafo = system.lines["Line"], system.trafos["Trafo"]
+    before = system.y_bus_red.copy()
+
+    assert dict(zip(line.par["name"], line.connected, strict=True)) == {
+        "L1": True,
+        "L1b": False,
+    }
+    assert dict(zip(trafo.par["name"], trafo.connected, strict=True)) == {
+        "T1": True,
+        "T1b": False,
+    }
+    system.apply_event("lines", "Line", "L1b", "connect")
+    system.apply_event("trafos", "Trafo", "T1b", "connect")
+    assert line.connected.all() and trafo.connected.all()
+    assert abs(system.y_bus_red - before).max() > 0
+    system.apply_event("lines", "Line", "L1b", "disconnect")
+    system.apply_event("trafos", "Trafo", "T1b", "disconnect")
+    assert abs(system.y_bus_red - before).max() < 1e-9
+
+
 def test_the_sv_fallback_regulates_machines_without_a_target_to_the_solved_voltage(
     exported,
 ):

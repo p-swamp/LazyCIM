@@ -79,13 +79,21 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   short mRID suffix when two buses share a name. Its `V_n` is the nominal
   voltage of the node's container.
 - **Lines.** Unit `Ohm`: `r` and `x` in ohm, `bch` in siemens, over the whole
-  line. CIM `length` is not used; Nordic44 carries 0.
+  line. CIM `length` is not used; Nordic44 carries 0. `connected` is false when
+  a terminal is disconnected; the row keeps its values, as TOPS keeps the
+  admittance of a branch out of service so that `connect` can stamp it. Its
+  buses count as used, and an incomplete line is an error whether or not it is
+  in service. A line with no impedance is a switch in a node-breaker model and
+  is merged into its bus in a bus-branch one; out of service it has no row there,
+  nor has one whose two ends a closed switch has merged.
 - **Transformers.** `R` and `X` are per unit on the first winding's `ratedU`
   and `ratedS`, the second winding referred across. The ratio is
   `(U2 / Vn_to) / (U1 / Vn_from)` where `U` is the winding's rated voltage moved
   by the tap changer, `neutralU * (1 + (step - neutralStep) * increment / 100)`,
   and `Vn` is the nominal voltage of the bus. It goes in `ratio_from`.
-- **Loads.** `p` and `q` as the graph has them, in MW and Mvar.
+  A transformer out of service is a row with `connected` false, in the same way.
+- **Loads.** `p` and `q` as the graph has them, in MW and Mvar. A load, shunt
+  or machine with a disconnected terminal is left out.
 - **Shunts.** `Q = b * sections * V_n^2` in Mvar; positive is capacitive.
 - **Generators.** CIM `p` is negative when generating, so `P = -p`. `V` is the
   `RegulatingControl.targetValue` over the bus voltage. The dynamics are the

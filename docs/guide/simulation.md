@@ -185,9 +185,12 @@ defaults = {"H": 5.0, "IEEET1": {"T_r": 0.02}}
 | `gov`, `avr`, `pss` | The governor, exciter and stabilizer of a machine, see [Controllers](#controllers) |
 | `pll` | One `PLL1` per bus, with `plls=True` |
 
-Equipment with a disconnected terminal is left out, so a model built after a
-switch operation follows it. A switch is the exception: it stays, with `closed`
-false.
+A load, shunt or machine with a disconnected terminal is left out. A line,
+transformer or switch stays as a row that carries no current: `connected` is
+false for a line or a transformer, `closed` for a switch. Taking one out of
+service, or bringing it back, is then a change of value, which `refresh()`
+reports and a running simulation can follow, not a change of structure.
+`sim.ids["out_of_service"]` lists them, each mRID with the table of its row.
 
 Anything the exporter cannot represent is an error, and one error names every
 offender:
