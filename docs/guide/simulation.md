@@ -151,6 +151,7 @@ Pass them to `get_exporter`, after the repository.
 | `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
 | `plls` | Add a PLL to every bus; a dict overrides its `T_filter` | `False` |
 | `controllers` | Export governors, AVRs and PSSs | `True` |
+| `add_controllers` | Give a machine the graph has no governor for a `TGOV1`, and one it has no exciter for a `SEXS`, from the preset in `defaults` | `False` |
 
 `defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function of the
 machine's name returning one. What the graph holds always wins:
@@ -322,6 +323,22 @@ what TOPS cannot represent is an error that says why:
 `IEEET1` also needs `T_r`, which the CIM class has no attribute for. It is 0.02 s,
 the value of TOPS's own K2A test, unless `defaults` says otherwise.
 `controllers=False` leaves them all out.
+
+A graph that has dynamics for its machines but no controllers leaves the frequency
+unregulated: after a line trips, Nordic44's machines stay 0.09 Hz off nominal.
+`add_controllers=True` gives each machine without a governor a `TGOV1`, and each
+without an exciter a `SEXS`, with the parameters of the preset in `defaults`
+(`add_controllers` needs one). A machine that has its own keeps it, and the
+others are named after the machine, point at its mRID in `sim.ids["gov"]` and
+`["avr"]`, and are listed in `sim.ids["added"]`, since the graph has no object
+for them:
+
+```python
+sim = get_exporter("tops", repo, defaults="ieee39", add_controllers=True).build()
+
+assert len(sim.model["gov"]["TGOV1"]) - 1 == 80
+assert len(sim.ids["added"]) == 160  # a governor and an exciter for each machine
+```
 
 ## Topology helpers
 

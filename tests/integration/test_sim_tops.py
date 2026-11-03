@@ -234,6 +234,36 @@ def test_a_branch_out_of_service_is_a_row_that_can_be_connected_live():
     assert abs(system.y_bus_red - before).max() < 1e-9
 
 
+def _tripped_speed(**options):
+    """The mean speed deviation of the machines in Hz 20 s after a line trip, and
+    how far the model started from an equilibrium."""
+    repo = load_nordic44(create_dynamic=True)
+    sim = get_exporter("tops", repo, topology="bus_branch", **options).build()
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
+    start = np.abs(system.state_derivatives(0, system.x_0, system.v_0)).max()
+
+    speeds = simulate(system, 20.0, trip="420DAGALI-HAGAFOSS")
+
+    return speeds[-1].mean() * sim.model["f"], start
+
+
+def test_without_controllers_a_line_trip_leaves_the_frequency_off_for_good():
+    """The graph carries no governor, so nothing brings the frequency back."""
+    deviation, start = _tripped_speed()
+
+    assert start < 1e-8
+    assert abs(deviation) > 0.05
+
+
+@pytest.mark.parametrize("preset", ["kundur", "ieee39"])
+def test_added_controllers_bring_the_frequency_back_after_a_line_trip(preset):
+    deviation, start = _tripped_speed(defaults=preset, add_controllers=True)
+
+    assert start < 1e-8
+    assert abs(deviation) < 1e-3
+
+
 def test_the_sv_fallback_regulates_machines_without_a_target_to_the_solved_voltage(
     exported,
 ):

@@ -144,9 +144,26 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   | `IEESGO.P_N` | `mwbase` |
 
   `ExcIEEEDC1A` becomes `IEEET1` only when its lead-lag `tb`, `tc` is zero, and
-  `IEEET1.T_r` has no CIM attribute, so it comes from `defaults`. A `PssIEEE1A`
+  `IEEET1.T_r` has no CIM attribute, so it is the 0.02 s of TOPS's own K2A test
+  unless `defaults` gives it. A `PssIEEE1A`
   with `a1`, `a2` or `t6` non-zero, unequal limits, or an input other than the
   speed, has no `STAB1` equivalent.
+
+- **Defaults.** `defaults` is read as a list of layers, each a preset, a dict or
+  a function, merged in order over a built-in `T_r`; the parameters of a
+  controller model merge by column. A machine's columns and its controllers'
+  both come from the merged layers, and the graph wins over the result. A preset
+  is `lazycim._typical_dynamics`: the data of TOPS 0.6's `k2a` and
+  `ieee39_all_ctrl`, copied so that the exporter never imports TOPS, with an
+  integration test that fails if TOPS's own numbers move. A machine takes the set
+  of the nearest `S_n`, equal ones in the order TOPS lists them.
+- **Added controllers.** With `add_controllers`, a `TGOV1` and a `SEXS` are
+  written for each exported machine that has no governor or no exciter of the
+  graph. Each is named after its machine and points at the machine's mRID in
+  `ids`, which is why `ids["added"]` lists them as `"gov/G1"` and `"avr/G1"`.
+  They are made before the de-energised parts are left out, which takes them
+  with their machine. On Nordic44 they bring the frequency back after a line trip
+  (0.09 Hz off for good without them, 0 Hz at 20 s with either preset).
 
 ## How a refresh works
 

@@ -43,6 +43,13 @@ controllers : bool
     ``sim.ids``. Default ``True``. A class TOPS has no model for is an error.
     Parameters the graph lacks come from ``defaults``, under the TOPS model's
     name: ``{"IEEET1": {"T_r": 0.02}}``.
+add_controllers : bool
+    Give every machine the graph has no governor for a ``TGOV1``, and every one
+    it has no exciter for a ``SEXS``, with the parameters of the preset in
+    ``defaults``, which this needs. A machine with its own keeps it. They are
+    rows named after the machine, with its mRID in ``sim.ids["gov"]`` and
+    ``["avr"]`` and listed in ``sim.ids["added"]``, since the graph has no
+    object for them. Default ``False``.
 plls : bool | dict[str, float]
     Add a ``PLL1`` to every bus, named after it, to measure the frequency there.
     A dict overrides its parameters; the only one is ``T_filter``, the filter time
@@ -142,6 +149,9 @@ _PLL_DEFAULTS = {"T_filter": 0.1}
 
 _missing = missing
 
+#: The controller specs by the TOPS model they write.
+_SPECS_BY_MODEL = {spec.model: spec for spec in SPECS.values()}
+
 #: What every export starts from, under the layers the caller gives.
 _BUILT_IN_DEFAULTS = {"IEEET1": {"T_r": IEEET1_T_R}}
 
@@ -175,6 +185,7 @@ class TopsExporter(Exporter):
                 "switches",
                 "out_of_service",
                 "de_energised",
+                "added",
             )
         }
         self.used: set[str] = set()
@@ -189,6 +200,11 @@ class TopsExporter(Exporter):
             raise ValueError(f"topology must be one of {_TOPOLOGIES}, not {topology!r}")
         self.node_breaker = topology == "node_breaker"
         self.layers = self._defaults_layers()
+        if self.options.get("add_controllers"):
+            if not self.options.get("controllers", True):
+                raise ValueError("add_controllers needs controllers to be exported")
+            if not any(isinstance(layer, Preset) for layer in self.layers):
+                raise ValueError("add_controllers needs a preset in defaults")
         self.rated_s: dict[str, float] = {}
         self.switch_admittance = self._switch_admittance()
         if self.options.get("voltage_fallback") not in _VOLTAGE_FALLBACKS:
@@ -733,6 +749,7 @@ class TopsExporter(Exporter):
                 del self.controller_tables[group]
             for name in machines:
                 self.ids.get(group, {}).pop(name, None)
+                self.ids["added"].pop(f"{group}/{name}", None)
 
         self.used -= dead
         self.ids["de_energised"] = {name: self.bus_id[name] for name in sorted(dead)}
@@ -778,3 +795,22 @@ class TopsExporter(Exporter):
             )
             table.append([name, name, *values.values()])
             self.ids.setdefault(spec.group, {})[name] = found.mrid
+
+        if self.options.get("add_controllers"):
+            self._add_controllers()
+
+    def _add_controllers(self) -> None:
+        """A ``TGOV1`` and a ``SEXS`` for each exported machine the graph has none for."""
+        for group, model in (("gov", "TGOV1"), ("avr", "SEXS")):
+            spec = _SPECS_BY_MODEL[model]
+            for name, mrid in self.ids["generators"].items():
+                if name in self.ids.get(group, {}):
+                    continue
+                given = self._defaults(name, self.rated_s[name])[model]
+                table = self.controller_tables.setdefault(group, {}).setdefault(
+                    model, [["name", "gen", *spec.columns]]
+                )
+                table.append([name, name, *(given[c] for c in spec.columns)])
+                # There is no CIM object for it: it points at its machine.
+                self.ids.setdefault(group, {})[name] = mrid
+                self.ids["added"][f"{group}/{name}"] = mrid
