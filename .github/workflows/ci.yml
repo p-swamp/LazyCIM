@@ -164,6 +164,25 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+  # The matrix job names change with the supported Python versions, so a branch
+  # protection rule cannot name them. This one has a fixed name: require it, and
+  # it fails when any unit job failed, was cancelled or never ran. An
+  # experimental version does not count, as continue-on-error makes its job
+  # report success.
+  unit-gate:
+    name: Unit tests
+    needs: unit
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every unit job passed
+        env:
+          RESULT: ${{ needs.unit.result }}
+        run: |
+          echo "The unit jobs finished as: $RESULT"
+          [ "$RESULT" = success ]
+
   integration:
     name: Integration (real CGMES corpora)
     runs-on: ubuntu-latest
