@@ -104,7 +104,9 @@ class LiveFrame:
         query = self.query
         repository = query.repository
         for row in scope_rows:
-            self._mrids.setdefault(row[0], repository.from_uri(row[0]).mRID)
+            # An mRID never changes, so it is read once, when its row appears.
+            if row[0] not in self._mrids:
+                self._mrids[row[0]] = repository.from_uri(row[0]).mRID
         records = query._records(scope_rows, self.columns, self.depth, scope_count)
         index = pd.Index([self._mrids[row[0]] for row in scope_rows], name=INDEX)
         return pd.DataFrame(records, index=index)
@@ -145,11 +147,21 @@ class LiveFrame:
             added=[m for m in after.index if m not in before.index],
             removed=[m for m in before.index if m not in after.index],
         )
-        for mrid in after.index.intersection(before.index):
-            for column in self.columns:
-                old, new = before.at[mrid, column], after.at[mrid, column]
-                if _differs(old, new):
-                    delta.changes.append(CellChange(mrid, column, old, new))
+        # Compared as whole columns first, so only a cell that may have moved
+        # is looked at one by one. NaN is never equal to itself, which makes
+        # every missing cell a candidate that `_differs` then settles.
+        kept = after.index.intersection(before.index)
+        columns = list(self.columns)
+        if len(kept) and columns:
+            old = before.loc[kept, columns].to_numpy(dtype=object)
+            new = after.loc[kept, columns].to_numpy(dtype=object)
+            for row, col in zip(*(old != new).nonzero(), strict=True):
+                if _differs(old[row, col], new[row, col]):
+                    delta.changes.append(
+                        CellChange(
+                            kept[row], columns[col], old[row, col], new[row, col]
+                        )
+                    )
 
         if delta.added or delta.removed:
             self.df = after

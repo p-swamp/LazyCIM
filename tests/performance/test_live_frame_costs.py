@@ -122,3 +122,54 @@ def test_frames_looking_for_rows_together_run_one_plan(synthetic_repository):
         refresh_frames([lines, places], members=True)
 
         assert store.query_count == 1
+
+
+# ======================================================
+# Less work per refresh
+# ======================================================
+
+
+def spy(monkeypatch, target, name: str) -> list:
+    """Record the arguments of each call to `target.name`, which still runs."""
+    calls: list = []
+    real = getattr(target, name)
+
+    def wrapper(*args):
+        calls.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(target, name, wrapper)
+    return calls
+
+
+def test_a_refresh_that_finds_nothing_different_compares_no_cell(
+    synthetic_repository, monkeypatch
+):
+    """The cells are compared as a column, so only a cell that moved is looked at."""
+    from lazycim import frame as frame_module
+
+    for size in (SMALL, LARGE):
+        repo, _, clock = expired_repo(synthetic_repository, size)
+        lines = repo.query(L.ACLineSegments).frame(
+            name=F.name, x=F.Location.PositionPoints.xPosition
+        )
+        clock.advance(10)
+        looked_at = spy(monkeypatch, frame_module, "_differs")
+
+        assert not lines.refresh()
+        assert looked_at == []
+
+
+def test_a_refresh_resolves_a_row_once_not_twice_for_its_mrid(
+    synthetic_repository, monkeypatch
+):
+    """A row's mRID never changes, so the value read is the only resolution it costs."""
+    for size in (SMALL, LARGE):
+        repo, _, clock = expired_repo(synthetic_repository, size)
+        lines = repo.query(L.ACLineSegments).frame(name=F.name)
+        clock.advance(10)
+        resolved = spy(monkeypatch, repo, "from_uri")
+
+        lines.refresh()
+
+        assert len(resolved) == size
