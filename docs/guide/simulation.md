@@ -30,12 +30,16 @@ bus = sim.model["buses"][1][0]
 print(bus, "is", sim.ids["buses"][bus])
 ```
 
-Run it in TOPS, with `pip install tops`:
+Run it in TOPS, with `pip install tops`. TOPS refuses a model with parts that
+no path joins to the slack bus, and Nordic44's open breakers leave such bays when
+every node is a bus, so this one merges the nodes first (see
+[Topology and switches](#topology-and-switches)):
 
 <!-- requires: tops -->
 ```python
 import tops.dynamic as dps
 
+sim = get_exporter("tops", repo, topology="bus_branch").build()
 ps = dps.PowerSystemModel(model=sim.model)
 ps.init_dyn_sim()
 
@@ -49,8 +53,8 @@ trips a line and plots the response.
 `examples/A small grid in TOPS.ipynb` starts from nothing instead: it creates a three-bus grid
 in an empty repository, simulates it, then edits the graph and simulates again.
 
-`examples/Breakers, governors and PLLs in TOPS.ipynb` keeps the breakers with `switches_as_branches`,
-trips one live, then adds a governor to the graph and a PLL to every bus.
+`examples/Breakers, governors and PLLs in TOPS.ipynb` exports the breakers as `Switch` rows,
+opens one live, then adds a governor to the graph and a PLL to every bus.
 
 ## Keep a model up to date
 
@@ -145,10 +149,8 @@ Pass them to `get_exporter`, after the repository.
 | `slack_bus` | The bus name to take the angle reference at | the bus of the largest machine in service |
 | `load_model` | The TOPS model of every load | `"Z"` |
 | `defaults` | Dynamic parameters the graph has none for | none |
-| `switches_as_branches` | One bus per ConnectivityNode, every switch a branch | `False` |
-| `switch_impedance` | Reactance of a closed switch branch, per unit | `1e-4` |
-| `open_switches` | How an open switch branch is exported, `"impedance"` or `"post_init"` | `"impedance"` |
-| `open_impedance` | Reactance of an open switch branch, per unit | `1e6` |
+| `topology` | `"node_breaker"`: a bus per ConnectivityNode and a `Switch` per switch; `"bus_branch"`: nodes merged through closed switches | `"node_breaker"` |
+| `switch_admittance` | Admittance of a closed switch, per unit on the system base | TOPS's own, `1e5` |
 | `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
 | `plls` | Add a PLL to every bus; a dict overrides its `T_filter` | `False` |
 | `controllers` | Export governors, AVRs and PSSs | `True` |
@@ -173,7 +175,8 @@ defaults = {"H": 5.0, "IEEET1": {"T_r": 0.02}}
 
 | TOPS table | From the graph |
 |---|---|
-| `buses` | ConnectivityNodes merged through the switches that conduct |
+| `buses` | ConnectivityNodes, or with `topology="bus_branch"` merged through the switches that conduct |
+| `switches` | Every switch with two terminals, and each line with no impedance, as a `Switch`, `closed` or not |
 | `lines` | `ACLineSegment`, in ohm and siemens over the whole line |
 | `transformers` | Two-winding `PowerTransformer`, tap position included |
 | `loads` | `ConformLoad`, `NonConformLoad`, `EnergyConsumer` |
@@ -183,7 +186,8 @@ defaults = {"H": 5.0, "IEEET1": {"T_r": 0.02}}
 | `pll` | One `PLL1` per bus, with `plls=True` |
 
 Equipment with a disconnected terminal is left out, so a model built after a
-switch operation follows it.
+switch operation follows it. A switch is the exception: it stays, with `closed`
+false.
 
 Anything the exporter cannot represent is an error, and one error names every
 offender:
@@ -197,50 +201,49 @@ offender:
 Not yet exported: three-winding transformers, HVDC, static var compensators
 and equivalent injections.
 
-## Switches as branches
+## Topology and switches
 
-By default the nodes a closed switch joins become one bus, so a breaker is not in
-the model. With `switches_as_branches=True` every ConnectivityNode is a bus and
-every switch a near-zero-impedance line, named after the switch, with its mRID in
-`sim.ids["lines"]`. A breaker, a bus coupler included, is exactly one line, so
+By default (`topology="node_breaker"`) every ConnectivityNode is a bus and every
+switch a row of TOPS's `Switch` table, named after the switch, with its mRID in
+`sim.ids["switches"]`. `closed` says whether it conducts: it is false when the
+graph has the switch open or one of its terminals disconnected. A line with no
+impedance, which TOPS cannot take as a branch, is a `Switch` row too, with the
+line's mRID. A breaker, a bus coupler included, is exactly one row, so
 `ps.apply_event` can open or close it live.
 
 ```python
-sim = get_exporter("tops", repo, switches_as_branches=True).build()
+sim = get_exporter("tops", repo).build()
 
-assert len(sim.model["buses"]) - 1 == 88
-assert len(sim.model["lines"]) - 1 == 122  # the 67 lines and 55 switches
-print(len(sim.ids["open_switches"]), "switches are open in the graph")
-assert len(sim.ids["open_switches"]) == 26
+switches = sim.model["switches"]["Switch"]
+assert len(sim.model["buses"]) - 1 == 89
+assert len(switches) - 1 == 56  # the 55 switches and a line with no impedance
+open_switches = [row[0] for row in switches[1:] if not row[3]]
+print(len(open_switches), "switches are open in the graph")
+assert len(open_switches) == 26
 ```
 
 <!-- skip -->
 ```python
-breaker = "ARENDAL 300T1  AB_S"  # a name from sim.ids["lines"]
-ps.apply_event("lines", "Line", breaker, "disconnect")
+breaker = "ARENDAL 300T1  AB_S"  # a name from sim.ids["switches"]
+ps.apply_event("switches", "Switch", breaker, "open")
 ```
 
-TOPS cannot start a line out of service, so a switch that is open in the graph
-needs one of two treatments, chosen with `open_switches`:
+A closed switch is a series admittance, `1e5` per unit unless `switch_admittance`
+says otherwise; an open one is not in the network at all.
 
-- `"impedance"` (default) gives it `open_impedance`, so the power flow sees it
-  open. The switch cannot be closed live afterwards: `connect` would add back
-  the admittance of the open branch, which is next to nothing.
-- `"post_init"` exports it closed. Trip the ones listed in
-  `sim.ids["open_switches"]` once the system is initialised, with
-  `disconnect_open_switches`. The power flow before that treats them as closed.
+With `topology="bus_branch"` the nodes that closed switches, and lines with no
+impedance, join become one bus, so no switch is exported.
 
-<!-- skip -->
 ```python
-from lazycim.sim.tops import disconnect_open_switches
+merged = get_exporter("tops", repo, topology="bus_branch").build()
 
-sim = get_exporter(
-    "tops", repo, switches_as_branches=True, open_switches="post_init"
-).build()
-ps = dps.PowerSystemModel(model=sim.model)
-ps.init_dyn_sim()
-disconnect_open_switches(ps, sim)
+assert len(merged.model["buses"]) - 1 == 44
+assert "switches" not in merged.model
 ```
+
+The bays between open breakers are in a node-breaker model, and TOPS refuses to
+start a model with parts that no path joins to the slack bus. Until the exporter
+leaves such parts out, run a model with open breakers in `"bus_branch"` form.
 
 ## Voltage target
 
@@ -264,7 +267,7 @@ get_exporter("tops", repo, voltage_fallback="sv").build()
 ```python
 sim = get_exporter("tops", repo, plls=True).build()
 
-assert len(sim.model["pll"]["PLL1"]) - 1 == 44
+assert len(sim.model["pll"]["PLL1"]) - 1 == 89  # a bus per node
 ```
 
 ## Controllers
@@ -311,7 +314,7 @@ where `sim.ids["buses"]` only names the node a bus is called after.
 ```python
 from lazycim.sim.topology import breakers_isolating, out_of_service_branches
 
-sim = get_exporter("tops", repo).build()
+sim = get_exporter("tops", repo, topology="bus_branch").build()
 
 assert len(out_of_service_branches(repo)) == 26
 line = sim.ids["lines"]["300KRISTIAN-FEDA"]

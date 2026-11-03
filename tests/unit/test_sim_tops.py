@@ -6,7 +6,7 @@ from rdflib import Literal, URIRef
 from lazycim import CachePolicy, L
 from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim import RowChange, SimExportError, get_exporter
-from lazycim.sim.tops import TopsExporter, disconnect_open_switches
+from lazycim.sim.tops import TopsExporter
 
 from ..fixtures.sim_grid import CIM, ID, NAME, RDF_TYPE, tiny_grid
 
@@ -59,12 +59,15 @@ def test_the_scalars_can_be_set():
     )
 
 
-def test_buses_are_the_nodes_merged_through_closed_switches(sim):
+def test_buses_are_the_nodes_merged_through_closed_switches_in_bus_branch():
+    sim = get_exporter("tops", tiny_grid(), topology="bus_branch").build()
+
     assert sim.model["buses"] == [["name", "V_n"], ["A1", 400], ["B", 400], ["C", 132]]
     assert sim.ids["buses"] == {"A1": "CN-A1", "B": "CN-B", "C": "CN-C"}
 
 
-def test_every_node_maps_to_the_bus_it_was_merged_into(sim):
+def test_every_node_maps_to_the_bus_it_was_merged_into():
+    sim = get_exporter("tops", tiny_grid(), topology="bus_branch").build()
     # A1 and A2 are joined by the closed breaker B1; ids["buses"] only names A1.
     assert sim.ids["node_to_bus"] == {
         "CN-A1": "A1",
@@ -77,7 +80,7 @@ def test_every_node_maps_to_the_bus_it_was_merged_into(sim):
 def test_a_line_is_in_ohm_between_the_buses_of_its_terminals(sim):
     assert sim.model["lines"] == [
         ["name", "from_bus", "to_bus", "unit", "R", "X", "B"],
-        ["L1", "A1", "B", "Ohm", 1.6, 16.0, 0.0001],
+        ["L1", "A2", "B", "Ohm", 1.6, 16.0, 0.0001],
     ]
     assert sim.ids["lines"] == {"L1": "L1"}
 
@@ -273,8 +276,10 @@ def test_a_line_must_have_two_terminals():
     assert error.value.problems == [("L1", "has 1 terminals, expected 2")]
 
 
-def test_a_line_with_no_impedance_is_absorbed_into_its_bus():
-    sim = get_exporter("tops", tiny_grid(line_z=(0.0, 0.0))).build()
+def test_a_line_with_no_impedance_is_absorbed_into_its_bus_in_bus_branch():
+    sim = get_exporter(
+        "tops", tiny_grid(line_z=(0.0, 0.0)), topology="bus_branch"
+    ).build()
 
     assert [row[0] for row in sim.model["buses"][1:]] == ["A1", "C"]
     assert sim.model["lines"] == [["name", "from_bus", "to_bus", "unit", "R", "X", "B"]]
@@ -285,31 +290,29 @@ def test_a_line_with_impedance_cannot_join_a_bus_to_itself():
     repo = tiny_grid(line_ends=("CN-A1", "CN-A2"))
 
     with pytest.raises(SimExportError) as error:
-        get_exporter("tops", repo).build()
+        get_exporter("tops", repo, topology="bus_branch").build()
 
     assert error.value.problems == [("L1", "joins a bus to itself")]
 
 
 # ----------------------------------------------------------------------
-# switches_as_branches
+# topology and switches
 # ----------------------------------------------------------------------
 
-
-def _branches(**options):
-    return get_exporter(
-        "tops",
-        tiny_grid(**options.pop("grid", {})),
-        switches_as_branches=True,
-        **options,
-    ).build()
+SWITCH_HEADER = ["name", "from_bus", "to_bus", "closed"]
 
 
-def _x(sim, name):
-    return {row[0]: row[5] for row in sim.model["lines"][1:]}[name]
+def _topology(**options):
+    return get_exporter("tops", tiny_grid(**options.pop("grid", {})), **options).build()
 
 
-def test_with_switches_as_branches_every_node_is_a_bus():
-    sim = _branches()
+def _switches(sim):
+    """The rows of the ``Switch`` table as ``{column: value}`` dicts, by name."""
+    return sorted(_rows(sim.model["switches"]["Switch"]), key=lambda r: r["name"])
+
+
+def test_by_default_every_node_is_a_bus():
+    sim = _topology()
 
     assert sim.ids["buses"] == {
         "A1": "CN-A1",
@@ -320,77 +323,144 @@ def test_with_switches_as_branches_every_node_is_a_bus():
     assert sim.ids["node_to_bus"] == {f"CN-{n}": n for n in ("A1", "A2", "B", "C")}
 
 
-def test_a_closed_switch_is_a_near_zero_impedance_line_with_its_mrid_in_ids():
-    sim = _branches()
+def test_bus_branch_merges_the_nodes_a_closed_switch_joins():
+    sim = _topology(topology="bus_branch")
 
-    lines = {row[0]: row for row in sim.model["lines"][1:]}
-    assert lines["B1"] == ["B1", "A1", "A2", "pu", 0.0, 1e-4, 0.0]
-    assert sim.ids["lines"]["B1"] == "B1"
-    assert sim.ids["lines"]["L1"] == "L1"
+    assert sim.ids["buses"] == {"A1": "CN-A1", "B": "CN-B", "C": "CN-C"}
+    assert sim.ids["node_to_bus"]["CN-A2"] == "A1"
 
 
-def test_the_switch_impedance_is_an_option():
-    sim = _branches(switch_impedance=5e-3)
+def test_bus_branch_exports_no_switch_at_all():
+    sim = _topology(topology="bus_branch")
 
-    assert _x(sim, "B1") == 5e-3
-
-
-def test_an_open_switch_gets_a_huge_impedance_by_default():
-    sim = _branches(grid={"breaker_open": True})
-
-    lines = {row[0]: row for row in sim.model["lines"][1:]}
-    assert lines["B1"][5] == 1e6
-    assert sim.ids["open_switches"] == {"B1": "B1"}
+    assert "switches" not in sim.model
+    assert sim.ids["switches"] == {}
 
 
-def test_the_open_impedance_is_an_option():
-    sim = _branches(grid={"breaker_open": True}, open_impedance=1e3)
-
-    assert _x(sim, "B1") == 1e3
-
-
-def test_post_init_keeps_an_open_switch_at_the_closed_impedance():
-    sim = _branches(grid={"breaker_open": True}, open_switches="post_init")
-
-    lines = {row[0]: row for row in sim.model["lines"][1:]}
-    assert lines["B1"][5] == 1e-4
-    assert sim.ids["open_switches"] == {"B1": "B1"}
+def test_an_unknown_topology_is_an_error():
+    with pytest.raises(
+        ValueError,
+        match=r"^topology must be one of \('node_breaker', 'bus_branch'\), not 'bus'$",
+    ):
+        _topology(topology="bus")
 
 
-def test_a_closed_switch_is_not_listed_as_open():
-    assert _branches().ids["open_switches"] == {}
+def test_a_closed_switch_is_a_switch_row_with_its_mrid_in_ids():
+    sim = _topology()
 
-
-def test_an_unknown_open_switches_mode_is_an_error():
-    with pytest.raises(ValueError, match="open_switches"):
-        _branches(open_switches="later")
-
-
-def test_disconnect_open_switches_trips_each_of_them_on_the_simulator():
-    sim = _branches(grid={"breaker_open": True}, open_switches="post_init")
-    calls = []
-
-    class Line:
-        def event(self, ps, name, event):
-            calls.append((ps, name, event))
-
-    ps = type("PS", (), {"lines": {"Line": Line()}})()
-    disconnect_open_switches(ps, sim)
-
-    assert calls == [(ps, "B1", "disconnect")]
-
-
-def test_without_the_option_switches_stay_merged_and_are_not_lines(sim):
+    assert sim.model["switches"] == {
+        "Switch": [SWITCH_HEADER, ["B1", "A1", "A2", True]]
+    }
+    assert sim.ids["switches"] == {"B1": "B1"}
     assert "B1" not in sim.ids["lines"]
-    assert "open_switches" not in sim.ids
+
+
+def test_an_open_switch_is_a_switch_that_is_not_closed():
+    sim = _topology(grid={"breaker_open": True})
+
+    assert _switches(sim) == [
+        {"name": "B1", "from_bus": "A1", "to_bus": "A2", "closed": False}
+    ]
+
+
+def test_a_switch_with_a_disconnected_terminal_is_not_closed():
+    repo = tiny_grid()
+    write(repo, "http://grid/T-B1-2", "ACDCTerminal.connected", False)
+
+    sim = get_exporter("tops", repo).build()
+
+    assert [row["closed"] for row in _switches(sim)] == [False]
+
+
+def test_a_switch_with_one_terminal_is_not_exported():
+    repo = tiny_grid()
+    repo.delete(repo.from_mRID("T-B1-2"))
+    repo.commit()
+
+    sim = get_exporter("tops", repo).build()
+
+    assert "switches" not in sim.model
+    assert sim.ids["switches"] == {}
+
+
+def test_a_switch_admittance_is_an_option_that_adds_a_column():
+    sim = _topology(switch_admittance=1e4)
+
+    assert sim.model["switches"]["Switch"] == [
+        [*SWITCH_HEADER, "y"],
+        ["B1", "A1", "A2", True, 1e4],
+    ]
+
+
+@pytest.mark.parametrize("value", [0, -1.0])
+def test_a_switch_admittance_must_be_positive(value):
+    with pytest.raises(ValueError, match=r"^switch_admittance must be positive$"):
+        _topology(switch_admittance=value)
+
+
+def test_a_line_with_no_impedance_is_a_switch_that_points_at_the_line():
+    sim = _topology(grid={"line_z": (0.0, 0.0)})
+
+    assert sim.model["lines"] == [["name", "from_bus", "to_bus", "unit", "R", "X", "B"]]
+    assert _switches(sim) == [
+        {"name": "B1", "from_bus": "A1", "to_bus": "A2", "closed": True},
+        {"name": "L1", "from_bus": "A2", "to_bus": "B", "closed": True},
+    ]
+    assert sim.ids["switches"] == {"B1": "B1", "L1": "L1"}
+    assert sim.ids["lines"] == {}
+
+
+def test_a_line_with_no_impedance_and_a_disconnected_terminal_is_not_closed():
+    sim = _topology(grid={"line_z": (0.0, 0.0), "line_connected": False})
+
+    assert [(r["name"], r["closed"]) for r in _switches(sim)] == [
+        ("B1", True),
+        ("L1", False),
+    ]
+
+
+def test_a_line_with_no_impedance_must_have_two_terminals():
+    repo = tiny_grid(line_z=(0.0, 0.0))
+    repo.delete(repo.from_mRID("T-L1-2"))
+    repo.commit()
+
+    with pytest.raises(SimExportError) as error:
+        get_exporter("tops", repo).build()
+
+    assert error.value.problems == [("L1", "has 1 terminals, expected 2")]
 
 
 def test_a_switch_named_like_a_line_gets_a_suffix():
-    sim = get_exporter(
-        "tops", tiny_grid(line_name="B1"), switches_as_branches=True
-    ).build()
+    sim = _topology(grid={"line_name": "B1"})
 
-    assert sim.ids["lines"] == {"B1": "L1", "B1 [B1]": "B1"}
+    assert sim.ids["lines"] == {"B1": "L1"}
+    assert sim.ids["switches"] == {"B1 [B1]": "B1"}
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "instead"),
+    [
+        (
+            "switches_as_branches",
+            True,
+            'switches are Switch rows by default; topology="bus_branch" merges them',
+        ),
+        ("open_switches", "post_init", "an open switch is a Switch with closed=False"),
+        ("open_impedance", 1e3, "an open switch is a Switch with closed=False"),
+        (
+            "switch_impedance",
+            1e-3,
+            "a closed switch has the admittance switch_admittance",
+        ),
+    ],
+)
+def test_a_removed_option_is_an_error_that_says_what_replaced_it(
+    option, value, instead
+):
+    with pytest.raises(ValueError) as error:
+        _topology(**{option: value})
+
+    assert str(error.value) == f"{option} was removed: {instead}"
 
 
 # ----------------------------------------------------------------------
@@ -463,11 +533,17 @@ def test_plls_adds_one_pll_per_bus_named_after_it():
         "PLL1": [
             ["name", "T_filter", "bus"],
             ["A1", 0.1, "A1"],
+            ["A2", 0.1, "A2"],
             ["B", 0.1, "B"],
             ["C", 0.1, "C"],
         ]
     }
-    assert sim.ids["plls"] == {"A1": "CN-A1", "B": "CN-B", "C": "CN-C"}
+    assert sim.ids["plls"] == {
+        "A1": "CN-A1",
+        "A2": "CN-A2",
+        "B": "CN-B",
+        "C": "CN-C",
+    }
 
 
 def test_there_are_no_plls_by_default(sim):
@@ -486,12 +562,10 @@ def test_an_unknown_pll_parameter_is_an_error():
         get_exporter("tops", tiny_grid(), plls={"K_p": 1}).build()
 
 
-def test_plls_follow_the_buses_of_switches_as_branches():
-    sim = get_exporter(
-        "tops", tiny_grid(), plls=True, switches_as_branches=True
-    ).build()
+def test_plls_follow_the_buses_of_a_bus_branch_model():
+    sim = get_exporter("tops", tiny_grid(), plls=True, topology="bus_branch").build()
 
-    assert [row[0] for row in sim.model["pll"]["PLL1"][1:]] == ["A1", "A2", "B", "C"]
+    assert [row[0] for row in sim.model["pll"]["PLL1"][1:]] == ["A1", "B", "C"]
 
 
 def test_plls_false_adds_none():
@@ -575,6 +649,37 @@ def test_a_terminal_that_opens_takes_its_line_out_and_says_to_start_over(clock):
     assert sim.model["lines"] == [sim.model["lines"][0]]
     assert delta.rebuilt
     assert delta.reason == "rows were added or removed"
+
+
+def test_a_breaker_that_opens_is_a_value_that_changed_and_nothing_to_rebuild(clock):
+    repo = tiny_grid(cache_policy=CachePolicy({L.Breaker: 10}), clock=clock)
+    exporter = get_exporter("tops", repo)
+    sim = exporter.build()
+    write(repo, "http://grid/B1", "Switch.open", True)
+    clock.advance(10)
+
+    delta = exporter.refresh()
+
+    assert delta.changes == [
+        RowChange("switches/Switch", "B1", "B1", "closed", old=True, new=False)
+    ]
+    assert not delta.rebuilt
+    assert sim.model["switches"]["Switch"][1] == ["B1", "A1", "A2", False]
+
+
+def test_a_terminal_of_a_breaker_that_opens_is_a_value_that_changed_too(clock):
+    repo = tiny_grid(cache_policy=CachePolicy({L.Terminal: 10}), clock=clock)
+    exporter = get_exporter("tops", repo)
+    exporter.build()
+    write(repo, "http://grid/T-B1-2", "ACDCTerminal.connected", False)
+    clock.advance(10)
+
+    delta = exporter.refresh()
+
+    assert delta.changes == [
+        RowChange("switches/Switch", "B1", "B1", "closed", old=True, new=False)
+    ]
+    assert not delta.rebuilt
 
 
 def add_load(repo, mrid: str, node: str, p: float, q: float) -> None:

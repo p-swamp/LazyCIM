@@ -72,11 +72,12 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
 
 ## How the TOPS tables are filled
 
-- **Buses.** `connectivity_buses` merges ConnectivityNodes through closed
-  switches and through lines with no impedance, which TOPS cannot take as a
-  branch. A bus is named after its smallest node mRID's name, with a short mRID
-  suffix when two buses share a name. Its `V_n` is the nominal voltage of the
-  node's container.
+- **Buses.** With `topology="node_breaker"` (the default) every ConnectivityNode
+  is a bus. With `"bus_branch"`, `connectivity_buses` merges ConnectivityNodes
+  through closed switches and through lines with no impedance, which TOPS cannot
+  take as a branch. A bus is named after its smallest node mRID's name, with a
+  short mRID suffix when two buses share a name. Its `V_n` is the nominal
+  voltage of the node's container.
 - **Lines.** Unit `Ohm`: `r` and `x` in ohm, `bch` in siemens, over the whole
   line. CIM `length` is not used; Nordic44 carries 0.
 - **Transformers.** `R` and `X` are per unit on the first winding's `ratedU`
@@ -90,16 +91,17 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   `RegulatingControl.targetValue` over the bus voltage. The dynamics are the
   `SynchronousMachineTimeConstantReactance` of the machine over the `defaults`.
 - **Slack.** The bus of the in-service machine with the largest `ratedS`.
-- **Switches as branches.** With `switches_as_branches`, `connectivity_buses`
-  does not merge switches, so a bus is a node. Each switch with two terminals is
-  a `Line` in unit `pu` with `R = 0`, `B = 0` and `X = switch_impedance`. TOPS
-  has no initial state for a line, and the power flow builds its admittance
-  matrix from every row, so an open switch cannot simply be left disconnected:
-  by default it gets `X = open_impedance`, and with `open_switches="post_init"`
-  it is exported closed and tripped by `disconnect_open_switches` once
-  `init_dyn_sim` has built the reduced matrix, which is what `ps.apply_event` edits.
-  A switch with a disconnected terminal counts as open. A switch whose name is a
-  line's gets a short mRID suffix.
+- **Switches.** In a node-breaker model each switch with two terminals is a row
+  of the `Switch` table: `name`, `from_bus`, `to_bus` and `closed`, which is false
+  when the graph has it open or one of its terminals disconnected. A line with no
+  impedance is one too, under the line's name and mRID, closed while both its
+  terminals are connected. TOPS reads a `y` column as the admittance of a closed
+  switch and otherwise uses its own, `1e5` per unit on the system base; the
+  exporter writes the column only when `switch_admittance` is given. A table
+  holding only its header is ignored by TOPS, so with no switch there is no
+  `switches` entry. Names are unique across lines and switches: a switch whose
+  name a line or an earlier switch took gets a short mRID suffix. A bus-branch
+  model has no switch.
 - **Voltage target.** `voltage_fallback="sv"` reads the `SvVoltage` of the
   terminal's TopologicalNode, in kV. A node with `v = 0` is dead and counts as
   having no state, as does a terminal with no TopologicalNode, which reads back
@@ -167,9 +169,11 @@ added, and `rebuilt` is set.
 The Nordic44 model with `create_dynamic=True` runs in TOPS: the initial state is
 an equilibrium, an undisturbed simulation stays there, and a line trip is
 survived (`tests/integration/test_sim_tops.py`). So it is with
-`switches_as_branches` (88 buses, 122 lines, a breaker tripped live), with
 `plls`, and with a governor, an exciter and a stabilizer on each of the 80
-machines. Voltages of the power flow
+machines, all as a bus-branch model. The node-breaker model (89 buses, 67 lines
+and 56 switches, 26 of them open) exports, but TOPS does not start it: the bays
+between open breakers have no path to the slack bus, and its load flow refuses
+them. Voltages of the power flow
 match the state variables of the model exactly on the buses with a machine and
 within 3% on the others. Ignoring the tap changers makes that 4.3%, and
 reversing them 6%, so the tap handling is right and what is left comes from the
