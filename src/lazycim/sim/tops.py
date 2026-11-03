@@ -15,10 +15,15 @@ slack_bus : str | None
     machine with the largest rated power.
 load_model : str
     The TOPS model of every load, constant impedance ``"Z"`` by default.
-defaults : dict[str, float] | Callable[[str], dict[str, float]] | None
-    Dynamic parameters for machines the graph has none for, by TOPS column
-    (``H``, ``X_d``, ...), or a function of the machine's name returning them.
-    What the graph holds wins.
+defaults : str | dict | Callable[[str], dict] | list | None
+    Parameters for what the graph has none for. A dict is by TOPS column (``H``,
+    ``X_d``, ...) with a dict per controller model under its name
+    (``{"IEEET1": {"T_r": 0.02}}``); a function of the machine's name returns
+    one; a name, ``"kundur"`` or ``"ieee39"``, is the typical machine and
+    controllers of that TOPS model. A list layers them, the later over the
+    earlier. What the graph holds wins. A ``T_r`` of 0.02 s, the value of TOPS's
+    own K2A test, is the lowest layer of all, since the CIM exciter has no
+    attribute for it.
 topology : str
     ``"node_breaker"`` (default) keeps every ConnectivityNode as a bus and
     every switch as a row of the ``Switch`` table, ``closed`` or not, named after
@@ -58,6 +63,7 @@ from collections import defaultdict
 from typing import Any
 
 from lazycim import F, L
+from lazycim._typical_dynamics import IEEET1_T_R, PRESETS, Preset
 from lazycim.sim.base import (
     Exporter,
     SimDelta,
@@ -136,6 +142,20 @@ _PLL_DEFAULTS = {"T_filter": 0.1}
 
 _missing = missing
 
+#: What every export starts from, under the layers the caller gives.
+_BUILT_IN_DEFAULTS = {"IEEET1": {"T_r": IEEET1_T_R}}
+
+
+def _merged(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """``over`` on ``base``; the parameters of a controller model merge by column."""
+    merged = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = {**merged[key], **value}
+        else:
+            merged[key] = value
+    return merged
+
 
 #: The columns that name a bus. A value that moves in one of them rewires the model.
 _BUS_COLUMNS = {"bus", "from_bus", "to_bus"}
@@ -168,6 +188,8 @@ class TopsExporter(Exporter):
         if topology not in _TOPOLOGIES:
             raise ValueError(f"topology must be one of {_TOPOLOGIES}, not {topology!r}")
         self.node_breaker = topology == "node_breaker"
+        self.layers = self._defaults_layers()
+        self.rated_s: dict[str, float] = {}
         self.switch_admittance = self._switch_admittance()
         if self.options.get("voltage_fallback") not in _VOLTAGE_FALLBACKS:
             raise ValueError(
@@ -291,6 +313,39 @@ class TopsExporter(Exporter):
             return None
 
         return [self.at[t][0] for t in terminals]
+
+    def _defaults_layers(self) -> list[Preset | dict | Any]:
+        """The ``defaults`` option as a list of layers: presets, dicts, functions."""
+        value = self.options.get("defaults")
+        layers = []
+        for layer in value if isinstance(value, list | tuple) else [value]:
+            if isinstance(layer, str):
+                if layer not in PRESETS:
+                    raise ValueError(
+                        f"defaults names no preset {layer!r}, which are {tuple(PRESETS)}"
+                    )
+                layers.append(PRESETS[layer])
+            elif layer is None or isinstance(layer, dict) or callable(layer):
+                layers.append(layer or {})
+            else:
+                raise ValueError(
+                    "defaults must be a preset name, a dict, a function or a list of them"
+                )
+        return layers
+
+    def _defaults(self, name: str, rated_s: float) -> dict[str, Any]:
+        """What the layers give a machine, or a controller named after it.
+
+        The machine's columns and, by TOPS model, the controllers'.
+        """
+        merged = _BUILT_IN_DEFAULTS
+        for layer in self.layers:
+            if isinstance(layer, Preset):
+                values = {**layer.machine(rated_s), **layer.controllers}
+            else:
+                values = layer(name) if callable(layer) else layer
+            merged = _merged(merged, values)
+        return merged
 
     def _switch_admittance(self) -> complex:
         """The admittance of a closed switch, from the option."""
@@ -562,7 +617,6 @@ class TopsExporter(Exporter):
             .to_dataframe(machine=F.SynchronousMachine.mRID, **columns)
             .itertuples()
         }
-        defaults = self.options.get("defaults") or {}
         fallback = self.options.get("voltage_fallback")
         solved = self._solved_voltages() if fallback == "sv" else {}
         largest: tuple[float, str | None] = (0.0, None)
@@ -587,7 +641,8 @@ class TopsExporter(Exporter):
             if _missing(target):
                 self.fail(row.mRID, "has no voltage target to regulate to")
                 continue
-            parameters = dict(defaults(name) if callable(defaults) else defaults)
+            self.rated_s[name] = row.s
+            parameters = dict(self._defaults(name, row.s))
             found = dynamics.get(row.mRID, {})
             parameters.update(
                 {
@@ -684,7 +739,6 @@ class TopsExporter(Exporter):
 
     def controllers(self) -> None:
         """Governors, exciters and stabilizers, each a row of its TOPS model."""
-        defaults = self.options.get("defaults") or {}
         machine = {mrid: name for name, mrid in self.ids["generators"].items()}
         for found in read_controllers(self.tables):
             name = machine.get(found.machine)
@@ -699,9 +753,7 @@ class TopsExporter(Exporter):
                 self.fail(found.mrid, reason)
                 continue
 
-            given = (defaults(name) if callable(defaults) else defaults).get(
-                spec.model, {}
-            )
+            given = self._defaults(name, self.rated_s[name]).get(spec.model, {})
             values = {}
             for column, source in spec.columns.items():
                 value = (

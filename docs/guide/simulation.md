@@ -145,7 +145,7 @@ Pass them to `get_exporter`, after the repository.
 | `f` | The nominal frequency, Hz | `50` |
 | `slack_bus` | The bus name to take the angle reference at | the bus of the largest machine in service |
 | `load_model` | The TOPS model of every load | `"Z"` |
-| `defaults` | Dynamic parameters the graph has none for | none |
+| `defaults` | Parameters the graph has none for: a dict, a function of the machine's name, a preset name (`"kundur"`, `"ieee39"`), or a list of them | none |
 | `topology` | `"node_breaker"`: a bus per ConnectivityNode and a `Switch` per switch; `"bus_branch"`: nodes merged through closed switches | `"node_breaker"` |
 | `switch_admittance` | Admittance of a closed switch, per unit on the system base: a positive number is a reactive admittance of that size, a complex number is taken as it is | `-1e4j`, a reactance of `1e-4` |
 | `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
@@ -167,6 +167,25 @@ machine's:
 ```python
 defaults = {"H": 5.0, "IEEET1": {"T_r": 0.02}}
 ```
+
+A graph with no dynamics at all can take the typical ones of a model TOPS ships.
+`"kundur"` is the machine of Kundur's two-area system and `"ieee39"` the ten of
+the New England system, each machine taking the set whose rated power is nearest;
+each preset also holds the `TGOV1`, `SEXS` and `STAB1` parameters of its model, for
+a controller that lacks one. A list layers them, the later over the earlier:
+
+```python
+bare = load_nordic44()  # no machine dynamics in the graph
+
+sim = get_exporter("tops", bare, defaults="ieee39").build()
+assert len(sim.model["generators"]["GEN"]) - 1 == 80
+
+tuned = get_exporter("tops", bare, defaults=["ieee39", {"D": 1.0}]).build()
+assert {row[7] for row in tuned.model["generators"]["GEN"][1:]} == {1.0}
+```
+
+The numbers are copied from TOPS 0.6's `k2a` and `ieee39_all_ctrl`, and a test
+compares them with the models TOPS installs.
 
 ## What is exported
 
@@ -300,8 +319,9 @@ what TOPS cannot represent is an error that says why:
 - a `PssIEEE1A` with an input filter (`a1`, `a2`), a transducer (`t6`), unequal
   limits, or an input other than the speed.
 
-`IEEET1` also needs `T_r`, which the CIM class has no attribute for, so give it
-in `defaults`. `controllers=False` leaves them all out.
+`IEEET1` also needs `T_r`, which the CIM class has no attribute for. It is 0.02 s,
+the value of TOPS's own K2A test, unless `defaults` says otherwise.
+`controllers=False` leaves them all out.
 
 ## Topology helpers
 
