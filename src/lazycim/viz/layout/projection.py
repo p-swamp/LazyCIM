@@ -85,7 +85,7 @@ def transformer(source: str, target: str) -> Callable[[float, float], Point]:
         raise ValueError(
             f"pyproj cannot convert {source} to {target}: {error}"
         ) from None
-    return lambda x, y: tuple(convert(x, y))  # type: ignore[return-value]
+    return lambda x, y: tuple(convert(x, y))
 
 
 def _isometric(lat: float) -> float:
