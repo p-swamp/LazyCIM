@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: If you use LazyCIM in your work, please cite it using these metadata.
+type: software
+title: LazyCIM
+abstract: >-
+  LazyCIM is a Python library for querying, navigating and editing CIM/CGMES
+  power system models as native Python objects, on top of RDF knowledge graphs.
+  It is developed at SINTEF Energy Research within the p-SWAMP project.
+authors:
+  - family-names: Pauchet
+    given-names: Louis
+    email: louis.pauchet@sintef.no
+    orcid: https://orcid.org/0009-0007-6319-0760
+    affiliation: SINTEF Energy Research
+  - family-names: Haugdal
+    given-names: Hallvar
+    email: hallvar.haugdal@sintef.no
+    orcid: https://orcid.org/0000-0001-7551-6579
+    affiliation: SINTEF Energy Research
+  - name: p-SWAMP Contributors
+repository-code: https://github.com/p-swamp/LazyCIM
+repository-artifact: https://pypi.org/project/LazyCIM/
+url: https://p-swamp.github.io/LazyCIM/
+license: Apache-2.0
+version: 0.2.2
+keywords:
+  - CIM
+  - CGMES
+  - power systems
+  - knowledge graph
+  - RDF
+  - SPARQL

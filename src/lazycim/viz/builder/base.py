@@ -746,7 +746,7 @@ class SceneBuilder(OverlayLayer, LegendLayer):
 
     def _callout_link(self, box: Text, callout: Callout) -> None:
         """A dotted line from the edge of a callout box to the element it points at."""
-        target = self._element_point(callout.to)
+        target = None if callout.to is None else self._element_point(callout.to)
         if target is None:
             return
         x0, y0, x1, y1 = box.bbox()

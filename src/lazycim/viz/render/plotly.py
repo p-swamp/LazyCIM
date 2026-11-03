@@ -392,8 +392,14 @@ def _symbols(traces: _Traces, scene: Scene, annotations: list[dict[str, Any]]) -
                         )
                         for i in range(_RING_POINTS)
                     ]
-                key = (ref.z, face(ref, shape.filled), ref.color, ref.width, ref.alpha)
-                xs, ys = fills[key]
+                fill_key = (
+                    ref.z,
+                    face(ref, shape.filled),
+                    ref.color,
+                    ref.width,
+                    ref.alpha,
+                )
+                xs, ys = fills[fill_key]
                 xs += [p[0] for p in [*outline, outline[0]]] + [None]
                 ys += [p[1] for p in [*outline, outline[0]]] + [None]
             elif isinstance(shape, Glyph):

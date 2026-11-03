@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest something LazyCIM should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task you cannot do, or do awkwardly, today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to see?
+      description: Code showing how you would like to use it is the clearest way to say it.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do instead?

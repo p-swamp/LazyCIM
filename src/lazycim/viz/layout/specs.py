@@ -268,7 +268,7 @@ def resolve_layout(layout: Any) -> LayoutSpec:
             "the path of a layout file."
         )
     if isinstance(layout, str | PathLike):
-        return _Given(Layout.load(layout))
+        return _Given(Layout.load(Path(layout)))
     if callable(getattr(layout, "place", None)):
         return layout
     raise TypeError(

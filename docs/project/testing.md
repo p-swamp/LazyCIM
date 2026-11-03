@@ -264,14 +264,67 @@ uv run ruff format --check .
 Ruff is pinned, so CI and local runs cannot disagree about what a lint error
 is.
 
+### Types
+
+```bash
+uv sync --extra typecheck
+uv run mypy
+```
+
+mypy is pinned for the same reason. It checks `src/lazycim` with the pydantic
+plugin. Modules that do not type-check yet are listed in the baseline override
+in `pyproject.toml` (`ignore_errors = true`); every other module, and any new
+one, is checked in full. To pay the debt down, delete a module from that list,
+run `mypy` and fix what it reports.
+
 ## CI
 
-`.github/workflows/ci.yml` runs lint, unit on Python 3.12/3.13/3.14,
+`.github/workflows/ci.yml` runs lint, the type check, the unit tests,
 integration (with an Oxigraph server started as a container), the docs
-examples, then the combined coverage gate. It also builds the docs, audits the
-workflows with zizmor, and on `main` opens the release pull request and
-publishes: a development build to TestPyPI on every push, a release to PyPI
-when release-please tags one.
+examples, then the combined coverage gate. It also builds the wheel and
+installs it into a clean environment on Linux, Windows and macOS, builds the
+docs, audits the workflows with zizmor, and on `main` opens the release pull
+request and publishes: a development build to TestPyPI on every push, a release
+to PyPI when release-please tags one.
+
+The unit tests run on every Python version listed in
+`.github/python-versions.json` on Linux, and on the oldest and newest
+supported version on Windows and macOS; everything else is Linux-only. The
+coverage gate counts the Linux runs only.
+
+### Python versions
+
+`.github/python-versions.json` is the one place that says which Python versions
+are tested. A version is `supported` (required in CI, in the package
+classifiers, and at or above `requires-python`) or `experimental` (run in CI,
+allowed to fail, not advertised).
+
+`.github/workflows/python-versions.yml` follows Python's release cycle every
+Monday, using [endoflife.date](https://endoflife.date/python) and
+`scripts/update_python_versions.py`. A new Python is added as experimental
+about when its first beta ships, promoted to supported a month after its
+release, and dropped once it is past end of life. When something changes the
+script rewrites `requires-python`, the classifiers, the ruff and mypy
+targets, `.python-version` and the Python floor named in these docs, and the workflow
+opens a pull request. Merging it is the decision to change what is supported:
+dropping a version is titled as a breaking change. The other workflows take
+their Python from `.python-version`, so they follow along.
+
+Run `uv run python scripts/update_python_versions.py update` to see what it
+would change.
+
+### Security checks
+
+CodeQL scans the Python code and the workflows, the dependency review fails a
+pull request that adds a dependency with a known vulnerability, and an audit
+runs `pip-audit` on the dependencies a user would install, weekly and when
+`pyproject.toml` changes. There is no lock file, on purpose: CI resolves fresh
+dependencies, so it tests what a user gets. The OpenSSF Scorecard is published
+weekly. All actions are pinned by commit.
+
+CodeQL, the dependency review and the Scorecard need a public repository (or
+GitHub Advanced Security), so their jobs are skipped while the repository is
+private or internal and start on their own once it is public.
 
 The unit job passes `-m "not integration"`, which replaces the default marker
 expression rather than adding to it, so it collects the docs-marked tests as

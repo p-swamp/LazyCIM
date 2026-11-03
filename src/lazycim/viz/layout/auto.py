@@ -654,7 +654,7 @@ def _radial(component: nx.Graph, root: str) -> dict[str, Point]:
             queue.append(neighbour)
 
     leaves: dict[str, int] = {}
-    for node in sorted(depth, key=depth.get, reverse=True):
+    for node in sorted(depth, key=lambda n: depth[n], reverse=True):
         leaves[node] = max(1, sum(leaves[c] for c in children[node]))
 
     positions: dict[str, Point] = {root: (0.0, 0.0)}

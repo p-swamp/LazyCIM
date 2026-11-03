@@ -64,7 +64,7 @@ def level_name(level: Any) -> str:
     if isinstance(level, str) and level in LEVEL_CLASSES:
         return level
     by_class = {cls: name for name, cls in LEVEL_CLASSES.items()}
-    name = by_class.get(getattr(level, "class_name", None))
+    name = by_class.get(getattr(level, "class_name", None) or "")
     if name is not None:
         return name
     choices = ", ".join(f"{name!r} (L.{cls})" for name, cls in LEVEL_CLASSES.items())
@@ -397,7 +397,7 @@ class GridGraph:
         """
         import networkx as nx
 
-        graph = nx.MultiGraph()
+        graph: nx.MultiGraph[Any] = nx.MultiGraph()
         for node in self.nodes.values():
             graph.add_node(
                 node.id,

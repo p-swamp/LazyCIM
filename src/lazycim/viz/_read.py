@@ -50,7 +50,7 @@ def number(value: Any) -> float | None:
 
 
 def ordered_points(
-    rows: Iterable[Mapping[str, Any]], owner: str
+    rows: Iterable[Mapping[Any, Any]], owner: str
 ) -> dict[str, list[Point]]:
     """The ``(x, y)`` points of each owner, in ``sequence`` order.
 

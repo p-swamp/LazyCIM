@@ -22,6 +22,7 @@ True
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Any
 
 __all__ = [
     "OKABE_ITO",
@@ -159,7 +160,7 @@ class Style:
     grayscale: bool = False
     dpi: int = 300
 
-    def with_(self, **changes: object) -> Style:
+    def with_(self, **changes: Any) -> Style:
         """A copy with some fields changed."""
         return replace(self, **changes)
 
