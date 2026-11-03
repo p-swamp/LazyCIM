@@ -87,7 +87,10 @@ typecheck = [
     "mypy==2.4.0",
     "pandas-stubs",
     "types-requests",
+    "types-networkx",
     "LazyCIM[oxigraph]",
+    "LazyCIM[viz]",
+    "LazyCIM[geo]",
 ]
 
 dev = [
@@ -149,7 +152,7 @@ warn_redundant_casts = true
 
 # Optional dependencies that are not installed, or ship no types.
 [[tool.mypy.overrides]]
-module = ["kgraphpy.*", "kgverifypy.*", "tops.*"]
+module = ["kgraphpy.*", "kgverifypy.*", "tops.*", "plotly.*", "IPython.*"]
 ignore_missing_imports = true
 
 # The baseline: modules that do not type-check yet. Everything else, and any new
