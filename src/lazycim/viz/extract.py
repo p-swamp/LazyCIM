@@ -120,7 +120,7 @@ def _flag(value: Any) -> bool | None:
 
 def _rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
     return [
-        {key: scalar(value) for key, value in row.items()}
+        {str(key): scalar(value) for key, value in row.items()}
         for row in frame.to_dict("records")
     ]
 
@@ -489,7 +489,9 @@ class _NodeTable:
             or incident_kv
         )
         topological_id = node_id if self.level == "bus" else row.get("tn")
-        island = self.islands.get(topological_id)
+        island = (
+            self.islands.get(topological_id) if topological_id is not None else None
+        )
         return GridNode(
             id=node_id,
             name=row.get("name") or node_id,
