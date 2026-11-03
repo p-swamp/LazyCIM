@@ -45,13 +45,15 @@ assert len(ps.buses) == 74
 
 The notebook `examples/Nordic44 TOPS Simulation.ipynb` walks through the whole chain on
 Nordic44: it adds the machine dynamics, exports them as a CIM DY file, builds the TOPS model,
-trips a line and plots the response.
+simulates it live with `LiveTops`, trips a line and reads the result by CIM object, limits included.
 
 `examples/A small grid in TOPS.ipynb` starts from nothing instead: it creates a three-bus grid
-in an empty repository, simulates it, then edits the graph and simulates again.
+in an empty repository, simulates it, then edits the graph while the simulation runs and lets
+it follow.
 
 `examples/Breakers, governors and PLLs in TOPS.ipynb` exports the breakers as `Switch` rows,
-opens one live, then adds a governor to the graph and a PLL to every bus.
+opens one live, writes what the simulation did back to the graph, then adds a governor and a PLL
+to every bus.
 
 ## Keep a model up to date
 
@@ -202,7 +204,7 @@ live.events(
 )
 live.step(10)
 
-(mrid, prop, value, _), = live.cim_changes()
+((mrid, prop, value, _),) = live.cim_changes()
 assert (prop, value) == ("ACDCTerminal.connected", False)
 assert mrid == live.sim.ids["lines"]["300KRISTIAN-FEDA"]
 ```
