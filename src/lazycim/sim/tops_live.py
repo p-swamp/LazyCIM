@@ -15,6 +15,7 @@ this module imports without the ``tops`` extra.
 
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -22,7 +23,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from lazycim import F, L
+from lazycim.sim import topology
+
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from lazycim.repository import CIMRepository
     from lazycim.sim.base import Exporter, RowChange, SimDelta, SimModel
 
@@ -408,6 +414,30 @@ def cim_change(
     return None
 
 
+def permanent_limit(limits: Iterable[tuple[float, float | None]]) -> float | None:
+    """The current limit a terminal can carry for ever, of those it has.
+
+    Parameters
+    ----------
+    limits : Iterable[tuple[float, float | None]]
+        Each limit's value in A and its acceptable duration in s, ``None`` when
+        it has none.
+
+    Returns
+    -------
+    float | None
+        The limit with no acceptable duration, which holds for ever; without
+        one, the limit with the longest. The lowest value among equals, and
+        ``None`` for no limit.
+    """
+
+    def rank(limit: tuple[float, float | None]) -> tuple[float, ...]:
+        amps, duration = limit
+        return (0, amps) if duration is None else (1, -duration, amps)
+
+    return min(limits, key=rank)[0] if (limits := list(limits)) else None
+
+
 #: What a current can be read on, per component of ``SimModel.ids``: the TOPS
 #: category and model.
 _CURRENTS = {
@@ -500,6 +530,7 @@ class LiveTops:
         self._stale: str | None = None
         #: Where things sit in the arrays of :attr:`ps`, built when first read.
         self._index: dict[str, dict[str, int]] | None = None
+        self._limit_cache: dict[tuple[str, int], float] | None = None
         #: What the simulation did to the graph and :meth:`cim_changes` has not
         #: handed over, how many of the scheduled events that covers, and the
         #: commands a real-time simulation has not yet applied (frame, event, change).
@@ -723,6 +754,100 @@ class LiveTops:
             np.concatenate(i_to) if i_to else np.empty(0, complex),
         )
 
+    # -- what the graph knows about a branch -------------------------------
+
+    def limit(self, ref: Any, end: int = 1) -> float | None:
+        """The current a line or transformer end can carry for ever, in A.
+
+        It is the end's :func:`permanent_limit`, read from the graph once for
+        each system the simulation builds.
+
+        Parameters
+        ----------
+        ref : Any
+            The branch as an object, its mRID or its name in the model.
+        end : int
+            1 or 2.
+
+        Returns
+        -------
+        float | None
+            ``None`` when the end has no current limit.
+
+        Raises
+        ------
+        ValueError
+            For an ``end`` other than 1 or 2.
+        KeyError
+            If ``ref`` is no branch of the simulation.
+        """
+        if end not in (1, 2):
+            raise ValueError(f"end is 1 or 2, not {end!r}")
+        component, name = self._branch(ref)
+        return self._limits().get((self.sim.ids[component][name], end))
+
+    def breakers_isolating(self, ref: Any, end: int = 1) -> list[str]:
+        """The breakers that cut a line or transformer off at one end.
+
+        It reads the graph, as :func:`lazycim.sim.topology.breakers_isolating`
+        does: a switch that a command opened in the simulation but not in the
+        graph is still closed to it.
+
+        Returns
+        -------
+        list[str]
+            The breakers' mRIDs, sorted; they are what :meth:`open` takes.
+
+        Raises
+        ------
+        ValueError
+            If the branch has no terminal numbered ``end``.
+        KeyError
+            If ``ref`` is no branch of the simulation.
+        """
+        component, name = self._branch(ref)
+        mrid = self.sim.ids[component][name]
+        return topology.breakers_isolating(self.exporter.repo, mrid, end)
+
+    def _limits(self) -> dict[tuple[str, int], float]:
+        """Each equipment end's permanent limit, as ``{(mRID, end): amperes}``."""
+        if self._limit_cache is None:
+            repo = self.exporter.repo
+            terminals = topology.terminal_table(repo)
+            ends = dict(
+                zip(
+                    terminals["terminal"],
+                    zip(terminals["equipment"], terminals["sequence"], strict=True),
+                    strict=True,
+                )
+            )
+            table = repo.query(L.CurrentLimit).to_dataframe(
+                value=F.value,
+                terminal=F.OperationalLimitSet.Terminal.mRID,
+                duration=F.OperationalLimitType.acceptableDuration,
+            )
+            found: dict[tuple[str, int], list[tuple[float, float | None]]] = {}
+            for terminal, amps, duration in zip(
+                table.get("terminal", ()),
+                table.get("value", ()),
+                table.get("duration", ()),
+                strict=True,
+            ):
+                # A limit with no terminal or no type has an empty list in its
+                # cell, and one with no duration has None or NaN.
+                if isinstance(terminal, str) and terminal in ends:
+                    seconds = (
+                        duration
+                        if isinstance(duration, int | float)
+                        and not math.isnan(duration)
+                        else None
+                    )
+                    found.setdefault(ends[terminal], []).append((amps, seconds))
+            self._limit_cache = {
+                end: permanent_limit(limits) for end, limits in found.items()
+            }
+        return self._limit_cache
+
     # -- steering by CIM object --------------------------------------------
 
     def is_open(self, ref: Any) -> bool:
@@ -938,6 +1063,7 @@ class LiveTops:
             return [message]
         self.ps, self.baseline, self.simulator, self._rows, dropped = built
         self._offset, self._stale, self._index = time, None, None
+        self._limit_cache = None
         self._seen = 0
         built_again = (
             f"the model was built again ({reason}): "

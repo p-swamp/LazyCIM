@@ -74,9 +74,13 @@ def tiny_grid(
     parallel_breaker: bool | None = None,
     parallel_line: bool | None = None,
     parallel_transformer: bool | None = None,
+    limits: dict[tuple[str, int], list[tuple[float, float | None]]] | None = None,
     **repo_kwargs: Any,
 ) -> CIMRepository:
     """The grid of the module docstring.
+
+    ``limits`` gives an equipment's end (``("L1", 1)``) its current limits, each
+    an ``(amperes, acceptable duration in s or None)`` pair.
 
     ``parallel_breaker``, ``parallel_line`` and ``parallel_transformer`` add
     ``B1b`` beside ``B1``, ``L1b`` beside ``L1`` and ``T1b`` beside ``T1``, so
@@ -274,5 +278,28 @@ def tiny_grid(
             **{f"{cls}_{k}": v for k, v in attrs.items()},
             **{link: uri(target)},
         )
+
+    for (equipment, end), found in (limits or {}).items():
+        terminal = f"T-{equipment}-{end}"
+        g.add(
+            "OperationalLimitSet",
+            f"OLS-{equipment}-{end}",
+            OperationalLimitSet_Terminal=uri(terminal),
+        )
+        for n, (amps, duration) in enumerate(found):
+            kind = f"OLT-{equipment}-{end}-{n}"
+            durations = {} if duration is None else {"acceptableDuration": duration}
+            g.add(
+                "OperationalLimitType",
+                kind,
+                **{f"OperationalLimitType_{k}": v for k, v in durations.items()},
+            )
+            g.add(
+                "CurrentLimit",
+                f"CL-{equipment}-{end}-{n}",
+                CurrentLimit_value=amps,
+                OperationalLimit_OperationalLimitSet=uri(f"OLS-{equipment}-{end}"),
+                OperationalLimit_OperationalLimitType=uri(kind),
+            )
 
     return g.repository(**repo_kwargs)
