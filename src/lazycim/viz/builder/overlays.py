@@ -26,12 +26,13 @@ from lazycim.viz.builder.ink import (
     Z_SEA,
     Z_SYMBOL,
 )
+from lazycim.viz.builder.state import SceneState
 from lazycim.viz.geometry import Box, along, centroid, clip_polygon, hull_around, square
 from lazycim.viz.scene import Marker, Point, Polyline, Region, Text
 from lazycim.viz.style import OKABE_ITO
 
 
-class OverlayLayer:
+class OverlayLayer(SceneState):
     """The part of a scene builder that draws overlays; mixed into it."""
 
     def _element_point(self, identifier: str) -> Point | None:
