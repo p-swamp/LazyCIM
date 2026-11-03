@@ -10,6 +10,7 @@ from lazycim.sim.topology import (
     breakers_isolating,
     connectivity_buses,
     out_of_service_branches,
+    reachable,
 )
 
 from ..fixtures.graphs import CIM, RDF_TYPE, graph_from_triples
@@ -312,3 +313,31 @@ def test_nodes_stay_apart_when_neither_switches_nor_lines_join_them():
         "CN2": "CN2",
         "CN3": "CN3",
     }
+
+
+def test_a_chain_of_links_is_reached_from_either_end():
+    links = [("A", "B"), ("B", "C")]
+
+    assert reachable("A", links) == {"A", "B", "C"}
+    assert reachable("C", links) == {"A", "B", "C"}
+
+
+def test_a_link_has_no_direction():
+    assert reachable("B", [("A", "B")]) == {"A", "B"}
+
+
+def test_what_no_link_joins_to_the_start_is_not_reached():
+    links = [("A", "B"), ("C", "D")]
+
+    assert reachable("A", links) == {"A", "B"}
+
+
+def test_a_branch_that_loops_back_is_reached_once():
+    links = [("A", "B"), ("B", "C"), ("C", "A"), ("C", "D")]
+
+    assert reachable("A", links) == {"A", "B", "C", "D"}
+
+
+def test_a_start_that_nothing_links_reaches_only_itself():
+    assert reachable("A", [("B", "C")]) == {"A"}
+    assert reachable("A", []) == {"A"}

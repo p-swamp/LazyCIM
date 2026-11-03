@@ -11,11 +11,14 @@ the TP profile, keeps them right when a switch changes in the graph.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from lazycim import F, L
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     import pandas as pd
 
     from lazycim.repository import CIMRepository
@@ -134,6 +137,39 @@ def connectivity_buses(
                 join(mrid)
 
     return {node: find(node) for node in parent}
+
+
+def reachable(start: str, links: Iterable[tuple[str, str]]) -> set[str]:
+    """The buses joined to ``start`` through ``links``, ``start`` included.
+
+    A simulator solves one connected grid: a part that no path joins to the
+    slack bus makes its load flow singular, so a caller leaves it out.
+
+    Parameters
+    ----------
+    start : str
+        The bus to walk from, such as the slack bus.
+    links : Iterable[tuple[str, str]]
+        The two buses of each branch that carries current. Direction does not
+        matter.
+
+    Returns
+    -------
+    set[str]
+        The buses reached.
+    """
+    joined: defaultdict[str, set[str]] = defaultdict(set)
+    for a, b in links:
+        joined[a].add(b)
+        joined[b].add(a)
+
+    reached, todo = {start}, [start]
+    while todo:
+        for other in joined[todo.pop()]:
+            if other not in reached:
+                reached.add(other)
+                todo.append(other)
+    return reached
 
 
 def out_of_service_branches(
