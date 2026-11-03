@@ -9,8 +9,7 @@ It is developed at [SINTEF Energy Research](https://www.sintef.no/en/), for
 **p-SWAMP**, a project hosted by [LF Energy](https://lfenergy.org/), and funded
 by [Statnett](https://www.statnett.no/en/).
 
-LazyCIM is a toolbox used by p-SWAMP rather than p-SWAMP itself — this
-repository is one component, not the project as a whole.
+LazyCIM is a toolbox used by p-SWAMP.
 
 ## Licence
 
@@ -34,15 +33,26 @@ See also the LF Projects [policies](https://lfprojects.org/policies/) and
 
 Contributions are welcome — see [Contributing](contributing.md).
 
+## Status
+
+This is research code. It was written to support our work, not as a polished,
+production-ready product. It is provided as is, without warranty of any kind,
+and it may contain bugs, incomplete features, or behaviour that changes between
+versions. Please validate the results before relying on them, especially in
+operational or safety-critical settings.
+
+We welcome feedback and bug reports, but we cannot guarantee support or a
+response time.
+
 ## How it was built
 
-This software was developed with the assistance of Claude Code. The code has
-not been reviewed line by line. Confidence in its behaviour rests on functional
-review, a large automated test suite (a 95% coverage gate, integration tests
-against real CGMES models and triple stores, mutation testing) and static
-tooling: linting everywhere, and type checking on the part of the code base
-that already passes it. The authors remain responsible for it; please report
-any problem you find as an issue.
+This software was developed with help from Claude Code, and the code has not
+been reviewed line by line. Instead, we rely on functional review, an extensive
+automated test suite (95% coverage gate, integration tests against real CGMES
+models and triple stores, and mutation testing), and static tooling: linting
+across the whole code base, and type checking on the parts that already pass it.
+The authors remain responsible for the software. If you find a problem, please
+report it as an issue.
 
 ## The design, in one paragraph
 
