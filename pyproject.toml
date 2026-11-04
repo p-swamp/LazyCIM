@@ -276,4 +276,7 @@ pytest_add_cli_args_test_selection = [
     "--deselect=tests/unit/viz/test_package.py::test_the_docstring_examples_are_accurate",
     # Loads scripts/update_python_versions.py, which mutmut does not copy.
     "--ignore=tests/unit/test_update_python_versions.py",
+    # Reads the notebooks and docs pages, which mutmut's copy of the tree lacks,
+    # so every run of it fails, the stats run included.
+    "--ignore=tests/unit/test_sim_tops_api_usage.py",
 ]
