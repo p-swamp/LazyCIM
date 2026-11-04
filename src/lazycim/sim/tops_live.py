@@ -844,7 +844,9 @@ class LiveTops:
                     )
                     found.setdefault(ends[terminal], []).append((amps, seconds))
             self._limit_cache = {
-                end: permanent_limit(limits) for end, limits in found.items()
+                end: amps
+                for end, limits in found.items()
+                if (amps := permanent_limit(limits)) is not None
             }
         return self._limit_cache
 
@@ -918,9 +920,10 @@ class LiveTops:
         if self.is_open(mrid) == (action == "open"):
             return False
         change = cim_change(self.sim.ids, Event(self.time, mrid, action))
+        assert change is not None  # a switch's open and close are always in the graph
         if self._running:
             self.simulator.submit("switches", "Switch", name, action)
-            event = ("switches", "Switch", name, action, {})
+            event: tuple[Any, ...] = ("switches", "Switch", name, action, {})
             self._unconfirmed.append((self.simulator.frame, event, change))
         else:
             self.ps.apply_event("switches", "Switch", name, action)
@@ -976,7 +979,8 @@ class LiveTops:
                 node = self.exporter.repo.from_mRID(mrid).ConnectivityNode
             except (ValueError, AttributeError):
                 node = None
-            bus = ids["node_to_bus"].get(getattr(node, "mRID", None))
+            node_mrid = getattr(node, "mRID", None)
+            bus = None if node_mrid is None else ids["node_to_bus"].get(node_mrid)
         if bus is None:
             raise KeyError(f"{mrid!r} is no node or terminal of the simulation")
         return None if bus in ids["de_energised"] else bus
