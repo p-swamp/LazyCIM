@@ -9,7 +9,7 @@ from rdflib import Literal, URIRef
 
 from lazycim.sim.tops_live import LiveTops
 
-from ..fixtures.graphs import CIM
+from ..fixtures.graphs import CIM, RDF_TYPE
 from ..fixtures.sim_grid import tiny_grid, uri
 
 pytest.importorskip("tops.dynamic")
@@ -75,6 +75,23 @@ def test_an_open_switch_carries_no_current(live):
     live.step(1)
 
     assert live.current("B1") == 0
+
+
+def test_a_breaker_typed_as_switch_and_breaker_is_one_switch_that_cuts_its_line_off():
+    # Read twice, the breaker was two parallel rows: opening one changed nothing.
+    repo = tiny_grid()
+    repo.db.graph.add((URIRef(uri("B1")), URIRef(RDF_TYPE), URIRef(f"{CIM}Switch")))
+    repo.refresh_all()
+    live = LiveTops.from_repo(repo, defaults="kundur", add_controllers=True)
+    assert len(live.sim.model["switches"]["Switch"]) == 2  # header and one row
+
+    live.step(5)
+    assert abs(live.current("L1")) > 0
+
+    live.open("B1")
+    live.step(5)
+
+    assert abs(live.current("L1")) == pytest.approx(0, abs=1e-3)
 
 
 def test_only_a_switch_can_be_opened(live):
