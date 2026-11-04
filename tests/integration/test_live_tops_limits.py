@@ -80,15 +80,37 @@ def test_the_limits_of_nordic44_are_amperes():
 # ======================================================
 
 
-def test_the_breakers_that_isolate_a_line_end_are_those_next_to_it(live):
+def bay(**grid):
+    return LiveTops.from_repo(
+        tiny_grid(**grid), defaults="kundur", add_controllers=True
+    )
+
+
+def test_the_breakers_that_isolate_a_line_end_are_those_next_to_it():
+    # The shape of the sample grid's Alpha-Gamma line: a bay breaker, and nothing else on the end.
+    live = bay(parallel_breaker=True)
+
     assert live.breakers_isolating("L1", end=1) == ["B1", "B1b"]
+
+
+def test_a_bay_breaker_alone_on_the_end_is_the_one_that_isolates_it():
+    assert bay().breakers_isolating("L1", end=1) == ["B1"]
+
+
+def test_an_end_shared_with_other_equipment_has_none():
+    # The shape of Alpha-Beta: its end sits on a busbar with another line and the breakers
+    # between the busbar and the rest. Opening them would not take L1 out.
+    live = bay(parallel_line=True, parallel_breaker=True)
+
+    assert live.breakers_isolating("L1", end=1) == []
 
 
 def test_an_end_with_no_breaker_has_none(live):
     assert live.breakers_isolating("L1", end=2) == []
 
 
-def test_the_line_may_be_given_by_object_or_mrid(live):
+def test_the_line_may_be_given_by_object_or_mrid():
+    live = bay()
     line = live.exporter.repo.from_mRID("L1")
 
     assert live.breakers_isolating(line, end=1) == live.breakers_isolating("L1", end=1)

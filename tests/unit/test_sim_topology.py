@@ -274,6 +274,70 @@ def test_every_breaker_at_the_node_is_returned_sorted():
     assert breakers_isolating(repo, "L1", 2) == ["B1", "B2"]
 
 
+def test_an_end_on_a_busbar_with_other_feeders_has_no_isolating_breaker():
+    # Opening the breaker would take L2 out too, and leave L1 in service.
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        line("L2", "CN2", "CN4"),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == []
+
+
+def test_each_end_is_judged_on_its_own():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        line("L2", "CN1", "CN4"),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 1) == []
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_equipment_behind_a_closed_disconnector_is_still_on_the_end():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Disconnector", "D1", "CN2", "CN3", open=False),
+        ("ConformLoad", "LD1", {}, [("CN3", True)]),
+        switch("Breaker", "B1", "CN3", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == []
+
+
+def test_equipment_behind_an_open_disconnector_is_not():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Disconnector", "D1", "CN2", "CN3", open=True),
+        ("ConformLoad", "LD1", {}, [("CN3", True)]),
+        switch("Breaker", "B1", "CN2", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_equipment_with_its_terminal_disconnected_carries_nothing_so_does_not_block():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        ("ConformLoad", "LD1", {}, [("CN2", False)]),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_a_grounding_switch_on_the_end_is_other_equipment():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        ("GroundDisconnector", "G1", {"open": False}, [("CN2", True)]),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == []
+
+
 def test_asking_for_an_end_the_equipment_does_not_have_is_an_error():
     repo = _repo(line("L1", "CN1", "CN2"))
 

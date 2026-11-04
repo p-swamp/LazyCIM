@@ -216,6 +216,13 @@ def breakers_isolating(
     meets. It stops at a breaker, which already isolates what lies behind it,
     and at an open switch, which isolates it too.
 
+    The breakers isolate the line only if nothing else is connected to the end:
+    when the search meets any other conducting equipment (a busbar section, a
+    machine, a load, a shunt, another line or transformer, a grounding
+    switch), opening them would take that out too, and the end has no
+    isolating breakers. Equipment whose terminal there is disconnected carries
+    nothing and does not count.
+
     Parameters
     ----------
     equipment : str
@@ -228,7 +235,8 @@ def breakers_isolating(
     Returns
     -------
     list[str]
-        The breakers' mRIDs, sorted.
+        The breakers' mRIDs, sorted; empty when the end is shared with other
+        equipment, and the line has to be taken out by its terminal.
 
     Raises
     ------
@@ -244,29 +252,42 @@ def breakers_isolating(
         raise ValueError(f"{equipment} has no terminal {end}")
 
     breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID).get("mRID", ()))
-    closed = {mrid for mrid, is_open in switch_states(repo).items() if not is_open}
-    ends = {
-        mrid: list(zip(group["node"], group["connected"], strict=True))
-        for mrid, group in terminals.groupby("equipment")
-    }
+    states = switch_states(repo)
+    at: dict[str, list[tuple[str, bool | None]]] = defaultdict(list)
+    ends: dict[str, list[tuple[str, bool | None]]] = defaultdict(list)
+    for mrid, node, connected in zip(
+        terminals["equipment"],
+        terminals["node"],
+        terminals["connected"],
+        strict=True,
+    ):
+        at[node].append((mrid, connected))
+        ends[mrid].append((node, connected))
 
-    reached = {mine["node"].iloc[0]}
+    start = mine["node"].iloc[0]
+    reached = {start}
     found: set[str] = set()
-    todo = list(reached)
+    todo = [start]
     while todo:
-        node = todo.pop()
-        for mrid, nodes in ends.items():
-            if node not in {n for n, _ in nodes}:
+        for mrid, connected in at[todo.pop()]:
+            if mrid == equipment:
                 continue
             if mrid in breakers:
                 found.add(mrid)
-            elif (
-                mrid in closed
-                and len(nodes) == 2
-                and all(c is not False for _, c in nodes)
-            ):
-                for other, _ in nodes:
-                    if other not in reached:
-                        reached.add(other)
-                        todo.append(other)
+            elif mrid in states:
+                # Only a closed switch with both terminals connected conducts.
+                nodes = ends[mrid]
+                if (
+                    not states[mrid]
+                    and len(nodes) == 2
+                    and all(c is not False for _, c in nodes)
+                ):
+                    for other, _ in nodes:
+                        if other not in reached:
+                            reached.add(other)
+                            todo.append(other)
+            elif connected is not False:
+                # Something else is fed from the end: opening the breakers
+                # would take it out too, and the line would not be isolated.
+                return []
     return sorted(found)
