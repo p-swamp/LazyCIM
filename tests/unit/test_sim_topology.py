@@ -10,6 +10,7 @@ from lazycim.sim.topology import (
     breakers_isolating,
     connectivity_buses,
     out_of_service_branches,
+    reachable,
 )
 
 from ..fixtures.graphs import CIM, RDF_TYPE, graph_from_triples
@@ -273,6 +274,70 @@ def test_every_breaker_at_the_node_is_returned_sorted():
     assert breakers_isolating(repo, "L1", 2) == ["B1", "B2"]
 
 
+def test_an_end_on_a_busbar_with_other_feeders_has_no_isolating_breaker():
+    # Opening the breaker would take L2 out too, and leave L1 in service.
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        line("L2", "CN2", "CN4"),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == []
+
+
+def test_each_end_is_judged_on_its_own():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        line("L2", "CN1", "CN4"),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 1) == []
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_equipment_behind_a_closed_disconnector_is_still_on_the_end():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Disconnector", "D1", "CN2", "CN3", open=False),
+        ("ConformLoad", "LD1", {}, [("CN3", True)]),
+        switch("Breaker", "B1", "CN3", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == []
+
+
+def test_equipment_behind_an_open_disconnector_is_not():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        switch("Disconnector", "D1", "CN2", "CN3", open=True),
+        ("ConformLoad", "LD1", {}, [("CN3", True)]),
+        switch("Breaker", "B1", "CN2", "CN4"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_equipment_with_its_terminal_disconnected_carries_nothing_so_does_not_block():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        ("ConformLoad", "LD1", {}, [("CN2", False)]),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == ["B1"]
+
+
+def test_a_grounding_switch_on_the_end_is_other_equipment():
+    repo = _repo(
+        line("L1", "CN1", "CN2"),
+        ("GroundDisconnector", "G1", {"open": False}, [("CN2", True)]),
+        switch("Breaker", "B1", "CN2", "CN3"),
+    )
+
+    assert breakers_isolating(repo, "L1", 2) == []
+
+
 def test_asking_for_an_end_the_equipment_does_not_have_is_an_error():
     repo = _repo(line("L1", "CN1", "CN2"))
 
@@ -289,3 +354,54 @@ def test_switches_can_be_told_not_to_join_nodes():
     assert set(connectivity_buses(repo, switches=False).values()) == {"CN1"}
     repo = _repo(switch("Breaker", "B1", "CN1", "CN2", open=False))
     assert connectivity_buses(repo, switches=False) == {"CN1": "CN1", "CN2": "CN2"}
+
+
+def test_a_line_with_no_impedance_can_be_told_not_to_join_nodes():
+    repo = _repo(_line_with(0.0, 0.0))
+
+    assert connectivity_buses(repo, zero_impedance_lines=False) == {
+        "CN1": "CN1",
+        "CN2": "CN2",
+    }
+
+
+def test_nodes_stay_apart_when_neither_switches_nor_lines_join_them():
+    repo = _repo(
+        switch("Breaker", "B1", "CN1", "CN2", open=False),
+        _line_with(0.0, 0.0),
+        line("L2", "CN2", "CN3"),
+    )
+
+    assert connectivity_buses(repo, switches=False, zero_impedance_lines=False) == {
+        "CN1": "CN1",
+        "CN2": "CN2",
+        "CN3": "CN3",
+    }
+
+
+def test_a_chain_of_links_is_reached_from_either_end():
+    links = [("A", "B"), ("B", "C")]
+
+    assert reachable("A", links) == {"A", "B", "C"}
+    assert reachable("C", links) == {"A", "B", "C"}
+
+
+def test_a_link_has_no_direction():
+    assert reachable("B", [("A", "B")]) == {"A", "B"}
+
+
+def test_what_no_link_joins_to_the_start_is_not_reached():
+    links = [("A", "B"), ("C", "D")]
+
+    assert reachable("A", links) == {"A", "B"}
+
+
+def test_a_branch_that_loops_back_is_reached_once():
+    links = [("A", "B"), ("B", "C"), ("C", "A"), ("C", "D")]
+
+    assert reachable("A", links) == {"A", "B", "C", "D"}
+
+
+def test_a_start_that_nothing_links_reaches_only_itself():
+    assert reachable("A", [("B", "C")]) == {"A"}
+    assert reachable("A", []) == {"A"}

@@ -11,11 +11,14 @@ the TP profile, keeps them right when a switch changes in the graph.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from lazycim import F, L
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     import pandas as pd
 
     from lazycim.repository import CIMRepository
@@ -72,6 +75,7 @@ def connectivity_buses(
     terminals: pd.DataFrame | None = None,
     *,
     switches: bool = True,
+    zero_impedance_lines: bool = True,
 ) -> dict[str, str]:
     """Group ConnectivityNodes into buses.
 
@@ -86,6 +90,10 @@ def connectivity_buses(
     switches : bool
         Whether switches join nodes. With ``False`` they never do, so a caller
         that models them as branches gets a bus per node.
+    zero_impedance_lines : bool
+        Whether a line with no impedance joins its nodes. With ``False`` it never
+        does, for a caller that models it as a switch, as a node-breaker model
+        does.
 
     Returns
     -------
@@ -120,14 +128,48 @@ def connectivity_buses(
         if not is_open:
             join(mrid)
 
-    lines = repo.query(L.ACLineSegments).to_dataframe(mRID=F.mRID, r=F.r, x=F.x)
-    for mrid, r, x in zip(
-        lines.get("mRID", ()), lines.get("r", ()), lines.get("x", ()), strict=True
-    ):
-        if r == 0 and x == 0:
-            join(mrid)
+    if zero_impedance_lines:
+        lines = repo.query(L.ACLineSegments).to_dataframe(mRID=F.mRID, r=F.r, x=F.x)
+        for mrid, r, x in zip(
+            lines.get("mRID", ()), lines.get("r", ()), lines.get("x", ()), strict=True
+        ):
+            if r == 0 and x == 0:
+                join(mrid)
 
     return {node: find(node) for node in parent}
+
+
+def reachable(start: str, links: Iterable[tuple[str, str]]) -> set[str]:
+    """The buses joined to ``start`` through ``links``, ``start`` included.
+
+    A simulator solves one connected grid: a part that no path joins to the
+    slack bus makes its load flow singular, so a caller leaves it out.
+
+    Parameters
+    ----------
+    start : str
+        The bus to walk from, such as the slack bus.
+    links : Iterable[tuple[str, str]]
+        The two buses of each branch that carries current. Direction does not
+        matter.
+
+    Returns
+    -------
+    set[str]
+        The buses reached.
+    """
+    joined: defaultdict[str, set[str]] = defaultdict(set)
+    for a, b in links:
+        joined[a].add(b)
+        joined[b].add(a)
+
+    reached, todo = {start}, [start]
+    while todo:
+        for other in joined[todo.pop()]:
+            if other not in reached:
+                reached.add(other)
+                todo.append(other)
+    return reached
 
 
 def out_of_service_branches(
@@ -174,6 +216,13 @@ def breakers_isolating(
     meets. It stops at a breaker, which already isolates what lies behind it,
     and at an open switch, which isolates it too.
 
+    The breakers isolate the line only if nothing else is connected to the end:
+    when the search meets any other conducting equipment (a busbar section, a
+    machine, a load, a shunt, another line or transformer, a grounding
+    switch), opening them would take that out too, and the end has no
+    isolating breakers. Equipment whose terminal there is disconnected carries
+    nothing and does not count.
+
     Parameters
     ----------
     equipment : str
@@ -186,7 +235,8 @@ def breakers_isolating(
     Returns
     -------
     list[str]
-        The breakers' mRIDs, sorted.
+        The breakers' mRIDs, sorted; empty when the end is shared with other
+        equipment, and the line has to be taken out by its terminal.
 
     Raises
     ------
@@ -202,29 +252,42 @@ def breakers_isolating(
         raise ValueError(f"{equipment} has no terminal {end}")
 
     breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID).get("mRID", ()))
-    closed = {mrid for mrid, is_open in switch_states(repo).items() if not is_open}
-    ends = {
-        mrid: list(zip(group["node"], group["connected"], strict=True))
-        for mrid, group in terminals.groupby("equipment")
-    }
+    states = switch_states(repo)
+    at: dict[str, list[tuple[str, bool | None]]] = defaultdict(list)
+    ends: dict[str, list[tuple[str, bool | None]]] = defaultdict(list)
+    for mrid, node, connected in zip(
+        terminals["equipment"],
+        terminals["node"],
+        terminals["connected"],
+        strict=True,
+    ):
+        at[node].append((mrid, connected))
+        ends[mrid].append((node, connected))
 
-    reached = {mine["node"].iloc[0]}
+    start = mine["node"].iloc[0]
+    reached = {start}
     found: set[str] = set()
-    todo = list(reached)
+    todo = [start]
     while todo:
-        node = todo.pop()
-        for mrid, nodes in ends.items():
-            if node not in {n for n, _ in nodes}:
+        for mrid, connected in at[todo.pop()]:
+            if mrid == equipment:
                 continue
             if mrid in breakers:
                 found.add(mrid)
-            elif (
-                mrid in closed
-                and len(nodes) == 2
-                and all(c is not False for _, c in nodes)
-            ):
-                for other, _ in nodes:
-                    if other not in reached:
-                        reached.add(other)
-                        todo.append(other)
+            elif mrid in states:
+                # Only a closed switch with both terminals connected conducts.
+                nodes = ends[mrid]
+                if (
+                    not states[mrid]
+                    and len(nodes) == 2
+                    and all(c is not False for _, c in nodes)
+                ):
+                    for other, _ in nodes:
+                        if other not in reached:
+                            reached.add(other)
+                            todo.append(other)
+            elif connected is not False:
+                # Something else is fed from the end: opening the breakers
+                # would take it out too, and the line would not be isolated.
+                return []
     return sorted(found)

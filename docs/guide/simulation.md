@@ -2,7 +2,8 @@
 
 `lazycim.sim` reads a repository and returns the model a power system
 simulator expects, as plain Python data. Nothing in it imports the simulator,
-so the result also serves tools that are not written in Python.
+so the result also serves tools that are not written in Python. The one value
+that is not JSON is the admittance of a switch, a complex number.
 
 The first target is [TOPS](https://github.com/hallvar-h/TOPS), a dynamic RMS
 simulator.
@@ -32,23 +33,27 @@ print(bus, "is", sim.ids["buses"][bus])
 
 Run it in TOPS, with `pip install tops`:
 
-<!-- skip -->
+<!-- requires: tops -->
 ```python
 import tops.dynamic as dps
 
 ps = dps.PowerSystemModel(model=sim.model)
 ps.init_dyn_sim()
+
+assert len(ps.buses) == 74
 ```
 
 The notebook `examples/Nordic44 TOPS Simulation.ipynb` walks through the whole chain on
 Nordic44: it adds the machine dynamics, exports them as a CIM DY file, builds the TOPS model,
-trips a line and plots the response.
+simulates it live with `LiveTops`, trips a line and reads the result by CIM object, limits included.
 
 `examples/A small grid in TOPS.ipynb` starts from nothing instead: it creates a three-bus grid
-in an empty repository, simulates it, then edits the graph and simulates again.
+in an empty repository, simulates it, then edits the graph while the simulation runs and lets
+it follow.
 
-`examples/Breakers, governors and PLLs in TOPS.ipynb` keeps the breakers with `switches_as_branches`,
-trips one live, then adds a governor to the graph and a PLL to every bus.
+`examples/Breakers, governors and PLLs in TOPS.ipynb` exports the breakers as `Switch` rows,
+opens one live, writes what the simulation did back to the graph, then adds a governor and a PLL
+to every bus.
 
 ## Keep a model up to date
 
@@ -74,6 +79,8 @@ values. The `SimDelta` lists:
 - `changes`: each value that moved, by component, row name and column, with the
   mRID of the row's CIM object;
 - `added` and `removed`: the `(component, row name)` of rows that came or went;
+  where TOPS keeps a table per model, the component says which: `generators/GEN`,
+  `gov/TGOV1`;
 - `rebuilt` and `reason`: set when the structure changed, because rows came or
   went or any value in a `bus`, `from_bus` or `to_bus` column changed: a line
   or transformer moved to other buses, but also a load, shunt or machine moved
@@ -130,6 +137,119 @@ assert not SimDelta(rebuilt=True)
 assert issubclass(SimExportError, ValueError)
 ```
 
+## Simulate live
+
+`LiveTops` is the TOPS side of all this: it builds the model, starts the
+simulation, follows the graph when it changes and answers questions about CIM
+objects, so a script needs no TOPS code at all. It needs `pip install tops`, and
+imports TOPS only when one is made.
+
+<!-- requires: tops -->
+```python
+from lazycim.sim import LiveTops
+
+grid = load_nordic44(create_dynamic=True)
+live = LiveTops.from_repo(grid, plls=True)  # the options of get_exporter
+
+live.step(20)  # 20 time steps, 5 ms each
+print(f"{live.time:.2f} s")
+```
+
+Every reading takes the CIM object, or its mRID or name, and answers in
+engineering units: a bus's voltage in kV and degrees, its frequency in Hz (with
+`plls=True`), a line, transformer or switch's current in A at end 1 or 2.
+`snapshot()` reads them all at once, with the mRID of each next to its array.
+
+<!-- requires: tops -->
+```python
+node = next(iter(live.sim.ids["buses"].values()))
+kv, degrees = live.voltage(node)  # a node or a terminal
+hertz = live.frequency(node)
+amps = abs(live.current("300KRISTIAN-FEDA", end=1))
+
+snap = live.snapshot()
+assert abs(hertz - 50.0) < 0.01  # Nordic44 starts in equilibrium
+assert len(snap.buses) == len(snap.v_kv) == 74
+```
+
+A switch is opened and closed by CIM object. The graph is not written: what the
+simulation did is there to read with `cim_changes()`, as `(mRID, property, value,
+time)`, for you to write into the graph or not.
+
+<!-- requires: tops -->
+```python
+breaker = "ARENDAL 300T1  AB_S"  # a name from live.sim.ids["switches"]
+assert live.open(breaker) is True
+assert live.open(breaker) is False  # it already is
+live.step(5)
+
+assert live.is_open(breaker)
+print(live.cim_changes())  # [(mRID, "Switch.open", True, time)]
+
+live.close(breaker)
+assert [value for _, _, value, _ in live.cim_changes()] == [False]
+```
+
+Events scheduled by CIM object are the same, at times of `live.time`. A load
+step is a disturbance of the simulation alone, so `cim_changes()` leaves it out,
+and so it does what `follow()` read from the graph:
+
+<!-- requires: tops -->
+```python
+live.events(
+    [
+        ["t", "object", "action", "kwargs"],
+        [live.time + 0.01, "300KRISTIAN-FEDA", "disconnect", None],
+    ]
+)
+live.step(10)
+
+((mrid, prop, value, _),) = live.cim_changes()
+assert (prop, value) == ("ACDCTerminal.connected", False)
+assert mrid == live.sim.ids["lines"]["300KRISTIAN-FEDA"]
+```
+
+The graph steers the simulation too. `follow()` reads what changed in it (see
+`refresh()` above), applies it to the running system and returns a line for each
+change; a change a running system cannot absorb builds the system again at steady
+state, and the time goes on.
+
+<!-- requires: tops -->
+```python
+name, load = next(iter(live.sim.ids["loads"].items()))
+repo_load = grid.from_mRID(load)
+repo_load.p = repo_load.p + 10.0
+grid.commit()
+
+print(live.follow())  # ['load <name>: P set to ...']
+```
+
+Where the graph knows more than the simulation, `LiveTops` hands it over: the
+permanent current limit of a branch end in A, and the breakers that cut it off,
+which are what `open()` takes.
+
+<!-- requires: tops -->
+```python
+limit = live.limit("300KRISTIAN-FEDA", end=1)  # None when the graph has none
+assert limit is None or limit > 0
+assert len(live.breakers_isolating("300KRISTIAN-FEDA", end=1)) == 1
+```
+
+For a clock-paced run, `live.realtime(speed=1)` returns TOPS's
+`RealTimeSimulator`, going on from where the simulation is. While it runs
+`open()`, `close()` and `follow()` hand their changes over as events between
+frames, and a change that needs the system built again waits until it is stopped.
+
+<!-- skip -->
+```python
+rts = live.realtime(speed=5)
+rts.start()
+live.open(breaker)  # applied before the next frame
+...
+rts.stop()
+rts.join()
+```
+
 ## Options
 
 Pass them to `get_exporter`, after the repository.
@@ -140,14 +260,13 @@ Pass them to `get_exporter`, after the repository.
 | `f` | The nominal frequency, Hz | `50` |
 | `slack_bus` | The bus name to take the angle reference at | the bus of the largest machine in service |
 | `load_model` | The TOPS model of every load | `"Z"` |
-| `defaults` | Dynamic parameters the graph has none for | none |
-| `switches_as_branches` | One bus per ConnectivityNode, every switch a branch | `False` |
-| `switch_impedance` | Reactance of a closed switch branch, per unit | `1e-4` |
-| `open_switches` | How an open switch branch is exported, `"impedance"` or `"post_init"` | `"impedance"` |
-| `open_impedance` | Reactance of an open switch branch, per unit | `1e6` |
+| `defaults` | Parameters the graph has none for: a dict, a function of the machine's name, a preset name (`"kundur"`, `"ieee39"`), or a list of them | none |
+| `topology` | `"node_breaker"`: a bus per ConnectivityNode and a `Switch` per switch; `"bus_branch"`: nodes merged through closed switches | `"node_breaker"` |
+| `switch_admittance` | Admittance of a closed switch, per unit on the system base: a positive number is a reactive admittance of that size, a complex number is taken as it is | `-1e4j`, a reactance of `1e-4` |
 | `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
 | `plls` | Add a PLL to every bus; a dict overrides its `T_filter` | `False` |
 | `controllers` | Export governors, AVRs and PSSs | `True` |
+| `add_controllers` | Give a machine the graph has no governor for a `TGOV1`, and one it has no exciter for a `SEXS`, from the preset in `defaults` | `False` |
 
 `defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function of the
 machine's name returning one. What the graph holds always wins:
@@ -165,11 +284,31 @@ machine's:
 defaults = {"H": 5.0, "IEEET1": {"T_r": 0.02}}
 ```
 
+A graph with no dynamics at all can take the typical ones of a model TOPS ships.
+`"kundur"` is the machine of Kundur's two-area system and `"ieee39"` the ten of
+the New England system, each machine taking the set whose rated power is nearest;
+each preset also holds the `TGOV1`, `SEXS` and `STAB1` parameters of its model, for
+a controller that lacks one. A list layers them, the later over the earlier:
+
+```python
+bare = load_nordic44()  # no machine dynamics in the graph
+
+sim = get_exporter("tops", bare, defaults="ieee39").build()
+assert len(sim.model["generators"]["GEN"]) - 1 == 80
+
+tuned = get_exporter("tops", bare, defaults=["ieee39", {"D": 1.0}]).build()
+assert {row[7] for row in tuned.model["generators"]["GEN"][1:]} == {1.0}
+```
+
+The numbers are copied from TOPS 0.6's `k2a` and `ieee39_all_ctrl`, and a test
+compares them with the models TOPS installs.
+
 ## What is exported
 
 | TOPS table | From the graph |
 |---|---|
-| `buses` | ConnectivityNodes merged through the switches that conduct |
+| `buses` | ConnectivityNodes, or with `topology="bus_branch"` merged through the switches that conduct |
+| `switches` | Every switch with two terminals, and each line with no impedance, as a `Switch`, `closed` or not |
 | `lines` | `ACLineSegment`, in ohm and siemens over the whole line |
 | `transformers` | Two-winding `PowerTransformer`, tap position included |
 | `loads` | `ConformLoad`, `NonConformLoad`, `EnergyConsumer` |
@@ -178,8 +317,12 @@ defaults = {"H": 5.0, "IEEET1": {"T_r": 0.02}}
 | `gov`, `avr`, `pss` | The governor, exciter and stabilizer of a machine, see [Controllers](#controllers) |
 | `pll` | One `PLL1` per bus, with `plls=True` |
 
-Equipment with a disconnected terminal is left out, so a model built after a
-switch operation follows it.
+A load, shunt or machine with a disconnected terminal is left out. A line,
+transformer or switch stays as a row that carries no current: `connected` is
+false for a line or a transformer, `closed` for a switch. Taking one out of
+service, or bringing it back, is then a change of value, which `refresh()`
+reports and a running simulation can follow, not a change of structure.
+`sim.ids["out_of_service"]` lists them, each mRID with the table of its row.
 
 Anything the exporter cannot represent is an error, and one error names every
 offender:
@@ -193,49 +336,54 @@ offender:
 Not yet exported: three-winding transformers, HVDC, static var compensators
 and equivalent injections.
 
-## Switches as branches
+## Topology and switches
 
-By default the nodes a closed switch joins become one bus, so a breaker is not in
-the model. With `switches_as_branches=True` every ConnectivityNode is a bus and
-every switch a near-zero-impedance line, named after the switch, with its mRID in
-`sim.ids["lines"]`. A breaker, a bus coupler included, is exactly one line, so
-`Line.event` can open or close it live.
+By default (`topology="node_breaker"`) every ConnectivityNode is a bus and every
+switch a row of TOPS's `Switch` table, named after the switch, with its mRID in
+`sim.ids["switches"]`. `closed` says whether it conducts: it is false when the
+graph has the switch open or one of its terminals disconnected. A line with no
+impedance, which TOPS cannot take as a branch, is a `Switch` row too, with the
+line's mRID. A breaker, a bus coupler included, is exactly one row, so
+`ps.apply_event` can open or close it live.
 
 ```python
-sim = get_exporter("tops", repo, switches_as_branches=True).build()
+sim = get_exporter("tops", repo).build()
 
-assert len(sim.model["buses"]) - 1 == 88
-assert len(sim.model["lines"]) - 1 == 122  # the 67 lines and 55 switches
-print(len(sim.ids["open_switches"]), "switches are open in the graph")
-assert len(sim.ids["open_switches"]) == 26
+switches = sim.model["switches"]["Switch"]
+assert len(sim.model["buses"]) - 1 == 74
+assert len(switches) - 1 == 30  # breakers, disconnectors and a line with no impedance
+assert all(row[3] for row in switches[1:])  # none is open: see below
 ```
 
-<!-- skip -->
+<!-- requires: tops -->
 ```python
-breaker = "ARENDAL 300T1  AB_S"  # a name from sim.ids["lines"]
-ps.lines["Line"].event(ps, breaker, "disconnect")
+breaker = "ARENDAL 300T1  AB_S"  # a name from sim.ids["switches"]
+ps.apply_event("switches", "Switch", breaker, "open")
 ```
 
-TOPS cannot start a line out of service, so a switch that is open in the graph
-needs one of two treatments, chosen with `open_switches`:
+A closed switch is a series reactance, `1e-4` per unit unless `switch_admittance`
+says otherwise. TOPS's own default is a conductance, whose load flow has no
+solution on a grid like Nordic44's. An open switch is not in the network at all.
 
-- `"impedance"` (default) gives it `open_impedance`, so the power flow sees it
-  open. The switch cannot be closed live afterwards: `connect` would add back
-  the admittance of the open branch, which is next to nothing.
-- `"post_init"` exports it closed. Trip the ones listed in
-  `sim.ids["open_switches"]` once the system is initialised, with
-  `disconnect_open_switches`. The power flow before that treats them as closed.
+TOPS solves one connected grid, so what no branch in service joins to the slack
+bus is left out: the bays between open breakers, or a substation whose only line
+is out. They are listed in `sim.ids["de_energised"]`, and the open breakers that
+bound them go with them, which is why none of the 26 open breakers of Nordic44
+is a row. Bringing such a part back adds rows, so `refresh()` says the model was
+rebuilt and a running simulation starts over.
 
-<!-- skip -->
 ```python
-from lazycim.sim.tops import disconnect_open_switches
+assert len(sim.ids["de_energised"]) == 15  # the bays, with nothing else on them
+```
 
-sim = get_exporter(
-    "tops", repo, switches_as_branches=True, open_switches="post_init"
-).build()
-ps = dps.PowerSystemModel(model=sim.model)
-ps.init_dyn_sim()
-disconnect_open_switches(ps, sim)
+With `topology="bus_branch"` the nodes that closed switches, and lines with no
+impedance, join become one bus, so no switch is exported.
+
+```python
+merged = get_exporter("tops", repo, topology="bus_branch").build()
+
+assert len(merged.model["buses"]) - 1 == 44
+assert "switches" not in merged.model
 ```
 
 ## Voltage target
@@ -260,7 +408,7 @@ get_exporter("tops", repo, voltage_fallback="sv").build()
 ```python
 sim = get_exporter("tops", repo, plls=True).build()
 
-assert len(sim.model["pll"]["PLL1"]) - 1 == 44
+assert len(sim.model["pll"]["PLL1"]) - 1 == 74  # the energised buses
 ```
 
 ## Controllers
@@ -287,8 +435,25 @@ what TOPS cannot represent is an error that says why:
 - a `PssIEEE1A` with an input filter (`a1`, `a2`), a transducer (`t6`), unequal
   limits, or an input other than the speed.
 
-`IEEET1` also needs `T_r`, which the CIM class has no attribute for, so give it
-in `defaults`. `controllers=False` leaves them all out.
+`IEEET1` also needs `T_r`, which the CIM class has no attribute for. It is 0.02 s,
+the value of TOPS's own K2A test, unless `defaults` says otherwise.
+`controllers=False` leaves them all out.
+
+A graph that has dynamics for its machines but no controllers leaves the frequency
+unregulated: after a line trips, Nordic44's machines stay 0.09 Hz off nominal.
+`add_controllers=True` gives each machine without a governor a `TGOV1`, and each
+without an exciter a `SEXS`, with the parameters of the preset in `defaults`
+(`add_controllers` needs one). A machine that has its own keeps it, and the
+others are named after the machine, point at its mRID in `sim.ids["gov"]` and
+`["avr"]`, and are listed in `sim.ids["added"]`, since the graph has no object
+for them:
+
+```python
+sim = get_exporter("tops", repo, defaults="ieee39", add_controllers=True).build()
+
+assert len(sim.model["gov"]["TGOV1"]) - 1 == 80
+assert len(sim.ids["added"]) == 160  # a governor and an exciter for each machine
+```
 
 ## Topology helpers
 
@@ -307,7 +472,7 @@ where `sim.ids["buses"]` only names the node a bus is called after.
 ```python
 from lazycim.sim.topology import breakers_isolating, out_of_service_branches
 
-sim = get_exporter("tops", repo).build()
+sim = get_exporter("tops", repo, topology="bus_branch").build()
 
 assert len(out_of_service_branches(repo)) == 26
 line = sim.ids["lines"]["300KRISTIAN-FEDA"]

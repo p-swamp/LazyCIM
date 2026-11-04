@@ -14,6 +14,9 @@ import pytest
 from lazycim import F, L
 from lazycim.demo import load_nordic44
 from lazycim.sim import get_exporter
+from lazycim.sim.topology import out_of_service_branches
+
+from ..fixtures.sim_grid import tiny_grid
 
 dps = pytest.importorskip("tops.dynamic")
 solvers = pytest.importorskip("tops.solvers")
@@ -24,7 +27,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(scope="module")
 def exported():
     repo = load_nordic44(create_dynamic=True)
-    return repo, get_exporter("tops", repo).build()
+    return repo, get_exporter("tops", repo, topology="bus_branch").build()
 
 
 @pytest.fixture
@@ -34,17 +37,31 @@ def ps(exported):
     return system
 
 
-def simulate(ps, t_end, trip=None):
-    """Run to ``t_end`` seconds, tripping line ``trip`` at 0.5 s; return the
-    speeds of every generator at each step."""
-    solver = solvers.ModifiedEulerDAE(
-        ps.state_derivatives, ps.solve_algebraic, 0, ps.x_0.copy(), t_end, max_step=5e-3
+def make_solver(ps, t_end):
+    """The solver every simulation here steps, from the power flow's solution."""
+    return solvers.ModifiedEulerDAE(
+        ps.state_derivatives,
+        ps.solve_algebraic,
+        0,
+        ps.x_0.copy(),
+        v0=ps.v0.copy(),
+        t_end=t_end,
+        max_step=5e-3,
     )
+
+
+def simulate(ps, t_end, trip=None, *, open_switch=None):
+    """Run to ``t_end`` seconds, tripping line ``trip`` or opening switch
+    ``open_switch`` at 0.5 s; return the speeds of every generator at each step."""
+    solver = make_solver(ps, t_end)
     speeds, t, tripped = [], 0.0, False
     while t < t_end:
-        if trip and t > 0.5 and not tripped:
+        if (trip or open_switch) and t > 0.5 and not tripped:
             tripped = True
-            ps.lines["Line"].event(ps, trip, "disconnect")
+            if trip:
+                ps.apply_event("lines", "Line", trip, "disconnect")
+            else:
+                ps.apply_event("switches", "Switch", open_switch, "open")
         solver.step()
         t = solver.t
         speeds.append(ps.gen["GEN"].speed(solver.y, solver.v).copy())
@@ -102,6 +119,18 @@ def test_the_initial_state_is_an_equilibrium(ps):
     assert np.abs(ps.state_derivatives(0, ps.x_0, ps.v_0)).max() < 1e-8
 
 
+def test_the_solver_starts_from_the_power_flow_and_stops_at_its_end_time(ps):
+    """TOPS 0.4 put ``v0`` before the solvers' other arguments, so a call written
+    for older TOPS runs without an error, with its end time as the voltage guess
+    and no end time at all."""
+    power_flow = ps.v0.copy()
+
+    solver = make_solver(ps, 2.0)
+
+    assert solver.t_end == 2.0
+    assert np.allclose(solver.v, power_flow, atol=1e-6)
+
+
 def test_an_undisturbed_simulation_stays_at_equilibrium(ps):
     speeds = simulate(ps, 2.0)
 
@@ -116,48 +145,123 @@ def test_a_line_trip_is_survived(ps):
 
 
 @pytest.fixture(scope="module")
-def branched():
+def node_breaker():
     repo = load_nordic44(create_dynamic=True)
-    return repo, get_exporter("tops", repo, switches_as_branches=True).build()
+    return repo, get_exporter("tops", repo).build()
 
 
-@pytest.fixture
-def branched_ps(branched):
-    system = dps.PowerSystemModel(model=deepcopy(branched[1].model))
+def test_node_breaker_keeps_a_bus_per_node_and_a_switch_per_breaker(node_breaker):
+    repo, sim = node_breaker
+    switches = sim.model["switches"]["Switch"][1:]
+
+    # 89 nodes, of which the bays between open breakers are not joined to the
+    # slack bus: 15 are left out, with the 26 open breakers that bound them.
+    assert len(sim.model["buses"]) - 1 == 74
+    assert len(sim.ids["de_energised"]) == 15
+    assert len(sim.model["lines"]) - 1 == 67
+    # The breakers and disconnectors that join energised nodes, and the line
+    # with no impedance.
+    assert len(switches) == 30
+    assert all(row[3] for row in switches)
+    # Every branch the graph has out of service, which is every one of the 26
+    # open breakers, is gone with the bays it bounded.
+    assert not set(out_of_service_branches(repo)) & set(sim.ids["switches"].values())
+
+
+def test_the_node_breaker_model_starts_at_an_equilibrium(node_breaker):
+    system = dps.PowerSystemModel(model=deepcopy(node_breaker[1].model))
     system.init_dyn_sim()
-    return system
+
+    assert np.abs(system.state_derivatives(0, system.x_0, system.v_0)).max() < 1e-8
 
 
-def test_switches_as_branches_keeps_a_bus_per_node_and_a_line_per_switch(branched):
-    repo, sim = branched
-    breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID)["mRID"])
-
-    assert len(sim.model["buses"]) - 1 == 88
-    assert len(sim.model["lines"]) - 1 == 122
-    mapped = list(sim.ids["lines"].values())
-    assert len(mapped) == len(set(mapped))
-    assert breakers <= set(mapped)
-
-
-def test_the_branched_model_starts_at_an_equilibrium(branched_ps):
-    assert (
-        np.abs(branched_ps.state_derivatives(0, branched_ps.x_0, branched_ps.v_0)).max()
-        < 1e-8
-    )
-
-
-def test_a_breaker_can_be_tripped_live_through_its_line(branched, branched_ps):
-    repo, sim = branched
+def test_a_breaker_can_be_opened_live_through_its_switch(node_breaker):
+    repo, sim = node_breaker
     breakers = set(repo.query(L.Breakers).to_dataframe(mRID=F.mRID)["mRID"])
     closed = [
-        name
-        for name, mrid in sim.ids["lines"].items()
-        if mrid in breakers and name not in sim.ids["open_switches"]
+        row[0]
+        for row in sim.model["switches"]["Switch"][1:]
+        if row[3] and sim.ids["switches"][row[0]] in breakers
     ]
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
 
-    speeds = simulate(branched_ps, 3.0, trip=closed[0])
+    speeds = simulate(system, 3.0, open_switch=closed[0])
 
     assert np.isfinite(speeds).all()
+
+
+def test_a_switch_is_opened_and_closed_live_on_a_small_grid():
+    sim = get_exporter("tops", tiny_grid()).build()
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
+    switch = system.switches["Switch"]
+    before = system.y_bus_red.copy()
+
+    assert list(switch.connected) == [True]
+    system.apply_event("switches", "Switch", "B1", "open")
+    assert list(switch.connected) == [False]
+    assert abs(system.y_bus_red - before).max() == pytest.approx(
+        abs(switch.admittance[0])
+    )
+    system.apply_event("switches", "Switch", "B1", "close")
+    assert list(switch.connected) == [True]
+    assert abs(system.y_bus_red - before).max() == 0
+
+
+def test_a_branch_out_of_service_is_a_row_that_can_be_connected_live():
+    repo = tiny_grid(parallel_line=False, parallel_transformer=False)
+    sim = get_exporter("tops", repo).build()
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
+    line, trafo = system.lines["Line"], system.trafos["Trafo"]
+    before = system.y_bus_red.copy()
+
+    assert dict(zip(line.par["name"], line.connected, strict=True)) == {
+        "L1": True,
+        "L1b": False,
+    }
+    assert dict(zip(trafo.par["name"], trafo.connected, strict=True)) == {
+        "T1": True,
+        "T1b": False,
+    }
+    system.apply_event("lines", "Line", "L1b", "connect")
+    system.apply_event("trafos", "Trafo", "T1b", "connect")
+    assert line.connected.all() and trafo.connected.all()
+    assert abs(system.y_bus_red - before).max() > 0
+    system.apply_event("lines", "Line", "L1b", "disconnect")
+    system.apply_event("trafos", "Trafo", "T1b", "disconnect")
+    assert abs(system.y_bus_red - before).max() < 1e-9
+
+
+def _tripped_speed(**options):
+    """The mean speed deviation of the machines in Hz 20 s after a line trip, and
+    how far the model started from an equilibrium."""
+    repo = load_nordic44(create_dynamic=True)
+    sim = get_exporter("tops", repo, topology="bus_branch", **options).build()
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
+    start = np.abs(system.state_derivatives(0, system.x_0, system.v_0)).max()
+
+    speeds = simulate(system, 20.0, trip="420DAGALI-HAGAFOSS")
+
+    return speeds[-1].mean() * sim.model["f"], start
+
+
+def test_without_controllers_a_line_trip_leaves_the_frequency_off_for_good():
+    """The graph carries no governor, so nothing brings the frequency back."""
+    deviation, start = _tripped_speed()
+
+    assert start < 1e-8
+    assert abs(deviation) > 0.05
+
+
+@pytest.mark.parametrize("preset", ["kundur", "ieee39"])
+def test_added_controllers_bring_the_frequency_back_after_a_line_trip(preset):
+    deviation, start = _tripped_speed(defaults=preset, add_controllers=True)
+
+    assert start < 1e-8
+    assert abs(deviation) < 1e-3
 
 
 def test_the_sv_fallback_regulates_machines_without_a_target_to_the_solved_voltage(
@@ -181,7 +285,7 @@ def test_the_sv_fallback_regulates_machines_without_a_target_to_the_solved_volta
 
 def test_plls_measure_the_frequency_at_every_bus():
     repo = load_nordic44(create_dynamic=True)
-    sim = get_exporter("tops", repo, plls=True).build()
+    sim = get_exporter("tops", repo, plls=True, topology="bus_branch").build()
     ps = dps.PowerSystemModel(model=deepcopy(sim.model))
     ps.init_dyn_sim()
 
@@ -239,7 +343,7 @@ def controlled():
             vrmin=-0.05,
         )
     repo.commit()
-    return get_exporter("tops", repo).build()
+    return get_exporter("tops", repo, topology="bus_branch").build()
 
 
 @pytest.fixture

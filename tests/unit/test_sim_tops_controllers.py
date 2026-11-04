@@ -263,15 +263,6 @@ def test_a_dc1a_is_an_ieeet1_with_its_transducer_time_from_the_defaults():
     }
 
 
-def test_a_dc1a_without_a_transducer_time_is_an_error():
-    problems = _problems(exciter=DC1A)
-
-    assert len(problems) == 1
-    mrid, why = problems[0]
-    assert mrid == "EXC-G1"
-    assert "T_r" in why
-
-
 @pytest.mark.parametrize("dropped", ["tb", "tc"])
 def test_a_dc1a_with_a_lead_lag_cannot_be_an_ieeet1(dropped):
     exciter = ("ExcIEEEDC1A", {**DC1A[1], dropped: 2.0})

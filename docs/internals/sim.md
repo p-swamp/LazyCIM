@@ -72,34 +72,54 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
 
 ## How the TOPS tables are filled
 
-- **Buses.** `connectivity_buses` merges ConnectivityNodes through closed
-  switches and through lines with no impedance, which TOPS cannot take as a
-  branch. A bus is named after its smallest node mRID's name, with a short mRID
-  suffix when two buses share a name. Its `V_n` is the nominal voltage of the
-  node's container.
+- **Buses.** With `topology="node_breaker"` (the default) every ConnectivityNode
+  is a bus. With `"bus_branch"`, `connectivity_buses` merges ConnectivityNodes
+  through closed switches and through lines with no impedance, which TOPS cannot
+  take as a branch. A bus is named after its smallest node mRID's name, with a
+  short mRID suffix when two buses share a name. Its `V_n` is the nominal
+  voltage of the node's container.
 - **Lines.** Unit `Ohm`: `r` and `x` in ohm, `bch` in siemens, over the whole
-  line. CIM `length` is not used; Nordic44 carries 0.
+  line. CIM `length` is not used; Nordic44 carries 0. `connected` is false when
+  a terminal is disconnected; the row keeps its values, as TOPS keeps the
+  admittance of a branch out of service so that `connect` can stamp it. Its
+  buses count as used, and an incomplete line is an error whether or not it is
+  in service. A line with no impedance is a switch in a node-breaker model and
+  is merged into its bus in a bus-branch one; out of service it has no row there,
+  nor has one whose two ends a closed switch has merged.
 - **Transformers.** `R` and `X` are per unit on the first winding's `ratedU`
   and `ratedS`, the second winding referred across. The ratio is
   `(U2 / Vn_to) / (U1 / Vn_from)` where `U` is the winding's rated voltage moved
   by the tap changer, `neutralU * (1 + (step - neutralStep) * increment / 100)`,
   and `Vn` is the nominal voltage of the bus. It goes in `ratio_from`.
-- **Loads.** `p` and `q` as the graph has them, in MW and Mvar.
+  A transformer out of service is a row with `connected` false, in the same way.
+- **Loads.** `p` and `q` as the graph has them, in MW and Mvar. A load, shunt
+  or machine with a disconnected terminal is left out.
 - **Shunts.** `Q = b * sections * V_n^2` in Mvar; positive is capacitive.
 - **Generators.** CIM `p` is negative when generating, so `P = -p`. `V` is the
   `RegulatingControl.targetValue` over the bus voltage. The dynamics are the
   `SynchronousMachineTimeConstantReactance` of the machine over the `defaults`.
 - **Slack.** The bus of the in-service machine with the largest `ratedS`.
-- **Switches as branches.** With `switches_as_branches`, `connectivity_buses`
-  does not merge switches, so a bus is a node. Each switch with two terminals is
-  a `Line` in unit `pu` with `R = 0`, `B = 0` and `X = switch_impedance`. TOPS
-  has no initial state for a line, and the power flow builds its admittance
-  matrix from every row, so an open switch cannot simply be left disconnected:
-  by default it gets `X = open_impedance`, and with `open_switches="post_init"`
-  it is exported closed and tripped by `disconnect_open_switches` once
-  `init_dyn_sim` has built the reduced matrix, which is what `Line.event` edits.
-  A switch with a disconnected terminal counts as open. A switch whose name is a
-  line's gets a short mRID suffix.
+- **Switches.** In a node-breaker model each switch with two terminals is a row
+  of the `Switch` table: `name`, `from_bus`, `to_bus` and `closed`, which is false
+  when the graph has it open or one of its terminals disconnected. A line with no
+  impedance is one too, under the line's name and mRID, closed while both its
+  terminals are connected. TOPS reads a `y` column as the admittance of a closed
+  switch, per unit on the system base. Its own default is a conductance, `1e5`,
+  which leaves the load flow singular on Nordic44 whatever its size (1e5 to
+  1e-2 were tried) and converges with any admittance that has an inductive part,
+  so the exporter always writes `y`, `-1e4j` by default. A table holding only
+  its header is ignored by TOPS, so with no switch there is no `switches` entry. Names are unique across lines and switches: a switch whose
+  name a line or an earlier switch took gets a short mRID suffix. A bus-branch
+  model has no switch.
+- **De-energised parts.** After every row is built, a walk from the slack bus
+  over the lines and transformers with `connected` and the closed switches
+  (`topology.reachable`) finds the buses it reaches. The rest is left out, in
+  both topologies, with everything on it: lines, transformers and switches with
+  an end there, loads, shunts and machines, the controllers of those machines
+  and their PLLs. Their buses are in `ids["de_energised"]`, and their nodes stay
+  in `ids["node_to_bus"]`. A `slack_bus` the model has no bus for is an error,
+  since nothing would be reachable. An open breaker between two energised buses
+  is kept, as `closed` false.
 - **Voltage target.** `voltage_fallback="sv"` reads the `SvVoltage` of the
   terminal's TopologicalNode, in kV. A node with `v = 0` is dead and counts as
   having no state, as does a terminal with no TopologicalNode, which reads back
@@ -124,9 +144,26 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   | `IEESGO.P_N` | `mwbase` |
 
   `ExcIEEEDC1A` becomes `IEEET1` only when its lead-lag `tb`, `tc` is zero, and
-  `IEEET1.T_r` has no CIM attribute, so it comes from `defaults`. A `PssIEEE1A`
+  `IEEET1.T_r` has no CIM attribute, so it is the 0.02 s of TOPS's own K2A test
+  unless `defaults` gives it. A `PssIEEE1A`
   with `a1`, `a2` or `t6` non-zero, unequal limits, or an input other than the
   speed, has no `STAB1` equivalent.
+
+- **Defaults.** `defaults` is read as a list of layers, each a preset, a dict or
+  a function, merged in order over a built-in `T_r`; the parameters of a
+  controller model merge by column. A machine's columns and its controllers'
+  both come from the merged layers, and the graph wins over the result. A preset
+  is `lazycim._typical_dynamics`: the data of TOPS 0.6's `k2a` and
+  `ieee39_all_ctrl`, copied so that the exporter never imports TOPS, with an
+  integration test that fails if TOPS's own numbers move. A machine takes the set
+  of the nearest `S_n`, equal ones in the order TOPS lists them.
+- **Added controllers.** With `add_controllers`, a `TGOV1` and a `SEXS` are
+  written for each exported machine that has no governor or no exciter of the
+  graph. Each is named after its machine and points at the machine's mRID in
+  `ids`, which is why `ids["added"]` lists them as `"gov/G1"` and `"avr/G1"`.
+  They are made before the de-energised parts are left out, which takes them
+  with their machine. On Nordic44 they bring the frequency back after a line trip
+  (0.09 Hz off for good without them, 0 Hz at 20 s with either preset).
 
 ## How a refresh works
 
@@ -155,21 +192,91 @@ raise the repository's `batch_size` to cut those.
 A refresh that finds nothing moved stops after step 1: `Tables.refresh` returns
 false and `refresh()` returns an empty delta without converting or comparing
 the models. What it still does is compare, frame by frame, the rows before and
-after, which is Python work rather than queries; on Nordic44 it takes about
-half a second on a laptop.
+after, which is Python work rather than queries. That comparison is vectorised
+per frame and each row's mRID is resolved once, and only if the row changed; on
+Nordic44 on a laptop an idle refresh went from 0.10 s to 0.06 s, and one with
+everything expired from 0.30 s to 0.15 s. Work counters in
+`tests/performance/test_live_frame_costs.py` pin it: no cell compared when
+nothing differs, one mRID resolved per row.
 
 Row names come from `unique_names`, which looks at the whole set of objects, so
 a rename can rename its neighbours. The delta then shows rows removed and
 added, and `rebuilt` is set.
+
+## How a live simulation follows the graph
+
+`lazycim.sim.tops_live` is the only module that runs TOPS. `apply()` reads TOPS
+through the `ps` it is given and `LiveTops` imports TOPS when one is made, so the
+package imports without the `tops` extra.
+
+**A delta becomes events.** `apply(ps, delta, baseline)` turns each
+`RowChange` into what TOPS has for it, and reports what it has not, which is
+never dropped silently:
+
+| Change | Applied as |
+|---|---|
+| a line or transformer `connected` | `apply_event("lines"` or `"trafos"`, ..., `"connect"` or `"disconnect")` |
+| a switch `closed` | `"open"` or `"close"`; TOPS ignores one already in that state, so the graph can echo a command |
+| a load `P` or `Q` | `"set_power"` (a constant impedance at the initial voltage) |
+| a machine `V` | the exciter's `bias` |
+| a machine `P` | the governor's `bias`, or the machine's `P_m` input with no governor |
+| anything else | "not followed live" |
+
+TOPS has no setpoint event for a machine, so a change moves a bias. The bias is
+set from a frozen `Baseline` read when the system was built (the value at the
+start plus the change from the graph's value then), never added to what it is
+now, so applying the same change twice leaves the same state. A power change in
+MW is divided by the machine's `P_nom` to per unit, then scaled to the
+governor's own convention: `R` for `TGOV1`, `R / A_t` for `HYGOV`,
+`P_nom / P_N` for `IEESGO` (1 when `P_N` is 0). TOPS reads the machine's power
+factor as `PF_n` in one place and `cosphi_n` in another, which is why a table
+that gives one can disagree with itself.
+
+**A rebuild keeps the clock and the schedule.** What `apply` cannot absorb
+(`delta.rebuilt`: rows came or went, or a bus column changed) builds the system
+again from the model as it is, and the simulation starts over at steady state.
+`LiveTops.time` is `offset + sol.t`, the offset being the time when the system
+was built, and the events not yet applied are carried over on that clock; one
+whose object has left the model is reported as dropped. If the new system
+cannot be built, the running one goes on and the message says why, and the
+stale flag stays set so that the next `follow()` tries again.
+
+**Real time.** `RealTimeSimulator` always starts from `ps.x0`, so `realtime()`
+replaces its solver by one at the current state. While it runs, `apply` is
+handed a stand-in whose `apply_event` is `submit`, which the simulator applies
+between frames; a rebuild raises, because it would replace the system under a
+running thread.
+
+**Reading and steering by CIM object.** Names, switches and branches are found
+through `sim.ids`, and where each sits in TOPS's arrays is computed once per
+system (`node_to_bus` maps a node or a terminal's node to its bus). A reading is
+`I_from`/`I_to` times 1000 for amperes; a switch has no `I_to` in TOPS 0.6, so
+its second end is the first reversed. The frequency is `f_n * (1 + freq_est)` of
+the bus's `PLL1`.
+
+**What the simulation did to the graph.** `cim_changes()` is a log of commands
+(`open`, `close`) and of the scheduled events that have fired, found by how far
+the schedule's index has moved, so no step has to look at them. It is drained
+before a rebuild or a new schedule replaces the index. What `follow()` applied
+came from the graph and is not in it. A command in real time is held until a
+frame has run since it and it is not among the simulator's `rejected` events,
+because TOPS says nothing when `submit()`'s event is applied.
+
+**Limits.** `limit()` reads every `CurrentLimit` once per system, keeps the one
+with no acceptable duration, else the longest, and the lowest value among
+equals. `breakers_isolating()` is the topology helper, over the graph's own
+switch states.
 
 ## Checked against
 
 The Nordic44 model with `create_dynamic=True` runs in TOPS: the initial state is
 an equilibrium, an undisturbed simulation stays there, and a line trip is
 survived (`tests/integration/test_sim_tops.py`). So it is with
-`switches_as_branches` (88 buses, 122 lines, a breaker tripped live), with
 `plls`, and with a governor, an exciter and a stabilizer on each of the 80
-machines. Voltages of the power flow
+machines, as a bus-branch model, and the node-breaker one does too: 74 buses, 67
+lines and 30 closed switches, the other 15 nodes and the 26 open breakers that
+bound them being de-energised (`tests/integration/test_sim_tops.py`). Voltages
+of the power flow
 match the state variables of the model exactly on the buses with a machine and
 within 3% on the others. Ignoring the tap changers makes that 4.3%, and
 reversing them 6%, so the tap handling is right and what is left comes from the

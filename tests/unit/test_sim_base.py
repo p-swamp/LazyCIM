@@ -237,3 +237,135 @@ def test_a_refresh_that_hits_a_problem_leaves_the_model_as_it_was(
         drifting.refresh()
 
     assert drifting.sim.model == before
+
+
+# ======================================================
+# Groups of tables
+# ======================================================
+
+
+class Grouped(Exporter):
+    """A target with groups that hold a table per TOPS model, as TOPS has them."""
+
+    machines: ClassVar[list[list]] = []
+    governors: ClassVar[dict[str, list[list]]] = {}
+    slack: ClassVar[str] = "B1"
+
+    #: Each governor model has columns of its own.
+    droop: ClassVar[dict[str, str]] = {"TGOV1": "R", "HYGOV": "r"}
+
+    def convert(self):
+        model = {
+            "slack_bus": self.slack,
+            "generators": {"GEN": [["name", "H"], *map(list, self.machines)]},
+            "gov": {
+                kind: [["name", "gen", self.droop[kind]], *map(list, rows)]
+                for kind, rows in self.governors.items()
+            },
+        }
+        ids = {
+            "generators": {row[0]: f"uuid-{row[0]}" for row in self.machines},
+            "gov": {
+                row[0]: f"uuid-{row[0]}"
+                for rows in self.governors.values()
+                for row in rows
+            },
+        }
+        return SimModel(model, ids)
+
+
+@pytest.fixture
+def grouped(monkeypatch):
+    register("grouped")(Grouped)
+    monkeypatch.setattr(Grouped, "machines", [["G1", 4.0], ["G2", 5.0]])
+    monkeypatch.setattr(
+        Grouped,
+        "governors",
+        {"TGOV1": [["GV1", "G1", 0.05]], "HYGOV": [["GV2", "G2", 0.04]]},
+    )
+    monkeypatch.setattr(Grouped, "slack", "B1")
+    exporter = get_exporter("grouped", object())
+    exporter.build()
+    return exporter
+
+
+def test_a_group_with_nothing_changed_reports_nothing(grouped):
+    assert not grouped.refresh()
+
+
+def test_a_value_in_any_table_of_a_group_is_reported(grouped, monkeypatch):
+    monkeypatch.setattr(
+        Grouped,
+        "governors",
+        {"TGOV1": [["GV1", "G1", 0.06]], "HYGOV": [["GV2", "G2", 0.03]]},
+    )
+
+    delta = grouped.refresh()
+
+    assert delta.changes == [
+        RowChange("gov/TGOV1", "GV1", "uuid-GV1", "R", old=0.05, new=0.06),
+        RowChange("gov/HYGOV", "GV2", "uuid-GV2", "r", old=0.04, new=0.03),
+    ]
+
+
+def test_a_group_with_one_table_is_keyed_the_same_way(grouped, monkeypatch):
+    monkeypatch.setattr(Grouped, "machines", [["G1", 4.5], ["G2", 5.0]])
+
+    delta = grouped.refresh()
+
+    assert delta.changes == [
+        RowChange("generators/GEN", "G1", "uuid-G1", "H", old=4.0, new=4.5)
+    ]
+
+
+def test_rows_that_come_and_go_in_a_table_of_a_group_are_named(grouped, monkeypatch):
+    monkeypatch.setattr(
+        Grouped,
+        "governors",
+        {"TGOV1": [["GV1", "G1", 0.05]], "HYGOV": [["GV3", "G3", 0.04]]},
+    )
+
+    delta = grouped.refresh()
+
+    assert delta.added == [("gov/HYGOV", "GV3")]
+    assert delta.removed == [("gov/HYGOV", "GV2")]
+    assert delta.changes == []
+
+
+def test_a_table_that_appears_or_goes_adds_or_removes_its_rows(grouped, monkeypatch):
+    monkeypatch.setattr(Grouped, "governors", {"TGOV1": [["GV1", "G1", 0.05]]})
+    gone = grouped.refresh()
+
+    monkeypatch.setattr(
+        Grouped,
+        "governors",
+        {"TGOV1": [["GV1", "G1", 0.05]], "HYGOV": [["GV2", "G2", 0.04]]},
+    )
+    back = grouped.refresh()
+
+    assert gone.removed == [("gov/HYGOV", "GV2")] and gone.added == []
+    assert back.added == [("gov/HYGOV", "GV2")] and back.removed == []
+
+
+def test_a_governor_that_changes_model_is_a_row_removed_and_another_added(
+    grouped, monkeypatch
+):
+    monkeypatch.setattr(
+        Grouped,
+        "governors",
+        {"TGOV1": [["GV1", "G1", 0.05], ["GV2", "G2", 0.04]]},
+    )
+
+    delta = grouped.refresh()
+
+    assert delta.removed == [("gov/HYGOV", "GV2")]
+    assert delta.added == [("gov/TGOV1", "GV2")]
+
+
+def test_a_group_is_never_mistaken_for_a_setting_of_the_model(grouped, monkeypatch):
+    monkeypatch.setattr(Grouped, "slack", "B2")
+    monkeypatch.setattr(Grouped, "machines", [["G1", 4.5], ["G2", 5.0]])
+
+    delta = grouped.refresh()
+
+    assert [c.component for c in delta.changes] == ["generators/GEN", "model"]

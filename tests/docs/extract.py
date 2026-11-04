@@ -15,10 +15,16 @@ The rules:
 ``<!-- skip -->``
     Placed on the line before a fence, exempts that one block. For the rare
     example that cannot run, such as one that connects to a real endpoint.
+``<!-- requires: tops, matplotlib -->``
+    Placed on the line before a fence, names the packages that one block needs.
+    The block is still extracted; the runner skips it, and only it, when one of
+    them cannot be imported. For an example that needs an optional extra, so a
+    plain ``uv sync --extra tests`` still runs the rest of the page.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import textwrap
 from dataclasses import dataclass
@@ -28,6 +34,9 @@ _FENCE = re.compile(r"^(?P<indent>\s*)(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 
 #: Marks the following block as not to be executed.
 _SKIP = "<!-- skip -->"
+
+#: Names the packages the following block needs, comma separated.
+_REQUIRES = re.compile(r"^<!--\s*requires:\s*(?P<names>[^>]*?)\s*-->$")
 
 
 @dataclass(frozen=True)
@@ -40,6 +49,26 @@ class ExampleBlock:
     index: int
     #: 1-based line of the opening fence, for error messages.
     line: int
+    #: Packages the block imports that are optional extras.
+    requires: tuple[str, ...] = ()
+
+
+def missing_requirements(block: ExampleBlock) -> tuple[str, ...]:
+    """The packages ``block`` needs that cannot be imported here.
+
+    Parameters
+    ----------
+    block : ExampleBlock
+        A block from :func:`extract_examples`.
+
+    Returns
+    -------
+    tuple[str, ...]
+        In the order the block names them; empty when it can run.
+    """
+    return tuple(
+        name for name in block.requires if importlib.util.find_spec(name) is None
+    )
 
 
 def _is_python(info: str) -> bool:
@@ -87,6 +116,8 @@ def extract_examples(markdown: str) -> list[ExampleBlock]:
     body: list[str] = []
     start_line = 0
     skip_next = False
+    requires_next: tuple[str, ...] = ()
+    requires: tuple[str, ...] = ()
 
     for number, line in enumerate(lines, start=1):
         match = _FENCE.match(line.rstrip("\n"))
@@ -95,12 +126,18 @@ def extract_examples(markdown: str) -> list[ExampleBlock]:
             if match is None:
                 if line.strip() == _SKIP:
                     skip_next = True
+                elif needs := _REQUIRES.match(line.strip()):
+                    requires_next = tuple(
+                        name.strip() for name in needs["names"].split(",")
+                    )
                 continue
 
             open_marker = match["marker"]
             open_indent = match["indent"]
             collecting = _is_python(match["info"]) and not skip_next
+            requires = requires_next
             skip_next = False
+            requires_next = ()
             body = []
             start_line = number
             continue
@@ -119,7 +156,12 @@ def extract_examples(markdown: str) -> list[ExampleBlock]:
                 source = textwrap.dedent("".join(body))
                 if source.strip():
                     blocks.append(
-                        ExampleBlock(source=source, index=len(blocks), line=start_line)
+                        ExampleBlock(
+                            source=source,
+                            index=len(blocks),
+                            line=start_line,
+                            requires=requires,
+                        )
                     )
             open_marker = None
             collecting = False
