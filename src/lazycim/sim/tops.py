@@ -390,14 +390,19 @@ class TopsExporter(Exporter):
         Row names are distinct across the classes read together. Each class is
         read for its own objects only, not its subclasses: the classes read
         together may be a class and its subclasses, as the loads are.
+
+        An object typed as more than one of the classes is read once: for a
+        switch that is also a breaker, a second row would sit beside the first,
+        and opening one would leave the other closed.
         """
-        rows = [
-            row
+        found = {
+            row.mRID: row
             for token in tokens
             for row in self.tables.query(token, polymorphic=False)
             .to_dataframe(mRID=F.mRID, name=F.name, **columns)
             .itertuples()
-        ]
+        }
+        rows = list(found.values())
         names = unique_names([r.mRID for r in rows], [r.name for r in rows])
 
         return [(row, names[row.mRID]) for row in rows]

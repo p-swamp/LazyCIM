@@ -8,7 +8,7 @@ from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim import RowChange, SimExportError, get_exporter
 from lazycim.sim.tops import TopsExporter
 
-from ..fixtures.sim_grid import CIM, ID, NAME, RDF_TYPE, tiny_grid
+from ..fixtures.sim_grid import CIM, ID, NAME, RDF_TYPE, tiny_grid, uri
 
 
 @pytest.fixture
@@ -37,6 +37,19 @@ def test_a_load_whose_class_is_a_kind_of_energy_consumer_is_exported_once():
     sim = get_exporter("tops", repo).build()
 
     assert [row["name"] for row in _rows(sim.model["loads"])] == ["LD1"]
+
+
+def test_a_breaker_typed_as_switch_and_breaker_is_exported_once():
+    # A breaker read both as a Switch and as a Breaker must not become two
+    # parallel rows: opening one would leave the other closed.
+    repo = tiny_grid()
+    repo.db.graph.add((URIRef(uri("B1")), URIRef(RDF_TYPE), URIRef(f"{CIM}Switch")))
+    repo.refresh_all()
+
+    sim = get_exporter("tops", repo).build()
+
+    assert [row["name"] for row in _rows(sim.model["switches"]["Switch"])] == ["B1"]
+    assert sim.ids["switches"] == {"B1": "B1"}
 
 
 def test_tops_is_registered():
