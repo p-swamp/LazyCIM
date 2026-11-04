@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.2.3](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.2...lazycim-v0.2.3) (2026-11-03)
+
+
+### Features
+
+* **corpus:** pin the Nordic44 DiagramLayout data and its RDFS profile ([3c91253](https://github.com/p-swamp/LazyCIM/commit/3c9125367667334bda29d00ecc63409ffc9a49e5))
+* **viz:** add Layout, its sidecar and automatic layouts ([35fffcd](https://github.com/p-swamp/LazyCIM/commit/35fffcda1374fe8150107a962fcc524181e453be))
+* **viz:** add paper presets and a colour-blind-safe voltage palette ([e4d9b25](https://github.com/p-swamp/LazyCIM/commit/e4d9b25bbef190df949a5c4f001a9a7357984847))
+* **viz:** add scene primitives, IEC symbols and label placement ([fbb2a23](https://github.com/p-swamp/LazyCIM/commit/fbb2a23d1a3c6cbc0c263e12fec87007e17f98d6))
+* **viz:** build a topology scene, with overlays and a legend ([4004395](https://github.com/p-swamp/LazyCIM/commit/40043959bc880c5be16c7966f580e5fbfacb6136))
+* **viz:** build single-line diagrams ([9db15d2](https://github.com/p-swamp/LazyCIM/commit/9db15d2b722adbd3e22667e326beedfc809affac))
+* **viz:** choose the map projection of a geographic layout ([cd251cb](https://github.com/p-swamp/LazyCIM/commit/cd251cba89f881fcb0da509f99b7ef99cb91738d))
+* **viz:** choose what to draw with composable selections ([0b13095](https://github.com/p-swamp/LazyCIM/commit/0b13095da328f78cc7e86767e4c7e925d0de95a1))
+* **viz:** clip a polygon to a box, and fill a region without its outline ([4eb89a7](https://github.com/p-swamp/LazyCIM/commit/4eb89a7cdff936e7505cd70b64908c26047ef224))
+* **viz:** draw land and sea under a map with figure.land() ([982268d](https://github.com/p-swamp/LazyCIM/commit/982268d118c993e9f101a1721aaa1b9ec8bdc581))
+* **viz:** draw maps in any coordinate system pyproj knows ([addd97f](https://github.com/p-swamp/LazyCIM/commit/addd97f4ec3dd5cca13ce2ec2d51f8be705ece27))
+* **viz:** explore a drawing as interactive Plotly HTML ([281d578](https://github.com/p-swamp/LazyCIM/commit/281d578a6283960141071c29daa5e018e3a68d02))
+* **viz:** extract a GridGraph from a repository ([69febfc](https://github.com/p-swamp/LazyCIM/commit/69febfcbb420d90c16ecbb6967d2b6168ba1c744))
+* **viz:** place a grid on its GL coordinates or a DL diagram ([8ed2f85](https://github.com/p-swamp/LazyCIM/commit/8ed2f85f1913165ac5b67f32a2a0d32293e2c389))
+* **viz:** plan busbar ports and route orthogonal links ([72d1009](https://github.com/p-swamp/LazyCIM/commit/72d10091c886b34d84039cf2c7bebb35258b3dc5))
+* **viz:** register a kind again from a notebook, and unregister one ([80b8456](https://github.com/p-swamp/LazyCIM/commit/80b84561c742edc67c8d6dd5884fa70fe8887e5f))
+* **viz:** show a solved case: voltages, loading and flows ([4a33b9a](https://github.com/p-swamp/LazyCIM/commit/4a33b9a14c021d0b5103bc90455c89300787a287))
+* **viz:** warn about targets a figure does not have, and check value options at once ([580368d](https://github.com/p-swamp/LazyCIM/commit/580368db5756ec796eb58da11f931ea82654b458))
+* **viz:** write drawings as TikZ for LaTeX ([b59cb93](https://github.com/p-swamp/LazyCIM/commit/b59cb9372e9d9618f6b5cf843e1eef7f6e829d36))
+
+
+### Bug Fixes
+
+* **viz:** draw a figure again after its layout is edited ([85c0b73](https://github.com/p-swamp/LazyCIM/commit/85c0b736de1f9f67a4a50e6ee0dc6a0dcc7fa0f1))
+* **viz:** give links separate tracks when their channels only overlap ([f1e02ed](https://github.com/p-swamp/LazyCIM/commit/f1e02ed2fd5988b3f84fc15e1093dc9539c4033a))
+* **viz:** keep shapes on a Mercator map ([df8250d](https://github.com/p-swamp/LazyCIM/commit/df8250d72028cfdeb3ff85f0d11e12d14d13d252))
+* **viz:** let level="auto" choose a level the kind can draw ([f54710c](https://github.com/p-swamp/LazyCIM/commit/f54710cdd92b54e152d75e46b1bbed3c0ede4cb9))
+* **viz:** make the stress layout reproducible everywhere, and stop it when it settles ([71b8a5e](https://github.com/p-swamp/LazyCIM/commit/71b8a5eb82d31cc01aafdc448c331e82bf053afd))
+* **viz:** paint Plotly traces in the scene's drawing order ([ce1e4bc](https://github.com/p-swamp/LazyCIM/commit/ce1e4bcedaf830b89f919aa6ca8e68bc04a59142))
+* **viz:** read the coordinate system a model's positions are in ([ffca928](https://github.com/p-swamp/LazyCIM/commit/ffca92801e9ac548979083c436587895644f3a8c))
+* **viz:** route single-line diagram links round the bars they do not join ([e1765be](https://github.com/p-swamp/LazyCIM/commit/e1765bebc43d8fd3247dc9707c8dfbd70339080e))
+* **viz:** size the page to the bars a layout gives a length ([b5b6242](https://github.com/p-swamp/LazyCIM/commit/b5b624250c61deff6adc22d3709e1c9efc723c19))
+* **viz:** skip non-finite values and flows, and read numbers one way ([8a7445d](https://github.com/p-swamp/LazyCIM/commit/8a7445deb7207365a5bc51a8e8b6f61326933836))
+* **viz:** turn round a flow read at a branch's far end, and load each end on its own ([6f61fa7](https://github.com/p-swamp/LazyCIM/commit/6f61fa79757386585b793acbfee30de120027727))
+* **viz:** write any colour as six hex digits in TikZ ([7721c18](https://github.com/p-swamp/LazyCIM/commit/7721c186f042f547117a46079194b31891878b03))
+
+
+### Performance
+
+* **viz:** lay out large grids by sparse stress ([1309d2e](https://github.com/p-swamp/LazyCIM/commit/1309d2e940a26d29777c1f0294511d0b9f032768))
+
+
+### Documentation
+
+* **examples:** add notebooks that draw Nordic44 and Svedala ([d901fd1](https://github.com/p-swamp/LazyCIM/commit/d901fd18cd341ff8876611d5462060e51f88ff3d))
+* **viz:** add the drawing guide and API reference ([39be558](https://github.com/p-swamp/LazyCIM/commit/39be558025867122966013235d4c18b4873d602a))
+
 ## [0.2.2](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.1...lazycim-v0.2.2) (2026-10-16)
 
 
