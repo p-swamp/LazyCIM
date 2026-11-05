@@ -633,7 +633,7 @@ class LiveTops:
             self.ps.solve_algebraic,
             0,
             sol.y.copy(),
-            sol.v.copy(),
+            v0=sol.v.copy(),
             max_step=self.dt,
             first_step=self.dt,
         )
