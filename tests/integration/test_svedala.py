@@ -36,7 +36,12 @@ from lazycim.export import ProfileIndex
 
 from ..fixtures.corpora import CorpusUnavailable, svedala_files, svedala_profile_files
 
-pytestmark = [pytest.mark.integration, pytest.mark.slow]
+# Validating the source and each export takes minutes.
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.slow,
+    pytest.mark.timeout(900),
+]
 
 CIM = "http://iec.ch/TC57/CIM100#"
 NC = "https://cim4.eu/ns/nc#"

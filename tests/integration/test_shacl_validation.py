@@ -21,7 +21,8 @@ from lazycim import F, L
 
 CIM = "http://iec.ch/TC57/CIM100#"
 
-pytestmark = pytest.mark.integration
+# pySHACL over a whole profile takes minutes, about three on a laptop.
+pytestmark = [pytest.mark.integration, pytest.mark.timeout(900)]
 
 
 def violation_counts(result) -> dict[str, int]:
