@@ -10,6 +10,7 @@ never silent, and stored data is never rewritten.
 
 from __future__ import annotations
 
+import pickle
 import warnings
 from typing import ClassVar
 
@@ -18,6 +19,7 @@ from rdflib import Literal, URIRef
 
 from lazycim import CIMRepository, F, L, NamespaceAliasWarning, NamespaceWarning
 from lazycim._namespaces import NamespaceRegistry
+from lazycim.namespaces import NamespaceAlias
 
 from ..conftest import RecordingRDFStore, reported_outside_lazycim
 from ..fixtures.namespaces import (
@@ -507,3 +509,15 @@ def test_a_prefix_the_user_named_is_not_taken_over():
 
     assert prefixes["eu"] == "http://mine/ns#"
     assert prefixes["eu1"] == EU
+
+
+def test_the_alias_warning_can_be_rebuilt_from_its_arguments():
+    """pytest-xdist sends a warning to the controller as its class and ``args``."""
+    alias = NamespaceAlias(EU, "http://canonical/ns#", 6, 32, True, True)
+    warning = NamespaceAliasWarning(alias)
+
+    rebuilt = type(warning)(*warning.args)
+
+    assert rebuilt.alias == alias
+    assert str(rebuilt) == str(warning)
+    assert pickle.loads(pickle.dumps(warning)).alias == alias

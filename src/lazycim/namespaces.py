@@ -37,9 +37,15 @@ class NamespaceAliasWarning(NamespaceWarning):
     """
 
     def __init__(self, alias: NamespaceAlias) -> None:
+        # The alias is the only argument, so that the warning can be rebuilt
+        # from its ``args``, as pickle and pytest-xdist do.
+        super().__init__(alias)
         self.alias = alias
+
+    def __str__(self) -> str:
+        alias = self.alias
         same_prefix = "yes" if alias.same_prefix else "no"
-        super().__init__(
+        return (
             f"{alias.data_uri} is used in the data and {alias.canonical_uri} in "
             f"the ontology; {alias.matched} of {alias.total} names match "
             f"(same prefix: {same_prefix}), so they are treated as the same "
