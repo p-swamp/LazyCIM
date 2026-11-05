@@ -79,6 +79,10 @@ docs = [
 tests = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
+    # Parallel unit runs (`-n auto`), and a time limit per test, so a test that
+    # never ends fails by name instead of using up the job's time.
+    "pytest-xdist>=3.6.0",
+    "pytest-timeout>=2.3.0",
     "requests-mock>=1.12.0",
     "LazyCIM[graphdb]",
     "LazyCIM[viz]",
@@ -204,6 +208,9 @@ ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test that goes over this fails by name, with a traceback, instead of
+# using up the CI job's time. The tests that need longer say so with a mark.
+timeout = 300
 addopts = "--strict-markers -m 'not integration and not docs'"
 markers = [
     "integration: end-to-end tests against real CGMES corpora (deselected by default)",
