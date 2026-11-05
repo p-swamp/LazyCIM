@@ -139,15 +139,17 @@ jobs:
 
       # The 95% gate is applied once, on the combined report, so a partial run
       # here must not fail on coverage alone.
-      - name: Run the default (non-integration) suite
+      # In parallel: serially the suite takes about 18 minutes on Python 3.12.
+      # The docs tier has its own job, whose coverage joins the combined report.
+      - name: Run the unit suite
         if: runner.os == 'Linux'
         run: >
-          uv run pytest -m "not integration"
+          uv run pytest -m "not integration and not docs" -n auto --durations=25
           --cov --cov-report= --cov-fail-under=0
 
       - name: Run the unit suite
         if: runner.os != 'Linux'
-        run: uv run pytest -m "not integration and not docs"
+        run: uv run pytest -m "not integration and not docs" -n auto --durations=25
 
       # pytest-cov writes a single combined `.coverage`; rename it so the
       # artifacts stay distinct and `coverage combine` picks them all up.
@@ -186,7 +188,7 @@ jobs:
   integration:
     name: Integration (real CGMES corpora)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 70
     permissions:
       contents: read
     steps:
@@ -231,13 +233,16 @@ jobs:
 
       # Includes the SHACL tier, which validates Nordic44 through KGVerifyPy
       # before and after LazyCIM edits. pySHACL over the Equipment profile
-      # takes a few minutes, hence the raised timeout.
+      # takes a few minutes. The tier took 25 minutes on a laptop, so the step
+      # has twice that; each test is also limited by pytest-timeout, so a hung
+      # one fails by name before the step does. Serial: the tests share one
+      # Oxigraph server and the corpus cache.
       - name: Run integration tests
-        timeout-minutes: 30
+        timeout-minutes: 60
         env:
           OXIGRAPH_URL: http://127.0.0.1:7878
         run: >
-          uv run pytest -m integration
+          uv run pytest -m integration --durations=25
           --cov --cov-report= --cov-fail-under=0
 
       - name: Name the coverage data
