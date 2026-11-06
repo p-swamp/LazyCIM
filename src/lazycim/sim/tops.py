@@ -59,6 +59,19 @@ voltage_fallback : str | None
     ``None`` (default) reports it as an error. ``"sv"`` takes the voltage the
     state variables hold at its terminal, else the nominal voltage of its bus.
     ``"nominal"`` takes the nominal voltage.
+unreachable : str
+    What becomes of the buses no branch in service joins to the slack bus, and
+    of what is on them. ``"drop"`` (default) leaves them out of the model, which
+    TOPS can then initialise: its load flow fails on a part cut off from the
+    slack bus. A branch with one end there goes too, since TOPS has no row for
+    half a branch, so bringing the part back adds rows, which a refresh reports
+    as ``rebuilt``. ``"keep"`` keeps every row: cutting a part off or bringing
+    it back is a ``connected`` or ``closed`` value that changed, as for any
+    other branch, and the model is the grid as it is, islands included. Either
+    way ``sim.ids["de_energised"]`` lists the buses cut off now;
+    :func:`drop_unreachable` leaves them out of a kept model later.
+    :class:`~lazycim.sim.tops_live.LiveTops` keeps them by default, and decides
+    itself what of them it can build.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -144,6 +157,7 @@ _REMOVED_OPTIONS = {
     "switch_impedance": "a closed switch has the admittance switch_admittance",
 }
 _VOLTAGE_FALLBACKS = (None, "sv", "nominal")
+_UNREACHABLE = ("drop", "keep")
 _PLL_DEFAULTS = {"T_filter": 0.1}
 
 
@@ -169,6 +183,80 @@ def _merged(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
 
 #: The columns that name a bus. A value that moves in one of them rewires the model.
 _BUS_COLUMNS = {"bus", "from_bus", "to_bus"}
+
+#: The components whose rows are branches, which ``ids["out_of_service"]`` lists.
+_BRANCH_TABLES = ("lines", "transformers", "switches")
+
+#: The component of ``SimModel.ids`` that a key of the model holds, where they differ.
+_IDS_OF = {"pll": "plls"}
+
+
+def drop_unreachable(model: dict[str, Any], dead: set[str]) -> dict[str, set[str]]:
+    """Leave the buses ``dead`` out of a TOPS model, with every row on them.
+
+    That is each branch with an end there, each load, shunt, machine and PLL
+    there, and the controllers of the machines left out. A table of a model
+    that is left with no row goes, as TOPS ignores it anyway, save the
+    machines'. ``model`` is changed in place.
+
+    Parameters
+    ----------
+    model : dict[str, Any]
+        A TOPS model dict, as :class:`TopsExporter` writes it.
+    dead : set[str]
+        Names of buses, such as those of ``sim.ids["de_energised"]``.
+
+    Returns
+    -------
+    dict[str, set[str]]
+        The names of the rows left out, by the component of
+        :attr:`~lazycim.sim.SimModel.ids` that lists them (``"buses"``,
+        ``"lines"``, ``"plls"``, ``"gov"``, ...). Components that lost none are
+        not there.
+    """
+    gone: dict[str, set[str]] = defaultdict(set)
+
+    def keep(component: str, table: list[list[Any]], rows_out) -> list[list[Any]]:
+        header, *rows = table
+        kept = [header]
+        for row in rows:
+            if rows_out(dict(zip(header, row, strict=False))):
+                gone[_IDS_OF.get(component, component)].add(row[0])
+            else:
+                kept.append(row)
+        return kept
+
+    def on_dead(values: dict[str, Any]) -> bool:
+        return any(values.get(column) in dead for column in _BUS_COLUMNS)
+
+    def tables(predicate) -> None:
+        for component, value in list(model.items()):
+            if component == "buses":
+                continue
+            if isinstance(value, list) and value and isinstance(value[0], list):
+                model[component] = keep(component, value, predicate)
+            elif isinstance(value, dict):
+                for kind, table in list(value.items()):
+                    if not (isinstance(table, list) and table):
+                        continue
+                    kept = keep(component, table, predicate)
+                    if len(kept) > 1 or component == "generators":
+                        value[kind] = kept
+                    else:
+                        del value[kind]
+                if not value:
+                    del model[component]
+
+    if not dead:
+        return {}
+    model["buses"] = keep(
+        "buses", model["buses"], lambda values: values["name"] in dead
+    )
+    tables(on_dead)
+    machines = set(gone.get("generators", ()))
+    if machines:
+        tables(lambda values: values.get("gen") in machines)
+    return dict(gone)
 
 
 @register("tops")
@@ -212,6 +300,11 @@ class TopsExporter(Exporter):
                 f"voltage_fallback must be one of {_VOLTAGE_FALLBACKS}, "
                 f"not {self.options['voltage_fallback']!r}"
             )
+        self.unreachable = self.options.get("unreachable", "drop")
+        if self.unreachable not in _UNREACHABLE:
+            raise ValueError(
+                f"unreachable must be one of {_UNREACHABLE}, not {self.unreachable!r}"
+            )
         plls = self.options.get("plls")
         pll = {**_PLL_DEFAULTS, **(plls if isinstance(plls, dict) else {})}
         if pll.keys() != _PLL_DEFAULTS.keys():
@@ -235,7 +328,7 @@ class TopsExporter(Exporter):
         self.generators()
         if self.options.get("controllers", True):
             self.controllers()
-        self._leave_out_unreachable()
+        dead = self._unreachable()
 
         buses = sorted(self.used)
         self.rows["buses"] = [[name, self.kv[name]] for name in buses]
@@ -247,12 +340,14 @@ class TopsExporter(Exporter):
         # only names the node a bus is called after. A de-energised bus keeps
         # its nodes, so that a lookup can tell it from a node of no bus.
         self.ids["node_to_bus"] = {
-            node: name
-            for node, name in self.node_bus.items()
-            if name in self.used or name in self.ids["de_energised"]
+            node: name for node, name in self.node_bus.items() if name in self.used
         }
 
-        return SimModel(self._model(), self.ids)
+        model = self._model()
+        self.ids["de_energised"] = {name: self.bus_id[name] for name in sorted(dead)}
+        if dead and self.unreachable == "drop":
+            self._forget(drop_unreachable(model, dead))
+        return SimModel(model, self.ids)
 
     def refresh(self, *, members: bool = False) -> SimDelta:
         """Bring the model up to date with what the cache policy has expired.
@@ -700,20 +795,19 @@ class TopsExporter(Exporter):
         if self.slack is None and not machines:
             self.fail("slack_bus", "no machine to take it from; pass one")
 
-    def _leave_out_unreachable(self) -> None:
-        """Leave out the buses no branch in service joins to the slack bus, and what is on them.
+    def _unreachable(self) -> set[str]:
+        """The buses no branch in service joins to the slack bus: de-energised.
 
         TOPS solves one connected grid: a bay between two open breakers, or a
-        substation whose only line is out, makes its load flow fail. What is
-        left out is de-energised, and listed in ``ids["de_energised"]``. A
-        branch with one end there goes too, since TOPS has no row for half a
-        branch; bringing the part back adds rows, which is a rebuild.
+        substation whose only line is out, makes its load flow fail. With
+        ``unreachable="drop"`` they are left out, with what is on them; with
+        ``"keep"`` they stay, and the caller decides.
         """
         if self.slack is None:
-            return
+            return set()
         if self.slack not in self.used:
             self.fail("slack_bus", f"{self.slack} is not a bus of the model")
-            return
+            return set()
 
         in_service = [
             (row[1], row[2])
@@ -721,43 +815,16 @@ class TopsExporter(Exporter):
             for row in self.rows[component]
             if row[-1]
         ] + [(row[1], row[2]) for row in self.rows["switches"] if row[3]]
-        dead = self.used - reachable(self.slack, in_service)
-        if not dead:
-            return
+        return self.used - reachable(self.slack, in_service)
 
-        def drop(component: str, *columns: int) -> set[str]:
-            """Leave out the rows of ``component`` with a bus in ``dead``; their names."""
-            kept, gone = [], set()
-            for row in self.rows[component]:
-                if any(row[column] in dead for column in columns):
-                    gone.add(row[0])
-                    mrid = self.ids[component].pop(row[0])
+    def _forget(self, gone: dict[str, set[str]]) -> None:
+        """Take the rows :func:`drop_unreachable` left out of :attr:`ids` too."""
+        for component, names in gone.items():
+            for name in names:
+                mrid = self.ids[component].pop(name, None)
+                if component in _BRANCH_TABLES:
                     self.ids["out_of_service"].pop(mrid, None)
-                else:
-                    kept.append(row)
-            self.rows[component] = kept
-            return gone
-
-        for component in ("lines", "transformers", "switches"):
-            drop(component, 1, 2)
-        for component in ("loads", "shunts"):
-            drop(component, 1)
-        machines = drop("generators", 1)
-        for group, models in list(self.controller_tables.items()):
-            for model, rows in list(models.items()):
-                kept = [rows[0], *(row for row in rows[1:] if row[1] not in machines)]
-                if len(kept) > 1:
-                    models[model] = kept
-                else:
-                    del models[model]
-            if not models:
-                del self.controller_tables[group]
-            for name in machines:
-                self.ids.get(group, {}).pop(name, None)
-                self.ids["added"].pop(f"{group}/{name}", None)
-
-        self.used -= dead
-        self.ids["de_energised"] = {name: self.bus_id[name] for name in sorted(dead)}
+                self.ids["added"].pop(f"{component}/{name}", None)
 
     def controllers(self) -> None:
         """Governors, exciters and stabilizers, each a row of its TOPS model."""

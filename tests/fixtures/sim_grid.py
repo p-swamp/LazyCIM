@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from rdflib import Literal, URIRef
+
 from lazycim import CIMRepository
 from lazycim.backends.memory import InMemoryGraphBackend
 
@@ -303,3 +305,76 @@ def tiny_grid(
             )
 
     return g.repository(**repo_kwargs)
+
+
+def add_stub_line(repo, *, connected: bool) -> None:
+    """Commit a line ``L9`` from B to a node ``D`` that nothing else reaches."""
+    graph = repo.db.graph
+    node, line = URIRef("http://grid/CN-D"), URIRef("http://grid/L9")
+    for subject, predicate, value in (
+        (node, RDF_TYPE, URIRef(f"{CIM}ConnectivityNode")),
+        (node, ID, Literal("CN-D")),
+        (node, NAME, Literal("D")),
+        (
+            node,
+            f"{CIM}ConnectivityNode.ConnectivityNodeContainer",
+            URIRef("http://grid/VL-400"),
+        ),
+        (line, RDF_TYPE, URIRef(f"{CIM}ACLineSegment")),
+        (line, ID, Literal("L9")),
+        (line, NAME, Literal("L9")),
+        (line, f"{CIM}ACLineSegment.r", Literal(1.0)),
+        (line, f"{CIM}ACLineSegment.x", Literal(10.0)),
+        (line, f"{CIM}ACLineSegment.bch", Literal(0.0001)),
+    ):
+        graph.add((subject, URIRef(predicate), value))
+    for number, at, on in ((1, "CN-B", True), (2, "CN-D", connected)):
+        terminal = URIRef(f"http://grid/T-L9-{number}")
+        for predicate, value in (
+            (RDF_TYPE, URIRef(f"{CIM}Terminal")),
+            (ID, Literal(f"T-L9-{number}")),
+            (f"{CIM}Terminal.ConductingEquipment", line),
+            (f"{CIM}Terminal.ConnectivityNode", URIRef(f"http://grid/{at}")),
+            (f"{CIM}Terminal.sequenceNumber", Literal(number)),
+            (f"{CIM}ACDCTerminal.connected", Literal(on)),
+        ):
+            graph.add((terminal, URIRef(predicate), value))
+
+
+def add_bay(repo, *, first_open: bool, second_open: bool) -> None:
+    """Commit a node ``X`` between two breakers: ``BX1`` from A2, ``BX2`` to B."""
+    graph = repo.db.graph
+    node = URIRef("http://grid/CN-X")
+    for predicate, value in (
+        (RDF_TYPE, URIRef(f"{CIM}ConnectivityNode")),
+        (ID, Literal("CN-X")),
+        (NAME, Literal("X")),
+        (
+            f"{CIM}ConnectivityNode.ConnectivityNodeContainer",
+            URIRef("http://grid/VL-400"),
+        ),
+    ):
+        graph.add((node, URIRef(predicate), value))
+    for name, ends, is_open in (
+        ("BX1", ("CN-A2", "CN-X"), first_open),
+        ("BX2", ("CN-X", "CN-B"), second_open),
+    ):
+        breaker = URIRef(f"http://grid/{name}")
+        for predicate, value in (
+            (RDF_TYPE, URIRef(f"{CIM}Breaker")),
+            (ID, Literal(name)),
+            (NAME, Literal(name)),
+            (f"{CIM}Switch.open", Literal(is_open)),
+        ):
+            graph.add((breaker, URIRef(predicate), value))
+        for number, at in enumerate(ends, start=1):
+            terminal = URIRef(f"http://grid/T-{name}-{number}")
+            for predicate, value in (
+                (RDF_TYPE, URIRef(f"{CIM}Terminal")),
+                (ID, Literal(f"T-{name}-{number}")),
+                (f"{CIM}Terminal.ConductingEquipment", breaker),
+                (f"{CIM}Terminal.ConnectivityNode", URIRef(f"http://grid/{at}")),
+                (f"{CIM}Terminal.sequenceNumber", Literal(number)),
+                (f"{CIM}ACDCTerminal.connected", Literal(True)),
+            ):
+                graph.add((terminal, URIRef(predicate), value))

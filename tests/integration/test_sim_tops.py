@@ -15,6 +15,7 @@ from lazycim import F, L
 from lazycim.demo import load_nordic44
 from lazycim.sim import get_exporter
 from lazycim.sim.topology import out_of_service_branches
+from lazycim.sim.tops_live import LiveTops
 
 from ..fixtures.sim_grid import tiny_grid
 
@@ -374,3 +375,58 @@ def test_a_line_trip_is_survived_with_the_controllers(controlled_ps):
 
     assert np.isfinite(speeds).all()
     assert 1e-6 < np.abs(speeds).max() < 1e-2
+
+
+# ======================================================
+# Islands, live
+# ======================================================
+
+#: The lines that join the north of Nordic44 (Trondheim, Mo, Narvik) to the rest,
+#: by the bus numbers of their descriptions: 3244-6500, 5100-6500, 3115-6701 and
+#: 3701-6700.
+NORTH_TIES = (
+    "300HOGASEN-TRONDHEIM",
+    "300TRETTEN-TRONDHEIM",
+    "420PORJUS-NARVIK",
+    "300AJAURE-MO",
+)
+
+
+def test_the_north_cut_off_live_runs_on_as_an_island_and_joins_again():
+    repo = load_nordic44(create_dynamic=True)
+    live = LiveTops.from_repo(repo, plls=True)
+    ids = live.sim.ids
+    bays = set(ids["de_energised"])
+    ties = {ids["lines"][name] for name in NORTH_TIES}
+    lines = repo.query(L.ACLineSegments).to_dataframe(mRID=F.mRID, d=F.description)
+    numbers = {d.split("'")[0].strip() for d in lines[lines.mRID.isin(ties)].d}
+    assert numbers == {"3244 6500", "5100 6500", "3115 6701", "3701 6700"}
+    # The 15 bays between open breakers are built, and opened at once.
+    assert len(bays) == 15 and live.left_out == {}
+    assert len(live.built.events) == 15
+    live.step(100)
+    simulator = live.simulator
+
+    def connect(on):
+        for terminal in repo.query(L.Terminals).all():
+            if terminal.ConductingEquipment.mRID in ties:
+                terminal.connected = on
+        repo.commit()
+        return sorted(live.follow())
+
+    assert connect(False) == sorted(f"line {name} disconnected" for name in NORTH_TIES)
+    north = sorted(set(ids["de_energised"]) - bays)
+    assert "TRONDHEIM" in north
+    live.step(600)  # 3 s
+
+    assert live.simulator is simulator
+    south = live.frequency(ids["buses"][live.sim.model["slack_bus"]])
+    island = live.frequency(ids["buses"]["TRONDHEIM"])
+    assert island < 49.5
+    assert south > 50.0
+    assert np.isfinite(live.simulator.sol.y).all()
+
+    assert connect(True) == sorted(f"line {name} connected" for name in NORTH_TIES)
+    live.step(20)
+    assert live.simulator is simulator
+    assert set(ids["de_energised"]) == bays

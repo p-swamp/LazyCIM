@@ -169,7 +169,7 @@ amps = abs(live.current("300KRISTIAN-FEDA", end=1))
 
 snap = live.snapshot()
 assert abs(hertz - 50.0) < 0.01  # Nordic44 starts in equilibrium
-assert len(snap.buses) == len(snap.v_kv) == 74
+assert len(snap.buses) == len(snap.v_kv) == 89  # the 15 bays too: see below
 ```
 
 A switch is opened and closed by CIM object. The graph is not written: what the
@@ -235,6 +235,34 @@ assert limit is None or limit > 0
 assert len(live.breakers_isolating("300KRISTIAN-FEDA", end=1)) == 1
 ```
 
+### Islands
+
+`LiveTops` exports with `unreachable="keep"` unless told otherwise, so a part
+of the grid the slack bus no longer reaches stays in the model. A part cut off
+while the simulation runs, say by protection tripping the lines that tie it to
+the rest, is then an island of the running system: the lines are disconnected
+live, as any other, and TOPS goes on with the island at its own frequency.
+Bringing it back is a live `connect` too. Its buses are listed in
+`live.sim.ids["de_energised"]` for as long as they are cut off.
+
+TOPS cannot initialise a part that is cut off, so when the system is built a
+part with nothing in it that draws or makes power, such as a bay between two
+open breakers, is built joined by one of its branches, which is opened again
+right away; a part with a load, a shunt or a machine is left out, and
+`live.left_out` names its rows. Reconnecting a part that was left out builds
+the system again; any other change to it is reported and not applied. Readings
+of what was left out are `nan`, and commands and events on it are refused.
+
+<!-- requires: tops -->
+```python
+assert live.left_out == {}  # Nordic44's 15 bays have nothing in them
+assert len(live.built.events) == 15  # each opened again at time 0
+```
+
+`live.built` is what the running system was built from, as plain data: the
+model handed to TOPS, and the events applied right after `init_dyn_sim()`. A
+process of its own can build the same system from it.
+
 For a clock-paced run, `live.realtime(speed=1)` returns TOPS's
 `RealTimeSimulator`, going on from where the simulation is. While it runs
 `open()`, `close()` and `follow()` hand their changes over as events between
@@ -267,6 +295,7 @@ Pass them to `get_exporter`, after the repository.
 | `plls` | Add a PLL to every bus; a dict overrides its `T_filter` | `False` |
 | `controllers` | Export governors, AVRs and PSSs | `True` |
 | `add_controllers` | Give a machine the graph has no governor for a `TGOV1`, and one it has no exciter for a `SEXS`, from the preset in `defaults` | `False` |
+| `unreachable` | What becomes of a part no branch in service joins to the slack bus: `"drop"` leaves it out, `"keep"` keeps its rows (see [Topology and switches](#topology-and-switches)) | `"drop"`; `"keep"` for `LiveTops` |
 
 `defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function of the
 machine's name returning one. What the graph holds always wins:
@@ -374,6 +403,20 @@ rebuilt and a running simulation starts over.
 
 ```python
 assert len(sim.ids["de_energised"]) == 15  # the bays, with nothing else on them
+```
+
+`unreachable="keep"` keeps them instead, open breakers included: the model is
+the grid as it is, and cutting a part off or bringing it back is a `connected`
+or `closed` value that changed. TOPS cannot initialise such a model as it is;
+`LiveTops` can (see [Islands](#islands)), and
+`lazycim.sim.tops.drop_unreachable(model, dead)` leaves the parts out of it.
+
+```python
+kept = get_exporter("tops", repo, unreachable="keep").build()
+
+assert len(kept.model["buses"]) - 1 == 74 + 15
+assert len(kept.ids["de_energised"]) == 15
+assert len(kept.ids["out_of_service"]) == 26  # the open breakers, as rows
 ```
 
 With `topology="bus_branch"` the nodes that closed switches, and lines with no

@@ -25,12 +25,13 @@ import numpy as np
 
 from lazycim import F, L
 from lazycim.sim import topology
+from lazycim.sim.base import SimModel
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from lazycim.repository import CIMRepository
-    from lazycim.sim.base import Exporter, RowChange, SimDelta, SimModel
+    from lazycim.sim.base import Exporter, RowChange, SimDelta
 
 #: What an event can act on, per component of ``SimModel.ids``: the TOPS
 #: category and model of its events, what to call it, and the events it has.
@@ -46,6 +47,9 @@ _BRANCHES = {
     "lines": ("lines", "Line", "line"),
     "transformers": ("trafos", "Trafo", "transformer"),
 }
+#: The component of ``SimModel.ids`` that a key of the TOPS model holds, where they differ.
+_IDS_OF = {"pll": "plls"}
+
 _PAST = {
     "connect": "connected",
     "disconnect": "disconnected",
@@ -190,7 +194,12 @@ def _governor_gain(mdl: Any, model: str, i: int, p_nom: float) -> float | None:
     return None
 
 
-def apply(ps: Any, delta: SimDelta, baseline: Baseline) -> list[str]:
+def apply(
+    ps: Any,
+    delta: SimDelta,
+    baseline: Baseline,
+    left_out: dict[str, set[str]] | None = None,
+) -> list[str]:
     """Bring the running system ``ps`` to what ``delta`` says.
 
     Parameters
@@ -201,6 +210,10 @@ def apply(ps: Any, delta: SimDelta, baseline: Baseline) -> list[str]:
         What a refresh changed.
     baseline : Baseline
         The system's start, from :meth:`Baseline.capture`.
+    left_out : dict[str, set[str]] | None
+        Rows of the model the system was built without, by component of
+        ``SimModel.ids``, as :attr:`LiveTops.left_out` holds them: a change to
+        one is reported and not applied.
 
     Returns
     -------
@@ -211,9 +224,18 @@ def apply(ps: Any, delta: SimDelta, baseline: Baseline) -> list[str]:
     """
     if delta.rebuilt:
         return [f"not applied: the model has to be built again ({delta.reason})"]
-    return [
-        line for change in delta.changes for line in _apply_one(ps, baseline, change)
-    ]
+    left_out = left_out or {}
+    lines = []
+    for change in delta.changes:
+        component = change.component.partition("/")[0]
+        if change.name in left_out.get(_IDS_OF.get(component, component), ()):
+            lines.append(
+                f"{change.component} {change.name}: {change.column} "
+                "is in a part the simulation left out"
+            )
+        else:
+            lines += _apply_one(ps, baseline, change)
+    return lines
 
 
 def _apply_one(ps: Any, baseline: Baseline, change: RowChange) -> list[str]:
@@ -479,6 +501,144 @@ class Snapshot:
     i_to_a: np.ndarray
 
 
+@dataclass(frozen=True)
+class Built:
+    """What :class:`LiveTops` built a TOPS system from, so another process can build it too.
+
+    Plain data, so it pickles: hand ``model`` to ``PowerSystemModel``, call
+    ``init_dyn_sim``, then ``apply_event(*event)`` for each of ``events``, and
+    the system is the one :class:`LiveTops` runs.
+
+    Attributes
+    ----------
+    model : dict[str, Any]
+        The TOPS model dict: the exporter's, less what is left out and with the
+        branches in service that join a part built at once and cut off again.
+    events : list[tuple[str, str, str, str]]
+        ``(category, model, unit, action)`` of each event to apply right after
+        the initialisation, such as ``("switches", "Switch", "BX1", "open")``.
+    """
+
+    model: dict[str, Any]
+    events: list[tuple[str, str, str, str]] = field(default_factory=list)
+
+
+#: Each branch table of a TOPS model: where it is, its component of
+#: ``SimModel.ids``, the column that puts it in service, and the event that
+#: takes it out.
+_BRANCH_TABLES = (
+    (("lines",), "lines", "connected", ("lines", "Line", "disconnect")),
+    (("transformers",), "transformers", "connected", ("trafos", "Trafo", "disconnect")),
+    (("switches", "Switch"), "switches", "closed", ("switches", "Switch", "open")),
+)
+_INJECTIONS = (("loads",), ("shunts",), ("generators", "GEN"))
+
+
+def _table(model: dict[str, Any], path: tuple[str, ...]) -> list[list[Any]]:
+    value: Any = model
+    for key in path:
+        value = value.get(key, {}) if isinstance(value, dict) else {}
+    return value if isinstance(value, list) else []
+
+
+def buildable(
+    model: dict[str, Any], dead: Iterable[str]
+) -> tuple[Built, dict[str, set[str]]]:
+    """A model TOPS can initialise, from one with parts the slack bus cannot reach.
+
+    TOPS's load flow solves one grid joined to its slack bus. The buses ``dead``
+    are cut off from it; once running, TOPS goes on with a part cut off, as an
+    island. So each part, the buses ``dead`` joined by any branch in or out of
+    service, is
+
+    - built, when nothing in it draws or makes power (no load, shunt or
+      machine): one branch to the grid, and those within the part needed to
+      reach every bus of it, are put in service, and taken out again at once by
+      :attr:`Built.events`. With no flow through the part, that costs no
+      transient but what its lines charge. One branch, not all, so that no loop
+      through the part is closed: a bay between two breakers would carry the
+      flow of the line beside it.
+    - left out, otherwise, with what is on it (:func:`~lazycim.sim.tops.drop_unreachable`),
+      and when nothing joins it to the grid.
+
+    Parameters
+    ----------
+    model : dict[str, Any]
+        A TOPS model dict; it is not changed.
+    dead : Iterable[str]
+        The buses cut off, ``sim.ids["de_energised"]``. Those the model does
+        not hold are nothing to build.
+
+    Returns
+    -------
+    tuple[Built, dict[str, set[str]]]
+        What to build, and the rows left out by component of ``SimModel.ids``.
+    """
+    from lazycim.sim.tops import drop_unreachable
+
+    model = deepcopy(model)
+    buses = {row[0] for row in model.get("buses", [[]])[1:]}
+    dead = set(dead) & buses
+    if not dead:
+        return Built(model), {}
+
+    branches = []  # (sort key, row, its in-service column, event, a, b)
+    for path, component, column, (category, mdl, action) in _BRANCH_TABLES:
+        table = _table(model, path)
+        if not table:
+            continue
+        header = table[0]
+        at, a, b = (
+            header.index(column),
+            header.index("from_bus"),
+            header.index("to_bus"),
+        )
+        for row in table[1:]:
+            event = (category, mdl, row[0], action)
+            branches.append(((component, row[0]), row, at, event, row[a], row[b]))
+    branches.sort(key=lambda branch: branch[0])
+
+    injected: set[str] = set()
+    for path in _INJECTIONS:
+        table = _table(model, path)
+        if table:
+            at = table[0].index("bus")
+            injected.update(row[at] for row in table[1:])
+
+    within = [(x, y) for *_, x, y in branches if x in dead and y in dead]
+    parts: list[set[str]] = []
+    for bus in sorted(dead):
+        if not any(bus in part for part in parts):
+            parts.append(topology.reachable(bus, within))
+
+    left: set[str] = set()
+    events: list[tuple[str, str, str, str]] = []
+    for part in parts:
+        ties = [b for b in branches if (b[4] in part) != (b[5] in part)]
+        if part & injected or not ties:
+            left |= part
+            continue
+        _, row, at, event, x, y = ties[0]
+        row[at] = True
+        events.append(event)
+        reached = {x if x in part else y}
+        inside = [b for b in branches if b[4] in part and b[5] in part]
+        grown = True
+        while grown:
+            grown = False
+            for _, row, at, event, x, y in inside:
+                if (x in reached) == (y in reached):
+                    continue
+                reached |= {x, y}
+                grown = True
+                if not row[at]:
+                    row[at] = True
+                    events.append(event)
+
+    left_out = drop_unreachable(model, left) if left else {}
+    return Built(model, events), left_out
+
+
 class _Submitting:
     """A system whose events go to a real-time simulation, which applies them between frames.
 
@@ -500,10 +660,21 @@ class LiveTops:
     it to the running system, or builds the system again, at steady state, when
     the change is more than a running one can absorb; the time goes on either way.
 
+    A part of the grid cut off from the slack bus while the simulation runs is
+    an island of the running system, which TOPS goes on with: the exporter keeps
+    it (``unreachable="keep"``), so the branch that cut it off is a change like
+    any other. A part cut off when the system is built is built and cut off
+    again at once when nothing in it draws or makes power, and left out
+    otherwise (see :func:`buildable`); bringing a part that was left out back
+    builds the system again.
+
     Parameters
     ----------
     exporter : Exporter
-        A TOPS exporter, built or not.
+        A TOPS exporter, built or not. One not built yet is told to keep what
+        the slack bus cannot reach, unless it was told otherwise; one built
+        already is taken as it is, and ``unreachable="drop"`` builds the system
+        again for every part cut off or brought back, as before.
     dt : float
         The time step, in seconds.
     events : list | pandas.DataFrame | None
@@ -519,11 +690,21 @@ class LiveTops:
         TOPS's simulator over :attr:`ps`; a ``RealTimeSimulator`` after :meth:`realtime`.
     baseline : Baseline
         Where :attr:`ps` started, which :meth:`follow` applies changes against.
+    built : Built
+        What :attr:`ps` was built from: the model, less what is left out, and
+        the events applied right after the initialisation.
+    left_out : dict[str, set[str]]
+        The rows of :attr:`sim` that :attr:`ps` does not hold, by component of
+        ``SimModel.ids``: a part cut off when the system was built, with
+        something in it that draws or makes power. Their readings are ``nan``,
+        and a command or event on them is refused.
     """
 
     def __init__(self, exporter: Exporter, *, dt: float = 5e-3, events: Any = None):
         self.exporter = exporter
         self.dt = dt
+        if exporter.sim is None:
+            exporter.options.setdefault("unreachable", "keep")
         self.sim = exporter.sim if exporter.sim is not None else exporter.build()
         self._offset = 0.0
         #: Why the system has to be built again, once a refresh says so.
@@ -537,8 +718,9 @@ class LiveTops:
         self._log: list[tuple[str, str, bool, float]] = []
         self._seen = 0
         self._unconfirmed: list[tuple[int, tuple, tuple[str, str, bool, float]]] = []
+        self.built, self.left_out = self._buildable()
         self.ps, self.baseline, self.simulator, self._rows, _ = self._build(
-            resolve_events(self.sim.ids, events)
+            resolve_events(self.sim.ids, events), self.built, self.left_out
         )
 
     @classmethod
@@ -550,9 +732,13 @@ class LiveTops:
         events: Any = None,
         **export_options: Any,
     ) -> LiveTops:
-        """Export ``repo`` with ``export_options`` (see the TOPS exporter) and simulate it."""
+        """Export ``repo`` with ``export_options`` (see the TOPS exporter) and simulate it.
+
+        ``unreachable`` is ``"keep"`` unless the options say otherwise.
+        """
         from lazycim.sim import get_exporter
 
+        export_options.setdefault("unreachable", "keep")
         return cls(get_exporter("tops", repo, **export_options), dt=dt, events=events)
 
     @classmethod
@@ -582,7 +768,15 @@ class LiveTops:
         See :func:`resolve_events` for the table. The events already scheduled
         and still to come are kept.
         """
-        self._schedule([*self._pending(), *resolve_events(self.sim.ids, table)])
+        given = resolve_events(self.sim.ids, table)
+        for event in given:
+            unit = target(self.sim.ids, event.mrid)
+            if unit is not None and not self._holds(event.mrid):
+                raise ValueError(
+                    f"{unit[2]} is in a part the simulation left out: "
+                    "it has no event until the part is back"
+                )
+        self._schedule([*self._pending(), *given])
 
     def follow(self) -> list[str]:
         """Bring the simulation to what the graph says now.
@@ -596,18 +790,22 @@ class LiveTops:
         ------
         RuntimeError
             When the system has to be built again while a real-time simulation is
-            running. Stop it, and :meth:`follow` builds the system.
+            running: the change cannot be absorbed, or a part left out is back.
+            Stop it, and :meth:`follow` builds the system.
         SimExportError
             When the graph holds something the exporter cannot represent. The
             simulation goes on as it was.
         """
         if self._stale is None:
             delta = self.exporter.refresh()
-            if not delta.rebuilt:
+            if delta.rebuilt:
+                self._stale = delta.reason
+            elif self._left_out_is_back():
+                self._stale = "a part left out at build is reconnected"
+            else:
                 running = self._running
                 target = _Submitting(self.ps, self.simulator) if running else self.ps
-                return apply(target, delta, self.baseline)
-            self._stale = delta.reason
+                return apply(target, delta, self.baseline, self.left_out)
         return self._rebuild()
 
     def realtime(self, **options: Any) -> Any:
@@ -656,7 +854,9 @@ class LiveTops:
         Returns
         -------
         tuple[float, float]
-            ``nan`` for both when the bus is de-energised.
+            ``nan`` for both when the bus is left out of the running system. A
+            bus cut off from the slack bus that is in it reads what TOPS solves
+            there: an island's voltage, or 0 for a bus with nothing left on it.
 
         Raises
         ------
@@ -707,11 +907,11 @@ class LiveTops:
         ValueError
             For an ``end`` other than 1 or 2.
         KeyError
-            If ``ref`` is no branch of the simulation.
+            If ``ref`` is no branch of the simulation, or one left out of it.
         """
         if end not in (1, 2):
             raise ValueError(f"end is 1 or 2, not {end!r}")
-        component, name = self._branch(ref)
+        component, name = self._branch(ref, running=True)
         category, model = _CURRENTS[component]
         mdl = self.ps.dyn_mdls_dict[category][model]
         i = self._maps()[component][name]
@@ -861,7 +1061,7 @@ class LiveTops:
         Raises
         ------
         KeyError
-            If ``ref`` is no switch of the simulation.
+            If ``ref`` is no switch of the simulation, or one left out of it.
         """
         name, _ = self._switch(ref)
         mdl = self.ps.dyn_mdls_dict["switches"]["Switch"]
@@ -940,6 +1140,8 @@ class LiveTops:
         ]
         if len(found) != 1:
             raise KeyError(f"{wanted!r} is no switch of the simulation")
+        if found[0][0] in self.left_out.get("switches", ()):
+            raise KeyError(f"{wanted!r} is in a part the simulation left out")
         return found[0]
 
     def _drain(self) -> None:
@@ -970,7 +1172,7 @@ class LiveTops:
         return self._index
 
     def _bus(self, ref: Any) -> str | None:
-        """The name of the bus a node or terminal is on; ``None`` if it is de-energised."""
+        """The name of the bus a node or terminal is on; ``None`` if the system has not got it."""
         mrid = getattr(ref, "mRID", ref)
         ids = self.sim.ids
         bus = ids["node_to_bus"].get(mrid)
@@ -983,10 +1185,19 @@ class LiveTops:
             bus = None if node_mrid is None else ids["node_to_bus"].get(node_mrid)
         if bus is None:
             raise KeyError(f"{mrid!r} is no node or terminal of the simulation")
-        return None if bus in ids["de_energised"] else bus
+        return bus if bus in self._maps()["buses"] else None
 
-    def _branch(self, ref: Any) -> tuple[str, str]:
-        """The component and model name of the line, transformer or switch ``ref`` names."""
+    def _branch(self, ref: Any, *, running: bool = False) -> tuple[str, str]:
+        """The component and model name of the line, transformer or switch ``ref`` names.
+
+        With ``running``, one left out of the running system is a ``KeyError``.
+        """
+        component, name = self._branch_of(ref)
+        if running and name in self.left_out.get(component, ()):
+            raise KeyError(f"{name!r} is in a part the simulation left out")
+        return component, name
+
+    def _branch_of(self, ref: Any) -> tuple[str, str]:
         wanted = getattr(ref, "mRID", ref)
         by_name = []
         for component in _CURRENTS:
@@ -1033,20 +1244,46 @@ class LiveTops:
         new.check(self.ps)
         self.simulator.events, self._rows, self._seen = new, events, 0
 
-    def _build(
-        self, events: list[Event], offset: float = 0.0
-    ) -> tuple[Any, Baseline, Any, list[Event], list[Event]]:
-        """A system from the model as it is, a simulator over it, and what was left out."""
-        ps = import_module("tops.dynamic").PowerSystemModel(
-            model=deepcopy(self.sim.model)
+    def _buildable(self) -> tuple[Built, dict[str, set[str]]]:
+        """What to build of the model as it is: see :func:`buildable`."""
+        return buildable(self.sim.model, self.sim.ids.get("de_energised", {}))
+
+    def _holds(self, mrid: str, left_out: dict[str, set[str]] | None = None) -> bool:
+        """Whether the running system has the object an event names."""
+        unit = target(self.sim.ids, mrid)
+        if unit is None:
+            return False
+        left_out = self.left_out if left_out is None else left_out
+        component = next(c for c, actor in _ACTORS.items() if actor[0] == unit[0])
+        return unit[2] not in left_out.get(component, ())
+
+    def _left_out_is_back(self) -> bool:
+        """Whether a bus left out at build is joined to the slack bus now."""
+        ids = self.sim.ids
+        return any(
+            bus in ids["buses"] and bus not in ids["de_energised"]
+            for bus in self.left_out.get("buses", ())
         )
+
+    def _build(
+        self,
+        events: list[Event],
+        built: Built,
+        left_out: dict[str, set[str]],
+        offset: float = 0.0,
+    ) -> tuple[Any, Baseline, Any, list[Event], list[Event]]:
+        """A system from ``built``, a simulator over it, and the events it could not take."""
+        ps = import_module("tops.dynamic").PowerSystemModel(model=deepcopy(built.model))
         ps.init_dyn_sim()
-        kept = [e for e in events if target(self.sim.ids, e.mrid) is not None]
+        for event in built.events:
+            ps.apply_event(*event)
+        kept = [e for e in events if self._holds(e.mrid, left_out)]
         simulator = import_module("tops.simulator").Simulator(
             ps, dt=self.dt, events=self._table(kept, offset)
         )
         dropped = [e for e in events if e not in kept]
-        return ps, Baseline.capture(ps, self.sim), simulator, kept, dropped
+        baseline = Baseline.capture(ps, SimModel(built.model, self.sim.ids))
+        return ps, baseline, simulator, kept, dropped
 
     def _rebuild(self) -> list[str]:
         reason = self._stale
@@ -1058,7 +1295,8 @@ class LiveTops:
         time = self.time
         self._drain()
         try:
-            built = self._build(self._pending(), time)
+            plan, left_out = self._buildable()
+            built = self._build(self._pending(), plan, left_out, time)
         except Exception as error:  # noqa: BLE001 - the running system is kept
             message = (
                 f"the model could not be built again ({reason}): {error}; "
@@ -1066,6 +1304,7 @@ class LiveTops:
             )
             return [message]
         self.ps, self.baseline, self.simulator, self._rows, dropped = built
+        self.built, self.left_out = plan, left_out
         self._offset, self._stale, self._index = time, None, None
         self._limit_cache = None
         self._seen = 0
