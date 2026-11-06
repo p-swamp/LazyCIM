@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.1](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.3.0...lazycim-v0.3.1) (2026-11-06)
+
+
+### Features
+
+* **sim:** LiveTops keeps an island formed while running live ([d8a398d](https://github.com/p-swamp/LazyCIM/commit/d8a398ddfe7cc4553a5b35a2eacbece2fbb82450))
+* **sim:** LiveTops keeps an island formed while running live ([#63](https://github.com/p-swamp/LazyCIM/issues/63)) ([91237f1](https://github.com/p-swamp/LazyCIM/commit/91237f1860f2f110d965440ea6ea0d33a26e95cc))
+* **sim:** unreachable="keep" keeps the parts the slack bus cannot reach ([bb73d6e](https://github.com/p-swamp/LazyCIM/commit/bb73d6e5d54350b947bf8cd2b692500c67cca7f4))
+
+
+### Documentation
+
+* **sim:** islands while following ([d7357af](https://github.com/p-swamp/LazyCIM/commit/d7357af04e59a15deed1daa5b66ca7273fbd199c))
+
 ## [0.3.0](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.3...lazycim-v0.3.0) (2026-11-05)
 
 
