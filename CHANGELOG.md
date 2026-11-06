@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.3.0](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.3...lazycim-v0.3.0) (2026-11-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* the `tops` extra requires tops>=0.6 (was >=0.3).
+* **sim:** a model leaves out what the slack bus cannot reach, so it can have fewer buses than nodes and the open breakers that bound a de-energised bay are no longer rows. Every `Switch` row carries a complex `y`, so a model with switches is no longer JSON. `switch_admittance` defaults to `-1e4j` where it was unset.
+* **sim:** the default topology is `node_breaker`, so a model has a bus per ConnectivityNode and its switches are in `model["switches"]` and `ids["switches"]`. Pass `topology="bus_branch"` for the old buses. `switches_as_branches`, `open_switches`, `open_impedance` and `switch_impedance` are removed, as is `lazycim.sim.tops.disconnect_open_switches`; `ids["lines"]` no longer holds switches and `ids["open_switches"]` is gone.
+* **sim:** `RowChange.component` and the `added`/`removed` entries of a `SimDelta` name a table of a per-model component as `component/Model`: `generators/GEN` where it was `generators`, `pll/PLL1` where it was `pll`.
+* the `tops` extra requires tops>=0.6 (was >=0.3).
+
+### feature
+
+* LazyCIM ↔ TOPS 0.6: a live simulation that follows the graph ([#58](https://github.com/p-swamp/LazyCIM/issues/58)) ([3f3123a](https://github.com/p-swamp/LazyCIM/commit/3f3123ae64c4c8f7ad61a1dabfc5817c66e9275e))
+
+
+### Features
+
+* **sim:** add controllers to the machines the graph gives none ([f2ef8b3](https://github.com/p-swamp/LazyCIM/commit/f2ef8b3b952150f99cdba0a57632557a78242f03))
+* **sim:** apply a SimDelta to a running TOPS system ([a3bdd6b](https://github.com/p-swamp/LazyCIM/commit/a3bdd6b79bb899cdc6706ac11fb4677c8a46700a))
+* **sim:** current limits and isolating breakers of a branch end ([6e5390b](https://github.com/p-swamp/LazyCIM/commit/6e5390ba5dc408ef39135c0624b5713630c6ebac))
+* **sim:** defaults can name a typical model, and IEEET1 has a typical T_r ([3acd191](https://github.com/p-swamp/LazyCIM/commit/3acd191acfa002d6bf149832673884d96fa53955))
+* **sim:** export switches as TOPS Switch rows, with a topology option ([6170ec7](https://github.com/p-swamp/LazyCIM/commit/6170ec7e4b07657cc3e5a770bc67362dbc4e6e0c))
+* **sim:** find the buses a start bus reaches through its links ([7b20fcf](https://github.com/p-swamp/LazyCIM/commit/7b20fcfa27a53001f8be1ab66f669c2ff682b45c))
+* **sim:** keep out-of-service branches as rows ([30369ab](https://github.com/p-swamp/LazyCIM/commit/30369ab491538869bd8689e4a464375239ae5c4c))
+* **sim:** leave out the parts the slack bus cannot reach ([05efbc0](https://github.com/p-swamp/LazyCIM/commit/05efbc016c6da399594d1b06c8870eac147b2c8a))
+* **sim:** let connectivity_buses leave zero-impedance lines unmerged ([d85cbff](https://github.com/p-swamp/LazyCIM/commit/d85cbff5c3f0761b82cba14d581b7b13be39b5ba))
+* **sim:** LiveTops, a TOPS simulation that follows the graph ([cd6014d](https://github.com/p-swamp/LazyCIM/commit/cd6014df903544920f5604373dfde1bf86fc5c4b))
+* **sim:** open and close switches, and say what the simulation changed ([c9aeb7e](https://github.com/p-swamp/LazyCIM/commit/c9aeb7ee61dd9c209c629d07a57ba938b88c3bb6))
+* **sim:** read voltage, frequency and current by CIM object ([50033d8](https://github.com/p-swamp/LazyCIM/commit/50033d8d0ddb2023369e88679765f63be8d0b3ba))
+* **sim:** typical machine and controller data from TOPS's bundled models ([52441af](https://github.com/p-swamp/LazyCIM/commit/52441aff2341b11edb69e1260e42e3589dec45f8))
+
+
+### Bug Fixes
+
+* **ci:** real-time TOPS solver call, and time for the unit and integration tiers ([#61](https://github.com/p-swamp/LazyCIM/issues/61)) ([1372adc](https://github.com/p-swamp/LazyCIM/commit/1372adcda6418e73868b09a394e3293578cae425))
+* **namespaces:** build NamespaceAliasWarning again from its arguments ([09c9caf](https://github.com/p-swamp/LazyCIM/commit/09c9caf4dd4fa9f08114b4fe7cea978a8ce3343d))
+* **sim:** a line end shared with other equipment has no isolating breakers ([c142d11](https://github.com/p-swamp/LazyCIM/commit/c142d117d3e8b9317b4e92bfc47d511fdbd4d001))
+* **sim:** export each switch once ([a650009](https://github.com/p-swamp/LazyCIM/commit/a650009e72ef73dd506f4663e8cd2ebff05e2b07))
+* **sim:** give the real-time solver its voltages by name ([447f8dd](https://github.com/p-swamp/LazyCIM/commit/447f8dde0f3154deb6e59f1dcc4b145149de526f))
+* **sim:** pass v0 and t_end to the TOPS solver by name in the tests ([0b64d25](https://github.com/p-swamp/LazyCIM/commit/0b64d256d484f55f6d03eaa61c96567c774d20bf))
+* **sim:** satisfy mypy in LiveTops ([c8e3280](https://github.com/p-swamp/LazyCIM/commit/c8e328055c6203335d7086ce1944ebc79b0e997c))
+* **sim:** use the TOPS 0.6 API in the notebooks and docs ([525c99c](https://github.com/p-swamp/LazyCIM/commit/525c99c93f7af071f2b3c53c77b87ec9337c9d08))
+
+
+### Performance
+
+* **frame:** compare a refreshed frame by column, resolve each mRID once ([0e1f5b7](https://github.com/p-swamp/LazyCIM/commit/0e1f5b72847da7ff0a51436dcbad41a318d284d5))
+
+
+### Documentation
+
+* **examples:** rewrite the TOPS notebooks on LiveTops ([7a108ae](https://github.com/p-swamp/LazyCIM/commit/7a108ae586b5deed1cadd8322bb341979b7b7209))
+* **sim:** simulating in TOPS with LiveTops ([fc1076b](https://github.com/p-swamp/LazyCIM/commit/fc1076b2b7780f4cad029aecb9bf992fa82039ae))
+
+
+### Refactoring
+
+* **sim:** diff every model table of a group ([e89d9c8](https://github.com/p-swamp/LazyCIM/commit/e89d9c812363506eb969e010ec9c92971384fb69))
+
+
+### Build
+
+* require tops 0.6 and run the TOPS tests in CI ([a0038af](https://github.com/p-swamp/LazyCIM/commit/a0038af8881c9c215d5127f9a15d19120164a578))
+
 ## [0.2.3](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.2.2...lazycim-v0.2.3) (2026-11-03)
 
 
