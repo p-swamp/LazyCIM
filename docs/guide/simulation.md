@@ -169,7 +169,7 @@ amps = abs(live.current("300KRISTIAN-FEDA", end=1))
 
 snap = live.snapshot()
 assert abs(hertz - 50.0) < 0.01  # Nordic44 starts in equilibrium
-assert len(snap.buses) == len(snap.v_kv) == 74
+assert len(snap.buses) == len(snap.v_kv) == 89  # the 15 bays too: see below
 ```
 
 A switch is opened and closed by CIM object. The graph is not written: what the
