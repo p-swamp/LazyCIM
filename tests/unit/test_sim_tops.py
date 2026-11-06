@@ -1,12 +1,14 @@
 """The TOPS exporter on the three-bus grid of ``tests/fixtures/sim_grid.py``."""
 
+from copy import deepcopy
+
 import pytest
 from rdflib import Literal, URIRef
 
 from lazycim import CachePolicy, L
 from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim import RowChange, SimExportError, get_exporter
-from lazycim.sim.tops import TopsExporter
+from lazycim.sim.tops import TopsExporter, drop_unreachable
 
 from ..fixtures.sim_grid import CIM, ID, NAME, RDF_TYPE, tiny_grid, uri
 
@@ -802,6 +804,152 @@ def test_machines_their_controllers_and_plls_on_a_de_energised_bus_are_left_out(
     assert sim.ids["gov"] == {}
     assert [row[0] for row in sim.model["pll"]["PLL1"][1:]] == ["B", "C"]
     assert sim.ids["plls"] == {"B": "CN-B", "C": "CN-C"}
+
+
+# unreachable="keep": the same grids, every row kept
+
+
+def _kept(**options):
+    return _out(unreachable="keep", **options)
+
+
+def test_an_unknown_unreachable_is_an_error():
+    with pytest.raises(ValueError) as error:
+        _out(unreachable="ignore")
+
+    assert (
+        str(error.value) == "unreachable must be one of ('drop', 'keep'), not 'ignore'"
+    )
+
+
+def test_drop_is_what_unreachable_does_by_default():
+    assert _out(grid={"line_connected": False}, unreachable="drop") == _out(
+        grid={"line_connected": False}
+    )
+
+
+def test_a_kept_bus_that_only_an_out_of_service_line_reaches_is_de_energised():
+    repo = tiny_grid()
+    add_stub_line(repo, connected=False)
+
+    sim = get_exporter("tops", repo, unreachable="keep").build()
+
+    assert "D" in _bus_names(sim)
+    assert sim.ids["buses"]["D"] == "CN-D"
+    assert sim.ids["de_energised"] == {"D": "CN-D"}
+    assert {row["name"]: row["connected"] for row in _rows(sim.model["lines"])} == {
+        "L1": True,
+        "L9": False,
+    }
+    assert sim.ids["out_of_service"] == {"L9": "lines"}
+
+
+def test_a_kept_substation_cut_off_by_its_only_line_keeps_all_that_is_on_it():
+    sim = _kept(grid={"line_connected": False})
+
+    assert _bus_names(sim) == ["A1", "A2", "B", "C"]
+    assert sim.ids["de_energised"] == {"B": "CN-B", "C": "CN-C"}
+    assert [row["connected"] for row in _rows(sim.model["lines"])] == [False]
+    for table, name in (("transformers", "T1"), ("loads", "LD1"), ("shunts", "SH1")):
+        assert [row["name"] for row in _rows(sim.model[table])] == [name]
+        assert sim.ids[table] == {name: name}
+    assert sim.ids["lines"] == {"L1": "L1"}
+    assert sim.ids["out_of_service"] == {"L1": "lines"}
+    assert sim.ids["node_to_bus"] == {f"CN-{n}": n for n in ("A1", "A2", "B", "C")}
+
+
+def test_a_kept_bay_between_two_open_breakers_keeps_both():
+    repo = tiny_grid()
+    add_bay(repo, first_open=True, second_open=True)
+
+    sim = get_exporter("tops", repo, unreachable="keep").build()
+
+    assert _bus_names(sim) == ["A1", "A2", "B", "C", "X"]
+    assert sim.ids["de_energised"] == {"X": "CN-X"}
+    assert {row["name"]: row["closed"] for row in _switches(sim)} == {
+        "B1": True,
+        "BX1": False,
+        "BX2": False,
+    }
+    assert sim.ids["out_of_service"] == {"BX1": "switches", "BX2": "switches"}
+
+
+def test_kept_machines_their_controllers_and_plls_stay_on_a_de_energised_bus():
+    sim = _kept(
+        grid={"line_connected": False, "governor": GOVERNOR}, slack_bus="C", plls=True
+    )
+
+    assert sim.ids["de_energised"] == {"A1": "CN-A1", "A2": "CN-A2"}
+    assert [row["name"] for row in _rows(sim.model["generators"]["GEN"])] == ["G1"]
+    assert sim.ids["generators"] == {"G1": "G1"}
+    assert [row[0] for row in sim.model["gov"]["TGOV1"][1:]] == ["G1"]
+    assert sim.ids["gov"] == {"G1": "GOV-G1"}
+    assert [row[0] for row in sim.model["pll"]["PLL1"][1:]] == ["A1", "A2", "B", "C"]
+
+
+def test_a_kept_part_cut_off_by_a_terminal_that_opens_is_a_value_that_changed(clock):
+    repo = tiny_grid(cache_policy=CachePolicy({L.Terminal: 10}), clock=clock)
+    exporter = get_exporter("tops", repo, unreachable="keep")
+    sim = exporter.build()
+    write(repo, "http://grid/T-L1-2", "ACDCTerminal.connected", False)
+    clock.advance(10)
+
+    delta = exporter.refresh()
+
+    assert delta.changes == [
+        RowChange("lines", "L1", "L1", "connected", old=True, new=False)
+    ]
+    assert delta.added == [] and delta.removed == []
+    assert not delta.rebuilt
+    assert sim.ids["de_energised"] == {"B": "CN-B", "C": "CN-C"}
+
+
+def test_a_kept_part_a_terminal_reconnects_is_a_value_that_changed_too(clock):
+    repo = tiny_grid(
+        line_connected=False, cache_policy=CachePolicy({L.Terminal: 10}), clock=clock
+    )
+    exporter = get_exporter("tops", repo, unreachable="keep")
+    sim = exporter.build()
+    write(repo, "http://grid/T-L1-2", "ACDCTerminal.connected", True)
+    clock.advance(10)
+
+    delta = exporter.refresh()
+
+    assert delta.changes == [
+        RowChange("lines", "L1", "L1", "connected", old=False, new=True)
+    ]
+    assert not delta.rebuilt
+    assert sim.ids["de_energised"] == {}
+
+
+def test_drop_unreachable_leaves_out_of_a_model_what_is_on_dead_buses():
+    model = _kept(
+        grid={"line_connected": False, "governor": GOVERNOR}, slack_bus="C", plls=True
+    ).model
+
+    gone = drop_unreachable(model, {"A1", "A2"})
+
+    assert gone == {
+        "buses": {"A1", "A2"},
+        "lines": {"L1"},
+        "switches": {"B1"},
+        "generators": {"G1"},
+        "gov": {"G1"},
+        "plls": {"A1", "A2"},
+    }
+    assert model["buses"] == [["name", "V_n"], ["B", 400], ["C", 132]]
+    assert _rows(model["lines"]) == []
+    assert "switches" not in model and "gov" not in model
+    assert _rows(model["generators"]["GEN"]) == []
+    assert [row[0] for row in model["pll"]["PLL1"][1:]] == ["B", "C"]
+
+
+def test_drop_unreachable_with_no_dead_bus_changes_nothing():
+    model = _kept().model
+    before = deepcopy(model)
+
+    assert drop_unreachable(model, set()) == {}
+    assert model == before
 
 
 def test_a_slack_bus_the_model_does_not_have_is_an_error():
