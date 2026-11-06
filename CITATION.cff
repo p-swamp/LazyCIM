@@ -22,7 +22,7 @@ repository-code: https://github.com/p-swamp/LazyCIM
 repository-artifact: https://pypi.org/project/LazyCIM/
 url: https://p-swamp.github.io/LazyCIM/
 license: Apache-2.0
-version: 0.3.0
+version: 0.3.1
 keywords:
   - CIM
   - CGMES
