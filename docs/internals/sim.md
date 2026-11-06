@@ -119,7 +119,11 @@ matched. The TOPS model has no governors, AVRs or PSSs, so none are created.
   and their PLLs. Their buses are in `ids["de_energised"]`, and their nodes stay
   in `ids["node_to_bus"]`. A `slack_bus` the model has no bus for is an error,
   since nothing would be reachable. An open breaker between two energised buses
-  is kept, as `closed` false.
+  is kept, as `closed` false. Leaving out is `drop_unreachable`, on the model
+  dict once it is written: it goes by the columns that name a bus (`bus`,
+  `from_bus`, `to_bus`), then by `gen` for the controllers, so it serves any
+  model of this exporter. With `unreachable="keep"` nothing is left out and
+  `ids["de_energised"]` still lists the buses cut off.
 - **Voltage target.** `voltage_fallback="sv"` reads the `SvVoltage` of the
   terminal's TopologicalNode, in kV. A node with `v = 0` is dead and counts as
   having no state, as does a terminal with no TopologicalNode, which reads back
@@ -240,6 +244,26 @@ was built, and the events not yet applied are carried over on that clock; one
 whose object has left the model is reported as dropped. If the new system
 cannot be built, the running one goes on and the message says why, and the
 stale flag stays set so that the next `follow()` tries again.
+
+**Islands.** `LiveTops` exports with `unreachable="keep"`, so a part cut off
+while running is a `connected` or `closed` change, applied live: TOPS's load
+flow refuses a part cut off from the slack bus (`_check_islands`), but once
+running an event only changes `y_bus_red`, and a bus left with no admittance is
+pinned to 0 V (`DeadBusWarning`). Only building is the problem, so `buildable()`
+prepares a copy of the model, `LiveTops.built`. The buses of
+`ids["de_energised"]` are grouped into parts over every branch, in service or
+not. A part with no load, shunt or machine is joined by its first branch to the
+grid, by name, and by a tree of its own branches inside it; they are put in
+service in the copy and taken out by events applied right after
+`init_dyn_sim()`. One branch and a tree, so that no loop runs through the part:
+a bay closed at both ends would carry the flow of the line beside it, and
+opening it would shake the grid. A bay starts where the grid without it does;
+a line starts with its charging, which the event then takes away. A part with
+anything that draws or makes power, or with no branch to the grid, is left
+out by `drop_unreachable`, and `LiveTops.left_out` holds its rows. `apply()`
+skips a change to them, and a refresh that energises a bus that was left out
+builds the system again. `Baseline.capture` reads the built model, which is
+what the system holds.
 
 **Real time.** `RealTimeSimulator` always starts from `ps.x0`, so `realtime()`
 replaces its solver by one at the current state. While it runs, `apply` is
