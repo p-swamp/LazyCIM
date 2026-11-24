@@ -83,6 +83,12 @@ unreachable : str
     :func:`drop_unreachable` leaves them out of a kept model later.
     :class:`~lazycim.sim.tops_live.LiveTops` keeps them by default, and decides
     itself what of them it can build.
+
+Equipment with terminals that none of the above reads, such as an
+``ExternalNetworkInjection`` or a ``StaticVarCompensator``, has no row. It is
+listed in ``sim.ids["not_exported"]``, by mRID with its class, and an
+:class:`~lazycim.sim.UnexportedEquipmentWarning` names the classes. Busbar
+sections, junctions and grounds carry no power of their own, and are not listed.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -90,7 +96,8 @@ unreachable : str
 
 from __future__ import annotations
 
-from collections import defaultdict
+import warnings
+from collections import Counter, defaultdict
 from typing import Any
 
 from lazycim import F, L
@@ -99,6 +106,7 @@ from lazycim.sim.base import (
     Exporter,
     SimDelta,
     SimModel,
+    UnexportedEquipmentWarning,
     diff_models,
     missing,
     register,
@@ -184,6 +192,9 @@ _VSC_DEFAULTS = {
     "Q_K_i": 0.1,
 }
 _VSC_HEADER = ["name", "bus", "P_setp", "Q_setp", *_VSC_DEFAULTS]
+
+#: Equipment with terminals that carries no power of its own, so has no row.
+_NO_ROW = (L.BusbarSections, L.Junctions, L.Grounds, L.GroundDisconnectors)
 
 
 _missing = missing
@@ -288,6 +299,11 @@ def drop_unreachable(model: dict[str, Any], dead: set[str]) -> dict[str, set[str
 class TopsExporter(Exporter):
     """Reads the graph into a TOPS model dict. See the module for the options."""
 
+    def __init__(self, repo: Any, **options: Any):
+        super().__init__(repo, **options)
+        #: The class of each object that has no row, read once per object.
+        self._class_of: dict[str, str] = {}
+
     def convert(self) -> SimModel:
         self.rows: dict[str, list[list[Any]]] = defaultdict(list)
         self.ids: dict[str, dict[str, str]] = {
@@ -300,9 +316,11 @@ class TopsExporter(Exporter):
                 "out_of_service",
                 "de_energised",
                 "added",
+                "not_exported",
             )
         }
         self.used: set[str] = set()
+        self.read: set[str] = set()
         self.slack: str | None = None
         self.controller_tables: dict[str, dict[str, list[list[Any]]]] = {}
 
@@ -361,6 +379,7 @@ class TopsExporter(Exporter):
             self.converters()
         if self.options.get("controllers", True):
             self.controllers()
+        self._not_exported(terminals)
         dead = self._unreachable()
 
         buses = sorted(self.used)
@@ -531,6 +550,7 @@ class TopsExporter(Exporter):
             .itertuples()
         }
         rows = list(found.values())
+        self.read.update(found)
         names = unique_names([r.mRID for r in rows], [r.name for r in rows])
 
         return [(row, names[row.mRID]) for row in rows]
@@ -870,6 +890,39 @@ class TopsExporter(Exporter):
                 -row.q,
                 *(given[c] for c in _VSC_DEFAULTS),
             )
+
+    def _not_exported(self, terminals) -> None:
+        """List and warn of the equipment with terminals that has no row.
+
+        What was read for a row is exported, or reported if it cannot be; the
+        switches merged in a bus-branch model and what carries no power of its
+        own need none.
+        """
+        handled = set(self.read) | set(switch_states(self.tables))
+        for token in _NO_ROW:
+            handled.update(
+                self.tables.query(token).to_dataframe(mRID=F.mRID).get("mRID", ())
+            )
+        left = sorted(
+            {e for e in terminals.get("equipment", ()) if isinstance(e, str)} - handled
+        )
+        if not left:
+            return
+        for mrid in left:
+            if mrid not in self._class_of:
+                try:
+                    self._class_of[mrid] = type(self.repo.from_mRID(mrid)).__name__
+                except ValueError:
+                    self._class_of[mrid] = "an unknown class"
+            self.ids["not_exported"][mrid] = self._class_of[mrid]
+        count = Counter(self.ids["not_exported"].values())
+        kinds = ", ".join(f"{n} {cls}" for cls, n in sorted(count.items()))
+        warnings.warn(
+            f"{len(left)} pieces of equipment have no TOPS row and are left out "
+            f"of the model: {kinds}. sim.ids['not_exported'] lists them.",
+            UnexportedEquipmentWarning,
+            stacklevel=2,
+        )
 
     def _unreachable(self) -> set[str]:
         """The buses no branch in service joins to the slack bus: de-energised.

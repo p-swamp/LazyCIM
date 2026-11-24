@@ -7,6 +7,7 @@ from lazycim.sim.base import (
     SimDelta,
     SimExportError,
     SimModel,
+    UnexportedEquipmentWarning,
     get_exporter,
     register,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "SimDelta",
     "SimExportError",
     "SimModel",
+    "UnexportedEquipmentWarning",
     "get_exporter",
     "register",
 ]

@@ -1,14 +1,16 @@
-"""Wind, solar and other converter-connected units, exported to TOPS.
+"""Wind, solar and other converter-connected units, and what has no TOPS row.
 
 The grid is ``tests/fixtures/sim_grid.py``'s, with ``PV1`` at C making 40 MW and
 5 Mvar: in the graph that is ``p = -40``, ``q = -5``, the sign of a load.
 """
 
+import warnings
+
 import pytest
 from rdflib import Literal, URIRef
 
 from lazycim import CachePolicy, L
-from lazycim.sim import SimExportError, get_exporter
+from lazycim.sim import SimExportError, UnexportedEquipmentWarning, get_exporter
 from lazycim.sim.tops import drop_unreachable
 
 from ..fixtures.sim_grid import CIM, tiny_grid, uri
@@ -38,7 +40,7 @@ def write(repo, mrid: str, predicate: str, value) -> None:
 
 
 def _build(**options):
-    grid = {k: options.pop(k) for k in ("solar",) if k in options}
+    grid = {k: options.pop(k) for k in ("solar", "unexported") if k in options}
     return get_exporter("tops", tiny_grid(**grid), **options).build()
 
 
@@ -143,3 +145,52 @@ def test_a_converter_that_changes_power_is_a_value_that_changed(clock):
     assert [(c.component, c.name, c.column, c.new) for c in delta.changes] == [
         ("vsc/VSC", "PV1", "P_setp", 25.0)
     ]
+
+
+# ======================================================
+# What has no row
+# ======================================================
+
+
+def test_equipment_with_no_row_is_listed_and_warned_of():
+    with pytest.warns(UnexportedEquipmentWarning, match="1 ExternalNetworkInjection"):
+        sim = _build(unexported=True)
+
+    assert sim.ids["not_exported"] == {"X1": "ExternalNetworkInjection"}
+
+
+def test_a_busbar_section_needs_no_row():
+    with pytest.warns(UnexportedEquipmentWarning) as caught:
+        sim = _build(unexported=True)
+
+    assert "BB1" not in sim.ids["not_exported"]
+    assert "BusbarSection" not in str(caught[0].message)
+
+
+@pytest.mark.parametrize("topology", ["node_breaker", "bus_branch"])
+def test_a_grid_the_exporter_reads_all_of_warns_of_nothing(topology):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UnexportedEquipmentWarning)
+        sim = _build(solar=True, topology=topology)
+
+    assert sim.ids["not_exported"] == {}
+
+
+def test_converters_are_not_left_out_whichever_way_they_are_exported():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UnexportedEquipmentWarning)
+        _build(solar=True, converters="loads")
+
+
+def test_the_class_of_what_has_no_row_is_read_once(monkeypatch):
+    repo = tiny_grid(unexported=True)
+    exporter = get_exporter("tops", repo)
+    looked_up = []
+    found = repo.from_mRID
+    monkeypatch.setattr(repo, "from_mRID", lambda m: looked_up.append(m) or found(m))
+
+    for _ in range(2):
+        with pytest.warns(UnexportedEquipmentWarning):
+            exporter.build()
+
+    assert looked_up == ["X1"]
