@@ -531,7 +531,7 @@ _BRANCH_TABLES = (
     (("transformers",), "transformers", "connected", ("trafos", "Trafo", "disconnect")),
     (("switches", "Switch"), "switches", "closed", ("switches", "Switch", "open")),
 )
-_INJECTIONS = (("loads",), ("shunts",), ("generators", "GEN"))
+_INJECTIONS = (("loads",), ("shunts",), ("generators", "GEN"), ("vsc", "VSC"))
 
 
 def _table(model: dict[str, Any], path: tuple[str, ...]) -> list[list[Any]]:

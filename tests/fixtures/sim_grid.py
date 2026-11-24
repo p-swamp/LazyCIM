@@ -77,6 +77,7 @@ def tiny_grid(
     parallel_line: bool | None = None,
     parallel_transformer: bool | None = None,
     limits: dict[tuple[str, int], list[tuple[float, float | None]]] | None = None,
+    solar: bool = False,
     **repo_kwargs: Any,
 ) -> CIMRepository:
     """The grid of the module docstring.
@@ -90,6 +91,9 @@ def tiny_grid(
     service (a closed breaker), ``False`` for one out of service (an open
     breaker, a branch whose second terminal is disconnected), ``None`` (the
     default) for none.
+
+    ``solar`` adds ``PV1``, a solar unit behind a converter at C that makes
+    40 MW and 5 Mvar.
     """
     g = Grid()
 
@@ -279,6 +283,23 @@ def tiny_grid(
             mrid,
             **{f"{cls}_{k}": v for k, v in attrs.items()},
             **{link: uri(target)},
+        )
+
+    if solar:
+        # The graph's sign is that of a load: generation is negative.
+        g.add(
+            "PowerElectronicsConnection",
+            "PV1",
+            "PV1",
+            PowerElectronicsConnection_p=-40.0,
+            PowerElectronicsConnection_q=-5.0,
+            PowerElectronicsConnection_ratedS=60.0,
+        )
+        g.terminal("PV1", 1, "CN-C")
+        g.add(
+            "PhotoVoltaicUnit",
+            "PV1-U",
+            PowerElectronicsUnit_PowerElectronicsConnection=uri("PV1"),
         )
 
     for (equipment, end), found in (limits or {}).items():

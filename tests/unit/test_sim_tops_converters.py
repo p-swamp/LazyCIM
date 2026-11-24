@@ -1,0 +1,128 @@
+"""Wind, solar and other converter-connected units, exported to TOPS.
+
+The grid is ``tests/fixtures/sim_grid.py``'s, with ``PV1`` at C making 40 MW and
+5 Mvar: in the graph that is ``p = -40``, ``q = -5``, the sign of a load.
+"""
+
+import pytest
+from rdflib import Literal, URIRef
+
+from lazycim.sim import SimExportError, get_exporter
+from lazycim.sim.tops import drop_unreachable
+
+from ..fixtures.sim_grid import CIM, tiny_grid, uri
+
+VSC_HEADER = [
+    "name",
+    "bus",
+    "P_setp",
+    "Q_setp",
+    "T_pll",
+    "T_i",
+    "P_K_p",
+    "P_K_i",
+    "Q_K_p",
+    "Q_K_i",
+]
+
+
+def _rows(table):
+    header, *rows = table
+    return [dict(zip(header, row, strict=True)) for row in rows]
+
+
+def write(repo, mrid: str, predicate: str, value) -> None:
+    """Change a value in the store, as another writer would."""
+    repo.db.graph.set((URIRef(uri(mrid)), URIRef(f"{CIM}{predicate}"), Literal(value)))
+
+
+def _build(**options):
+    grid = {k: options.pop(k) for k in ("solar",) if k in options}
+    return get_exporter("tops", tiny_grid(**grid), **options).build()
+
+
+def test_a_converter_is_a_vsc_that_injects_what_the_graph_dispatches():
+    sim = _build(solar=True)
+
+    assert sim.model["vsc"]["VSC"] == [
+        VSC_HEADER,
+        ["PV1", "C", 40.0, 5.0, 0.1, 1.0, 0.1, 0.1, 0.1, 0.1],
+    ]
+    assert sim.ids["vsc"] == {"PV1": "PV1"}
+    assert [row["name"] for row in _rows(sim.model["loads"])] == ["LD1"]
+
+
+def test_a_model_with_no_converter_has_no_vsc_table():
+    sim = _build()
+
+    assert "vsc" not in sim.model
+    assert sim.ids["vsc"] == {}
+
+
+def test_defaults_give_the_vsc_its_controller():
+    sim = _build(solar=True, defaults={"VSC": {"T_pll": 0.05, "P_K_i": 2.0}})
+
+    (row,) = _rows(sim.model["vsc"]["VSC"])
+    assert (row["T_pll"], row["P_K_i"], row["T_i"]) == (0.05, 2.0, 1.0)
+
+
+def test_defaults_can_give_each_converter_its_own_controller():
+    sim = _build(
+        solar=True,
+        defaults=lambda name: {"VSC": {"T_i": 0.2}} if name == "PV1" else {},
+    )
+
+    (row,) = _rows(sim.model["vsc"]["VSC"])
+    assert row["T_i"] == 0.2
+
+
+def test_a_vsc_parameter_defaults_take_away_is_an_error():
+    with pytest.raises(SimExportError, match="PV1: has no value for T_pll"):
+        _build(solar=True, defaults={"VSC": {"T_pll": None}})
+
+
+def test_converters_can_be_negative_loads_instead():
+    sim = _build(solar=True, converters="loads")
+
+    assert _rows(sim.model["loads"])[1] == {
+        "name": "PV1",
+        "bus": "C",
+        "P": -40.0,
+        "Q": -5.0,
+        "model": "Z",
+    }
+    assert sim.ids["loads"]["PV1"] == "PV1"
+    assert "vsc" not in sim.model
+
+
+def test_an_unknown_converters_option_is_an_error():
+    with pytest.raises(ValueError, match="converters must be one of"):
+        _build(converters="gen")
+
+
+def test_a_converter_with_no_p_is_an_error():
+    repo = tiny_grid(solar=True)
+    repo.db.graph.remove(
+        (URIRef(uri("PV1")), URIRef(f"{CIM}PowerElectronicsConnection.p"), None)
+    )
+
+    with pytest.raises(SimExportError, match="PV1: has no p or q"):
+        get_exporter("tops", repo).build()
+
+
+def test_a_converter_with_a_disconnected_terminal_is_left_out():
+    repo = tiny_grid(solar=True)
+    write(repo, "T-PV1-1", "ACDCTerminal.connected", False)
+
+    sim = get_exporter("tops", repo).build()
+
+    assert "vsc" not in sim.model
+
+
+def test_a_converter_on_a_dead_bus_is_dropped_with_it():
+    sim = _build(solar=True, unreachable="keep")
+
+    gone = drop_unreachable(sim.model, {"C"})
+
+    assert gone["vsc"] == {"PV1"}
+    assert "vsc" not in sim.model

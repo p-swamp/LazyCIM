@@ -15,6 +15,17 @@ slack_bus : str | None
     machine with the largest rated power.
 load_model : str
     The TOPS model of every load, constant impedance ``"Z"`` by default.
+converters : str
+    What a ``PowerElectronicsConnection`` (a wind, solar or battery unit behind
+    a converter) becomes. ``"vsc"`` (default) is a row of TOPS's ``VSC``, under
+    ``model["vsc"]["VSC"]`` with its mRID in ``sim.ids["vsc"]``: it injects the
+    ``p`` and ``q`` of the graph, as ``P_setp`` and ``Q_setp`` in MW and Mvar,
+    through a current controller synchronised by a PLL. The graph has no
+    attribute for the controller's ``T_pll``, ``T_i``, ``P_K_p``, ``P_K_i``,
+    ``Q_K_p`` and ``Q_K_i``; they come from ``defaults`` under ``"VSC"``
+    (``{"VSC": {"T_pll": 0.05}}``), over 0.1 s, 1 s and 0.1 for each gain.
+    ``"loads"`` makes each a row of ``loads`` instead, a negative load of the
+    ``load_model``, which keeps the power balance and nothing of the dynamics.
 defaults : str | dict | Callable[[str], dict] | list | None
     Parameters for what the graph has none for. A dict is by TOPS column (``H``,
     ``X_d``, ...) with a dict per controller model under its name
@@ -158,7 +169,21 @@ _REMOVED_OPTIONS = {
 }
 _VOLTAGE_FALLBACKS = (None, "sv", "nominal")
 _UNREACHABLE = ("drop", "keep")
+_CONVERTERS = ("vsc", "loads")
 _PLL_DEFAULTS = {"T_filter": 0.1}
+
+#: The columns of a TOPS ``VSC`` the graph has no attribute for, with the
+#: values TOPS's users give them: a 0.1 s PLL, a 1 s current lag, and PI
+#: controllers of power with gains of 0.1.
+_VSC_DEFAULTS = {
+    "T_pll": 0.1,
+    "T_i": 1.0,
+    "P_K_p": 0.1,
+    "P_K_i": 0.1,
+    "Q_K_p": 0.1,
+    "Q_K_i": 0.1,
+}
+_VSC_HEADER = ["name", "bus", "P_setp", "Q_setp", *_VSC_DEFAULTS]
 
 
 _missing = missing
@@ -167,7 +192,7 @@ _missing = missing
 _SPECS_BY_MODEL = {spec.model: spec for spec in SPECS.values()}
 
 #: What every export starts from, under the layers the caller gives.
-_BUILT_IN_DEFAULTS = {"IEEET1": {"T_r": IEEET1_T_R}}
+_BUILT_IN_DEFAULTS = {"IEEET1": {"T_r": IEEET1_T_R}, "VSC": _VSC_DEFAULTS}
 
 
 def _merged(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
@@ -270,6 +295,7 @@ class TopsExporter(Exporter):
             for c in (
                 *_HEADERS,
                 "generators",
+                "vsc",
                 "switches",
                 "out_of_service",
                 "de_energised",
@@ -305,6 +331,11 @@ class TopsExporter(Exporter):
             raise ValueError(
                 f"unreachable must be one of {_UNREACHABLE}, not {self.unreachable!r}"
             )
+        self.converters_as = self.options.get("converters", "vsc")
+        if self.converters_as not in _CONVERTERS:
+            raise ValueError(
+                f"converters must be one of {_CONVERTERS}, not {self.converters_as!r}"
+            )
         plls = self.options.get("plls")
         pll = {**_PLL_DEFAULTS, **(plls if isinstance(plls, dict) else {})}
         if pll.keys() != _PLL_DEFAULTS.keys():
@@ -326,6 +357,8 @@ class TopsExporter(Exporter):
         self.loads()
         self.shunts()
         self.generators()
+        if self.converters_as == "vsc":
+            self.converters()
         if self.options.get("controllers", True):
             self.controllers()
         dead = self._unreachable()
@@ -515,6 +548,8 @@ class TopsExporter(Exporter):
         for component, header in _HEADERS.items():
             model[component] = [header, *self.rows[component]]
         model["generators"] = {"GEN": [_GEN_HEADER, *self.rows["generators"]]}
+        if self.rows["vsc"]:
+            model["vsc"] = {"VSC": [_VSC_HEADER, *self.rows["vsc"]]}
         if self.rows["switches"]:
             # TOPS ignores a table that holds only its header, so leave it out.
             model["switches"] = {"Switch": [_SWITCH_HEADER, *self.rows["switches"]]}
@@ -676,11 +711,16 @@ class TopsExporter(Exporter):
                 self._out_of_service(mrid, "transformers")
 
     def loads(self) -> None:
-        """Loads, by the active and reactive power the graph says they draw."""
+        """Loads, by the active and reactive power the graph says they draw.
+
+        With ``converters="loads"``, the PowerElectronicsConnections too: they
+        draw what they generate, negated, as the graph's sign says.
+        """
         model = self.options.get("load_model", "Z")
-        for row, name in self._read(
-            L.ConformLoads, L.NonConformLoads, L.EnergyConsumers, p=F.p, q=F.q
-        ):
+        classes = [L.ConformLoads, L.NonConformLoads, L.EnergyConsumers]
+        if self.converters_as == "loads":
+            classes.append(L.PowerElectronicsConnections)
+        for row, name in self._read(*classes, p=F.p, q=F.q):
             buses = self._buses(row.mRID, 1)
             if buses is None:
                 continue
@@ -794,6 +834,42 @@ class TopsExporter(Exporter):
         self.slack = self.options.get("slack_bus") or largest[1]
         if self.slack is None and not machines:
             self.fail("slack_bus", "no machine to take it from; pass one")
+
+    def converters(self) -> None:
+        """PowerElectronicsConnections, each a TOPS ``VSC`` that injects its p and q.
+
+        The graph's ``p`` and ``q`` are what the unit draws, so generation is
+        negative there and positive in ``P_setp``. The controller's parameters
+        come from ``defaults`` under ``"VSC"``.
+        """
+        for row, name in self._read(
+            L.PowerElectronicsConnections, p=F.p, q=F.q, s=F.ratedS
+        ):
+            buses = self._buses(row.mRID, 1)
+            if buses is None:
+                continue
+            if _missing(row.p) or _missing(row.q):
+                self.fail(row.mRID, "has no p or q")
+                continue
+            rated_s = 0.0 if _missing(row.s) else row.s
+            given = self._defaults(name, rated_s).get("VSC", {})
+            absent = [c for c in _VSC_DEFAULTS if _missing(given.get(c))]
+            if absent:
+                self.fail(
+                    row.mRID,
+                    f"has no value for {', '.join(absent)}; pass them in defaults",
+                )
+                continue
+            self.used.add(buses[0])
+            self._add(
+                "vsc",
+                row.mRID,
+                name,
+                buses[0],
+                -row.p,
+                -row.q,
+                *(given[c] for c in _VSC_DEFAULTS),
+            )
 
     def _unreachable(self) -> set[str]:
         """The buses no branch in service joins to the slack bus: de-energised.
