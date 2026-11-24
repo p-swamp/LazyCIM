@@ -7,6 +7,7 @@ The grid is ``tests/fixtures/sim_grid.py``'s, with ``PV1`` at C making 40 MW and
 import pytest
 from rdflib import Literal, URIRef
 
+from lazycim import CachePolicy, L
 from lazycim.sim import SimExportError, get_exporter
 from lazycim.sim.tops import drop_unreachable
 
@@ -126,3 +127,19 @@ def test_a_converter_on_a_dead_bus_is_dropped_with_it():
 
     assert gone["vsc"] == {"PV1"}
     assert "vsc" not in sim.model
+
+
+def test_a_converter_that_changes_power_is_a_value_that_changed(clock):
+    policy = CachePolicy({L.PowerElectronicsConnection: 10})
+    repo = tiny_grid(solar=True, cache_policy=policy, clock=clock)
+    exporter = get_exporter("tops", repo)
+    exporter.build()
+
+    write(repo, "PV1", "PowerElectronicsConnection.p", -25.0)
+    clock.advance(10)
+    delta = exporter.refresh()
+
+    assert not delta.rebuilt
+    assert [(c.component, c.name, c.column, c.new) for c in delta.changes] == [
+        ("vsc/VSC", "PV1", "P_setp", 25.0)
+    ]
