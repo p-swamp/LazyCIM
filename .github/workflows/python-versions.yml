@@ -42,7 +42,7 @@ jobs:
       # never run on it. The release-please token (a fine-grained PAT with
       # contents and pull requests: read & write, this repo only) avoids that.
       - if: steps.update.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@15733dbdfeedb4f7fdb73d13c6f5ac83b710fab8 # v8.1.2
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           branch: ci/python-versions
