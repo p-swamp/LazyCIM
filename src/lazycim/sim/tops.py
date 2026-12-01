@@ -31,8 +31,9 @@ converters : str
 defaults : str | dict | Callable[[str], dict] | list | None
     Parameters for what the graph has none for. A dict is by TOPS column (``H``,
     ``X_d``, ...) with a dict per controller model under its name
-    (``{"IEEET1": {"T_r": 0.02}}``); a function of the machine's name returns
-    one; a name, ``"kundur"`` or ``"ieee39"``, is the typical machine and
+    (``{"IEEET1": {"T_r": 0.02}}``); a function returns one, called with the
+    name of each machine and of each converter, so one that looks names up
+    must expect both; a name, ``"kundur"`` or ``"ieee39"``, is the typical machine and
     controllers of that TOPS model. A list layers them, the later over the
     earlier. What the graph holds wins. A ``T_r`` of 0.02 s, the value of TOPS's
     own K2A test, is the lowest layer of all, since the CIM exciter has no

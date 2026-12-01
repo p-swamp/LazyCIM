@@ -343,3 +343,15 @@ def test_vsc_parameters_tops_has_are_not_warned_of():
     with warnings.catch_warnings():
         warnings.simplefilter("error", UnknownDefaultWarning)
         _build(solar=True, defaults={"VSC": {"T_pll": 0.05}})
+
+
+def test_a_function_of_defaults_is_called_with_each_converter_name():
+    called = []
+
+    def by_name(name):
+        called.append(name)
+        return {}
+
+    _build(solar=True, defaults=by_name)
+
+    assert "PV1" in called

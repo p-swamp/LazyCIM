@@ -289,7 +289,7 @@ Pass them to `get_exporter`, after the repository.
 | `slack_bus` | The bus name to take the angle reference at | the bus of the largest machine in service |
 | `load_model` | The TOPS model of every load | `"Z"` |
 | `converters` | What a `PowerElectronicsConnection` (wind, solar, battery) becomes: `"vsc"`, a TOPS `VSC`; `"loads"`, a negative load (see [Wind, solar and other converters](#wind-solar-and-other-converters)) | `"vsc"` |
-| `defaults` | Parameters the graph has none for: a dict, a function of the machine's name, a preset name (`"kundur"`, `"ieee39"`), or a list of them | none |
+| `defaults` | Parameters the graph has none for: a dict, a function of the machine's or converter's name, a preset name (`"kundur"`, `"ieee39"`), or a list of them | none |
 | `topology` | `"node_breaker"`: a bus per ConnectivityNode and a `Switch` per switch; `"bus_branch"`: nodes merged through closed switches | `"node_breaker"` |
 | `switch_admittance` | Admittance of a closed switch, per unit on the system base: a positive number is a reactive admittance of that size, a complex number is taken as it is | `-1e4j`, a reactance of `1e-4` |
 | `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
@@ -298,8 +298,10 @@ Pass them to `get_exporter`, after the repository.
 | `add_controllers` | Give a machine the graph has no governor for a `TGOV1`, and one it has no exciter for a `SEXS`, from the preset in `defaults` | `False` |
 | `unreachable` | What becomes of a part no branch in service joins to the slack bus: `"drop"` leaves it out, `"keep"` keeps its rows (see [Topology and switches](#topology-and-switches)) | `"drop"`; `"keep"` for `LiveTops` |
 
-`defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function of the
-machine's name returning one. What the graph holds always wins:
+`defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function returning
+one. The function is called with the name of each machine and of each
+converter, so one that looks names up must expect both. What the graph holds
+always wins:
 
 <!-- skip -->
 ```python
