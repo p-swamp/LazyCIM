@@ -234,9 +234,11 @@ def test_each_class_with_no_row_is_counted():
     with pytest.warns(UnexportedEquipmentWarning) as caught:
         sim = _build(unexported=True, extra=(svc,))
 
-    message = str(caught[0].message)
-    assert message.startswith("2 pieces of equipment have no TOPS row")
-    assert "1 ExternalNetworkInjection, 1 StaticVarCompensator." in message
+    assert str(caught[0].message) == (
+        "2 pieces of equipment have no TOPS row and are left out of the model: "
+        "1 ExternalNetworkInjection, 1 StaticVarCompensator. "
+        "sim.ids['not_exported'] lists them."
+    )
     assert sim.ids["not_exported"] == {
         "SVC1": "StaticVarCompensator",
         "X1": "ExternalNetworkInjection",
