@@ -865,19 +865,18 @@ class TopsExporter(Exporter):
 
         The graph's ``p`` and ``q`` are what the unit draws, so generation is
         negative there and positive in ``P_setp``. The controller's parameters
-        come from ``defaults`` under ``"VSC"``.
+        come from ``defaults`` under ``"VSC"``. No preset scales them with a
+        rating, so the converter's ``ratedS`` is not read.
         """
-        for row, name in self._read(
-            L.PowerElectronicsConnections, p=F.p, q=F.q, s=F.ratedS
-        ):
+        for row, name in self._read(L.PowerElectronicsConnections, p=F.p, q=F.q):
             buses = self._buses(row.mRID, 1)
             if buses is None:
                 continue
             if _missing(row.p) or _missing(row.q):
                 self.fail(row.mRID, "has no p or q")
                 continue
-            rated_s = 0.0 if _missing(row.s) else row.s
-            given = self._defaults(name, rated_s).get("VSC", {})
+            # The built-in layer always holds "VSC", and a layer only adds to it.
+            given = self._defaults(name, 0.0)["VSC"]
             absent = [c for c in _VSC_DEFAULTS if _missing(given.get(c))]
             if absent:
                 self.fail(

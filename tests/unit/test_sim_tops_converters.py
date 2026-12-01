@@ -251,3 +251,59 @@ def test_what_carries_no_power_of_its_own_needs_no_row(kind):
         sim = _build(extra=((kind, "N1", {}),))
 
     assert sim.ids["not_exported"] == {}
+
+
+# ======================================================
+# More than one converter
+# ======================================================
+
+PV2 = (
+    "PowerElectronicsConnection",
+    "PV2",
+    {
+        "node": "CN-B",
+        "PowerElectronicsConnection_p": -10.0,
+        "PowerElectronicsConnection_q": 0.0,
+    },
+)
+
+
+@pytest.mark.parametrize(("off", "on"), [("PV1", "PV2"), ("PV2", "PV1")])
+def test_a_converter_left_out_leaves_the_others_in(off, on):
+    repo = tiny_grid(solar=True, extra=(PV2,))
+    write(repo, f"T-{off}-1", "ACDCTerminal.connected", False)
+
+    sim = get_exporter("tops", repo).build()
+
+    assert sim.ids["vsc"] == {on: on}
+
+
+def test_every_converter_with_no_p_is_reported():
+    no_p = (PV2[0], "PV2", {"node": "CN-B", "PowerElectronicsConnection_q": 0.0})
+    repo = tiny_grid(solar=True, extra=(no_p,))
+    repo.db.graph.remove(
+        (URIRef(uri("PV1")), URIRef(f"{CIM}PowerElectronicsConnection.p"), None)
+    )
+
+    with pytest.raises(SimExportError) as caught:
+        get_exporter("tops", repo).build()
+
+    assert sorted(caught.value.problems) == [
+        ("PV1", "has no p or q"),
+        ("PV2", "has no p or q"),
+    ]
+
+
+def test_every_converter_short_of_vsc_parameters_is_reported_with_them_all():
+    with pytest.raises(SimExportError) as caught:
+        _build(solar=True, extra=(PV2,), defaults={"VSC": {"T_pll": None, "T_i": None}})
+
+    why = "has no value for T_pll, T_i; pass them in defaults"
+    assert sorted(caught.value.problems) == [("PV1", why), ("PV2", why)]
+
+
+def test_a_preset_leaves_a_converter_the_built_in_vsc_parameters():
+    sim = _build(solar=True, defaults="kundur")
+
+    (row,) = _rows(sim.model["vsc"]["VSC"])
+    assert [row[c] for c in VSC_HEADER[4:]] == [0.1, 1.0, 0.1, 0.1, 0.1, 0.1]
