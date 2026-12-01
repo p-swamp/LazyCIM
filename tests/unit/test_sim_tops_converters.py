@@ -4,12 +4,13 @@ The grid is ``tests/fixtures/sim_grid.py``'s, with ``PV1`` at C making 40 MW and
 5 Mvar: in the graph that is ``p = -40``, ``q = -5``, the sign of a load.
 """
 
-import os
 import warnings
+from pathlib import Path
 
 import pytest
 from rdflib import Literal, URIRef
 
+import lazycim
 from lazycim import CachePolicy, L
 from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim import (
@@ -44,6 +45,16 @@ def _rows(table):
 def write(repo, mrid: str, predicate: str, value) -> None:
     """Change a value in the store, as another writer would."""
     repo.db.graph.set((URIRef(uri(mrid)), URIRef(f"{CIM}{predicate}"), Literal(value)))
+
+
+def _outside_lazycim(filename: str) -> bool:
+    """Whether a warning points out of the package, at the code that called it.
+
+    Not at this file exactly: under mutmut a trampoline frame of its own sits
+    between the test and lazycim, and the warning lands there.
+    """
+    package = Path(lazycim.__file__).parent.resolve()
+    return not Path(filename).resolve().is_relative_to(package)
 
 
 def _build(**options):
@@ -207,7 +218,7 @@ def test_the_warning_points_at_the_code_that_built_the_model():
     with pytest.warns(UnexportedEquipmentWarning) as caught:
         _build(unexported=True)
 
-    assert os.path.samefile(caught[0].filename, __file__)
+    assert _outside_lazycim(caught[0].filename)
 
 
 def test_one_piece_of_equipment_with_no_row_is_counted_in_the_singular():
@@ -328,7 +339,7 @@ def test_a_vsc_parameter_tops_does_not_have_is_warned_of_and_left_out():
         "defaults gives VSC no parameter K, T_PLL; TOPS's VSC has "
         "T_pll, T_i, P_K_p, P_K_i, Q_K_p, Q_K_i"
     )
-    assert os.path.samefile(caught[0].filename, __file__)
+    assert _outside_lazycim(caught[0].filename)
     (row,) = _rows(sim.model["vsc"]["VSC"])
     assert row["T_pll"] == 0.1
 
