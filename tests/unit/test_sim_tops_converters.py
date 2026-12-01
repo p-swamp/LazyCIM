@@ -11,6 +11,7 @@ import pytest
 from rdflib import Literal, URIRef
 
 from lazycim import CachePolicy, L
+from lazycim.constants import RDFS_SUBCLASS_OF
 from lazycim.sim import (
     SimExportError,
     UnexportedEquipmentWarning,
@@ -367,3 +368,25 @@ def test_a_converter_with_no_p_is_an_error_as_a_load_too():
         get_exporter("tops", repo, converters="loads").build()
 
     assert caught.value.problems == [("PV1", "has no p or q")]
+
+
+def test_a_kind_of_energy_consumer_no_table_names_has_no_row():
+    supply = (
+        "StationSupply",
+        "SS1",
+        {"EnergyConsumer_p": 2.0, "EnergyConsumer_q": 0.5},
+    )
+    repo = tiny_grid(extra=(supply,))
+    repo.db.graph.add(
+        (
+            URIRef(f"{CIM}StationSupply"),
+            URIRef(RDFS_SUBCLASS_OF),
+            URIRef(f"{CIM}EnergyConsumer"),
+        )
+    )
+
+    with pytest.warns(UnexportedEquipmentWarning, match="1 StationSupply"):
+        sim = get_exporter("tops", repo).build()
+
+    assert [row["name"] for row in _rows(sim.model["loads"])] == ["LD1"]
+    assert sim.ids["not_exported"] == {"SS1": "StationSupply"}
