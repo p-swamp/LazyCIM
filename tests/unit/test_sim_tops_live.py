@@ -316,3 +316,66 @@ def test_the_baseline_is_what_the_system_was_built_with():
     assert baseline.machines["G2"].gov is None
     assert baseline.machines["G2"].avr is None
     assert baseline.machines["G2"].p_m == 0.4
+
+
+# ======================================================
+# A converter's set-points
+# ======================================================
+
+
+def converters():
+    """A fake system of two converters, PV0 and PV1, and the machines."""
+    vsc = FakeModel(["PV0", "PV1"])
+    vsc._input_values["P_setp"] = np.array([10.0, 40.0])
+    vsc._input_values["Q_setp"] = np.array([0.0, 5.0])
+    ps = machines()
+    ps.dyn_mdls_dict["vsc"] = {"VSC": vsc}
+    return ps
+
+
+@pytest.mark.parametrize(("column", "old"), [("P_setp", 40.0), ("Q_setp", 5.0)])
+def test_a_converter_setpoint_is_set_on_its_vsc(column, old):
+    ps = converters()
+    baseline = Baseline.capture(ps, sim_of())
+
+    messages = apply(
+        ps, delta_of(change("vsc/VSC", "PV1", column, old, 20.5)), baseline
+    )
+
+    assert ps.dyn_mdls_dict["vsc"]["VSC"].set_calls == [(column, 20.5, 1)]
+    assert messages == [f"converter PV1: {column} set to 20.5"]
+
+
+def test_a_converter_the_simulation_does_not_hold_is_reported():
+    ps = converters()
+    baseline = Baseline.capture(ps, sim_of())
+
+    messages = apply(
+        ps, delta_of(change("vsc/VSC", "PV9", "P_setp", 1.0, 2.0)), baseline
+    )
+
+    assert messages == ["vsc/VSC PV9 is not in the simulation"]
+    assert ps.dyn_mdls_dict["vsc"]["VSC"].set_calls == []
+
+
+def test_a_system_with_no_converter_reports_the_setpoint_as_not_held():
+    ps = machines()
+    baseline = Baseline.capture(ps, sim_of())
+
+    messages = apply(
+        ps, delta_of(change("vsc/VSC", "PV1", "P_setp", 40.0, 20.0)), baseline
+    )
+
+    assert messages == ["vsc/VSC PV1 is not in the simulation"]
+
+
+def test_a_converter_parameter_that_is_not_a_setpoint_is_not_followed():
+    ps = converters()
+    baseline = Baseline.capture(ps, sim_of())
+
+    messages = apply(
+        ps, delta_of(change("vsc/VSC", "PV1", "T_pll", 0.1, 0.2)), baseline
+    )
+
+    assert messages == ["vsc/VSC PV1: T_pll 0.1 -> 0.2 is not followed live"]
+    assert ps.dyn_mdls_dict["vsc"]["VSC"].set_calls == []
