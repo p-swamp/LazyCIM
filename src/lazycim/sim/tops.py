@@ -96,10 +96,12 @@ sections, junctions and grounds carry no power of their own, and are not listed.
 
 from __future__ import annotations
 
+import os
 import warnings
 from collections import Counter, defaultdict
 from typing import Any
 
+import lazycim
 from lazycim import F, L
 from lazycim._typical_dynamics import IEEET1_T_R, PRESETS, Preset
 from lazycim.sim.base import (
@@ -192,6 +194,9 @@ _VSC_DEFAULTS = {
     "Q_K_i": 0.1,
 }
 _VSC_HEADER = ["name", "bus", "P_setp", "Q_setp", *_VSC_DEFAULTS]
+
+#: Where a warning skips to find the caller's line: out of lazycim.
+_LAZYCIM = (os.path.dirname(lazycim.__file__),)
 
 #: Equipment with terminals that carries no power of its own, so has no row.
 _NO_ROW = (L.BusbarSections, L.Junctions, L.Grounds, L.GroundDisconnectors)
@@ -917,11 +922,16 @@ class TopsExporter(Exporter):
             self.ids["not_exported"][mrid] = self._class_of[mrid]
         count = Counter(self.ids["not_exported"].values())
         kinds = ", ".join(f"{n} {cls}" for cls, n in sorted(count.items()))
+        what = (
+            "1 piece of equipment has no TOPS row and is"
+            if len(left) == 1
+            else f"{len(left)} pieces of equipment have no TOPS row and are"
+        )
         warnings.warn(
-            f"{len(left)} pieces of equipment have no TOPS row and are left out "
-            f"of the model: {kinds}. sim.ids['not_exported'] lists them.",
+            f"{what} left out of the model: {kinds}. "
+            "sim.ids['not_exported'] lists them.",
             UnexportedEquipmentWarning,
-            stacklevel=2,
+            skip_file_prefixes=_LAZYCIM,
         )
 
     def _unreachable(self) -> set[str]:

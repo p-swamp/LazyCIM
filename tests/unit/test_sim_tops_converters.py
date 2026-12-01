@@ -4,6 +4,7 @@ The grid is ``tests/fixtures/sim_grid.py``'s, with ``PV1`` at C making 40 MW and
 5 Mvar: in the graph that is ``p = -40``, ``q = -5``, the sign of a load.
 """
 
+import os
 import warnings
 
 import pytest
@@ -40,7 +41,7 @@ def write(repo, mrid: str, predicate: str, value) -> None:
 
 
 def _build(**options):
-    grid = {k: options.pop(k) for k in ("solar", "unexported") if k in options}
+    grid = {k: options.pop(k) for k in ("solar", "unexported", "extra") if k in options}
     return get_exporter("tops", tiny_grid(**grid), **options).build()
 
 
@@ -194,3 +195,59 @@ def test_the_class_of_what_has_no_row_is_read_once(monkeypatch):
             exporter.build()
 
     assert looked_up == ["X1"]
+
+
+def test_the_warning_points_at_the_code_that_built_the_model():
+    with pytest.warns(UnexportedEquipmentWarning) as caught:
+        _build(unexported=True)
+
+    assert os.path.samefile(caught[0].filename, __file__)
+
+
+def test_one_piece_of_equipment_with_no_row_is_counted_in_the_singular():
+    with pytest.warns(UnexportedEquipmentWarning) as caught:
+        _build(unexported=True)
+
+    assert str(caught[0].message).startswith("1 piece of equipment has no TOPS row")
+
+
+def test_each_class_with_no_row_is_counted():
+    svc = ("StaticVarCompensator", "SVC1", {})
+
+    with pytest.warns(UnexportedEquipmentWarning) as caught:
+        sim = _build(unexported=True, extra=(svc,))
+
+    message = str(caught[0].message)
+    assert message.startswith("2 pieces of equipment have no TOPS row")
+    assert "1 ExternalNetworkInjection, 1 StaticVarCompensator." in message
+    assert sim.ids["not_exported"] == {
+        "SVC1": "StaticVarCompensator",
+        "X1": "ExternalNetworkInjection",
+    }
+
+
+def test_what_has_no_row_and_no_class_the_repository_knows_is_of_an_unknown_class(
+    monkeypatch,
+):
+    repo = tiny_grid(unexported=True)
+
+    def unknown(mrid):
+        raise ValueError(mrid)
+
+    monkeypatch.setattr(repo, "from_mRID", unknown)
+
+    with pytest.warns(UnexportedEquipmentWarning, match="1 an unknown class"):
+        sim = get_exporter("tops", repo).build()
+
+    assert sim.ids["not_exported"] == {"X1": "an unknown class"}
+
+
+@pytest.mark.parametrize(
+    "kind", ["BusbarSection", "Junction", "Ground", "GroundDisconnector"]
+)
+def test_what_carries_no_power_of_its_own_needs_no_row(kind):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UnexportedEquipmentWarning)
+        sim = _build(extra=((kind, "N1", {}),))
+
+    assert sim.ids["not_exported"] == {}
