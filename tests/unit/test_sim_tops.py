@@ -159,6 +159,31 @@ def test_the_load_model_is_an_option():
     assert sim.model["loads"][1][-1] == "P"
 
 
+def _load(mrid: str, **props):
+    return ("ConformLoad", mrid, {"node": "CN-C", **props})
+
+
+def test_a_load_with_no_q_is_an_error():
+    repo = tiny_grid(extra=(_load("LD3", EnergyConsumer_p=5.0),))
+
+    with pytest.raises(SimExportError) as caught:
+        get_exporter("tops", repo).build()
+
+    assert caught.value.problems == [("LD3", "has no p or q")]
+
+
+def test_every_load_with_no_p_is_reported():
+    no_p = [_load(m, EnergyConsumer_q=1.0) for m in ("LD3", "LD4")]
+
+    with pytest.raises(SimExportError) as caught:
+        get_exporter("tops", tiny_grid(extra=tuple(no_p))).build()
+
+    assert sorted(caught.value.problems) == [
+        ("LD3", "has no p or q"),
+        ("LD4", "has no p or q"),
+    ]
+
+
 def test_a_shunt_is_its_susceptance_in_mvar_at_nominal_voltage(sim):
     assert sim.model["shunts"] == [
         ["name", "bus", "V_n", "Q", "model"],

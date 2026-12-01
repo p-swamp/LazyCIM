@@ -355,3 +355,15 @@ def test_a_function_of_defaults_is_called_with_each_converter_name():
     _build(solar=True, defaults=by_name)
 
     assert "PV1" in called
+
+
+def test_a_converter_with_no_p_is_an_error_as_a_load_too():
+    repo = tiny_grid(solar=True)
+    repo.db.graph.remove(
+        (URIRef(uri("PV1")), URIRef(f"{CIM}PowerElectronicsConnection.p"), None)
+    )
+
+    with pytest.raises(SimExportError) as caught:
+        get_exporter("tops", repo, converters="loads").build()
+
+    assert caught.value.problems == [("PV1", "has no p or q")]
