@@ -24,6 +24,8 @@ converters : str
     attribute for the controller's ``T_pll``, ``T_i``, ``P_K_p``, ``P_K_i``,
     ``Q_K_p`` and ``Q_K_i``; they come from ``defaults`` under ``"VSC"``
     (``{"VSC": {"T_pll": 0.05}}``), over 0.1 s, 1 s and 0.1 for each gain.
+    One the ``VSC`` has not is left out, with an
+    :class:`~lazycim.sim.UnknownDefaultWarning`.
     ``"loads"`` makes each a row of ``loads`` instead, a negative load of the
     ``load_model``, which keeps the power balance and nothing of the dynamics.
 defaults : str | dict | Callable[[str], dict] | list | None
@@ -109,6 +111,7 @@ from lazycim.sim.base import (
     SimDelta,
     SimModel,
     UnexportedEquipmentWarning,
+    UnknownDefaultWarning,
     diff_models,
     missing,
     register,
@@ -867,7 +870,10 @@ class TopsExporter(Exporter):
         negative there and positive in ``P_setp``. The controller's parameters
         come from ``defaults`` under ``"VSC"``. No preset scales them with a
         rating, so the converter's ``ratedS`` is not read.
+        A parameter ``defaults`` gives that TOPS's ``VSC`` has not is left out,
+        and an :class:`~lazycim.sim.UnknownDefaultWarning` names it.
         """
+        unknown: set[str] = set()
         for row, name in self._read(L.PowerElectronicsConnections, p=F.p, q=F.q):
             buses = self._buses(row.mRID, 1)
             if buses is None:
@@ -877,6 +883,7 @@ class TopsExporter(Exporter):
                 continue
             # The built-in layer always holds "VSC", and a layer only adds to it.
             given = self._defaults(name, 0.0)["VSC"]
+            unknown.update(given.keys() - _VSC_DEFAULTS.keys())
             absent = [c for c in _VSC_DEFAULTS if _missing(given.get(c))]
             if absent:
                 self.fail(
@@ -893,6 +900,13 @@ class TopsExporter(Exporter):
                 -row.p,
                 -row.q,
                 *(given[c] for c in _VSC_DEFAULTS),
+            )
+        if unknown:
+            warnings.warn(
+                f"defaults gives VSC no parameter {', '.join(sorted(unknown))}; "
+                f"TOPS's VSC has {', '.join(_VSC_DEFAULTS)}",
+                UnknownDefaultWarning,
+                skip_file_prefixes=_LAZYCIM,
             )
 
     def _not_exported(self, terminals) -> None:

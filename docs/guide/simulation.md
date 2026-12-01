@@ -398,6 +398,9 @@ gains `P_K_p`, `P_K_i`, `Q_K_p`, `Q_K_i` of 0.1:
 get_exporter("tops", repo, defaults=["kundur", {"VSC": {"T_pll": 0.05}}])
 ```
 
+A parameter the `VSC` does not have, a misspelt `T_PLL` say, is left out, and an
+`UnknownDefaultWarning` names it; the column keeps its value.
+
 A change of a unit's `p` or `q` is a change of value, which
 [`LiveTops`](#simulate-live) follows by moving the converter's setpoint.
 

@@ -11,7 +11,12 @@ import pytest
 from rdflib import Literal, URIRef
 
 from lazycim import CachePolicy, L
-from lazycim.sim import SimExportError, UnexportedEquipmentWarning, get_exporter
+from lazycim.sim import (
+    SimExportError,
+    UnexportedEquipmentWarning,
+    UnknownDefaultWarning,
+    get_exporter,
+)
 from lazycim.sim.tops import drop_unreachable
 
 from ..fixtures.sim_grid import CIM, tiny_grid, uri
@@ -307,3 +312,34 @@ def test_a_preset_leaves_a_converter_the_built_in_vsc_parameters():
 
     (row,) = _rows(sim.model["vsc"]["VSC"])
     assert [row[c] for c in VSC_HEADER[4:]] == [0.1, 1.0, 0.1, 0.1, 0.1, 0.1]
+
+
+# ======================================================
+# A VSC parameter defaults do not know
+# ======================================================
+
+
+def test_a_vsc_parameter_tops_does_not_have_is_warned_of_and_left_out():
+    with pytest.warns(UnknownDefaultWarning) as caught:
+        sim = _build(solar=True, defaults={"VSC": {"T_PLL": 0.05, "K": 1.0}})
+
+    assert str(caught[0].message) == (
+        "defaults gives VSC no parameter K, T_PLL; TOPS's VSC has "
+        "T_pll, T_i, P_K_p, P_K_i, Q_K_p, Q_K_i"
+    )
+    assert os.path.samefile(caught[0].filename, __file__)
+    (row,) = _rows(sim.model["vsc"]["VSC"])
+    assert row["T_pll"] == 0.1
+
+
+def test_a_vsc_parameter_tops_does_not_have_is_warned_of_once_for_all_converters():
+    with pytest.warns(UnknownDefaultWarning) as caught:
+        _build(solar=True, extra=(PV2,), defaults={"VSC": {"T_PLL": 0.05}})
+
+    assert len(caught) == 1
+
+
+def test_vsc_parameters_tops_has_are_not_warned_of():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UnknownDefaultWarning)
+        _build(solar=True, defaults={"VSC": {"T_pll": 0.05}})
