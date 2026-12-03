@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.2](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.3.1...lazycim-v0.3.2) (2026-12-03)
+
+
+### Features
+
+* **sim:** export PowerElectronicsConnections to TOPS as VSCs ([96ec7c9](https://github.com/p-swamp/LazyCIM/commit/96ec7c9ee3f9142b60585e4fe731e9c5f0343228))
+* **sim:** export wind and solar to TOPS as VSCs ([#68](https://github.com/p-swamp/LazyCIM/issues/68)) ([d31f70c](https://github.com/p-swamp/LazyCIM/commit/d31f70cae229b3f1f6200b8796da9bc6ea71bab9))
+* **sim:** LiveTops follows a converter's setpoint ([3b17281](https://github.com/p-swamp/LazyCIM/commit/3b17281daa9e4df55b103219410774d45c6292b4))
+* **sim:** warn of a VSC parameter defaults gives that TOPS has not ([5cf2cfe](https://github.com/p-swamp/LazyCIM/commit/5cf2cfe6c40c106382984b75c1cc65db8c5dcbc3))
+* **sim:** warn of equipment the TOPS exporter has no row for ([992c846](https://github.com/p-swamp/LazyCIM/commit/992c846e598822ad2a9deb4871a752aaaa51d8a4))
+* support Python 3.15 ([969b9c6](https://github.com/p-swamp/LazyCIM/commit/969b9c66177f5ab38c1283aee4f42ad905a6bac9))
+* support Python 3.15 ([#65](https://github.com/p-swamp/LazyCIM/issues/65)) ([c55a4dd](https://github.com/p-swamp/LazyCIM/commit/c55a4dd2c1d13779f54447d950ff4c15e5d5764f))
+
+
+### Bug Fixes
+
+* **sim:** point UnexportedEquipmentWarning at the caller's code ([05b8597](https://github.com/p-swamp/LazyCIM/commit/05b85978afb378401bf636122153330ecbded1ce))
+
+
+### Documentation
+
+* **sim:** a function of defaults is also called with converter names ([25b390d](https://github.com/p-swamp/LazyCIM/commit/25b390dbe8ce6b996fb1079f2e9d72d44fdf4567))
+* **sim:** wind, solar and other converters, and what has no TOPS row ([15b186c](https://github.com/p-swamp/LazyCIM/commit/15b186c8df8e3dfcb57f7ccc0253671273634d18))
+
 ## [0.3.1](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.3.0...lazycim-v0.3.1) (2026-11-06)
 
 
