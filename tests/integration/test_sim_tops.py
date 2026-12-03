@@ -10,14 +10,15 @@ from copy import deepcopy
 
 import numpy as np
 import pytest
+from rdflib import Literal, URIRef
 
-from lazycim import F, L
+from lazycim import CachePolicy, F, L
 from lazycim.demo import load_nordic44
 from lazycim.sim import get_exporter
 from lazycim.sim.topology import out_of_service_branches
-from lazycim.sim.tops_live import LiveTops
+from lazycim.sim.tops_live import Baseline, LiveTops, apply
 
-from ..fixtures.sim_grid import tiny_grid
+from ..fixtures.sim_grid import CIM, tiny_grid, uri
 
 dps = pytest.importorskip("tops.dynamic")
 solvers = pytest.importorskip("tops.solvers")
@@ -430,3 +431,74 @@ def test_the_north_cut_off_live_runs_on_as_an_island_and_joins_again():
     live.step(20)
     assert live.simulator is simulator
     assert set(ids["de_energised"]) == bays
+
+
+def _solar_system(**options):
+    sim = get_exporter("tops", tiny_grid(solar=True), **options).build()
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
+    return sim, system
+
+
+def test_a_solar_unit_is_a_vsc_that_starts_at_an_equilibrium_injecting_its_power():
+    sim, system = _solar_system()
+    vsc = system.vsc["VSC"]
+
+    # The converter's own states; the machine of this small grid starts a little
+    # off its equilibrium, with the unit or without it.
+    rates = system.state_derivatives(0, system.x_0, system.v_0)
+    own = np.concatenate(
+        [
+            np.atleast_1d(rates[block.idx])
+            for block in vars(vsc).values()
+            if hasattr(block, "idx") and block is not vsc
+        ]
+    )
+    assert own.size and np.abs(own).max() < 1e-8
+    assert vsc.P(system.x_0, system.v_0)[0] == pytest.approx(40.0)
+    assert vsc.Q(system.x_0, system.v_0)[0] == pytest.approx(5.0)
+    # The slack machine makes what the loads draw, less what the unit makes.
+    without = dps.PowerSystemModel(
+        model=deepcopy(get_exporter("tops", tiny_grid()).build().model)
+    )
+    without.init_dyn_sim()
+    slack = [row[0] for row in sim.model["buses"][1:]].index(sim.model["slack_bus"])
+    made = (without.s_0[slack] - system.s_0[slack]).real * system.s_n
+    assert made == pytest.approx(40.0, rel=0.01)
+
+
+def test_a_solar_unit_as_a_negative_load_makes_the_same_power_flow():
+    _, vsc = _solar_system()
+    _, load = _solar_system(converters="loads", load_model="PQ")
+
+    assert np.abs(load.v_0) == pytest.approx(np.abs(vsc.v_0), abs=1e-6)
+
+
+def test_a_converter_setpoint_changed_in_the_graph_is_followed_live(clock):
+    repo = tiny_grid(
+        solar=True,
+        cache_policy=CachePolicy({L.PowerElectronicsConnection: 10}),
+        clock=clock,
+    )
+    exporter = get_exporter("tops", repo)
+    sim = exporter.build()
+    system = dps.PowerSystemModel(model=deepcopy(sim.model))
+    system.init_dyn_sim()
+    baseline = Baseline.capture(system, sim)
+    solver = make_solver(system, 1e9)
+
+    repo.db.graph.set(
+        (
+            URIRef(uri("PV1")),
+            URIRef(f"{CIM}PowerElectronicsConnection.p"),
+            Literal(-20.0),
+        )
+    )
+    clock.advance(10)
+    messages = apply(system, exporter.refresh(), baseline)
+    while solver.t < 10.0:
+        solver.step()
+
+    assert messages == ["converter PV1: P_setp set to 20"]
+    vsc = system.vsc["VSC"]
+    assert vsc.P(solver.y, solver.v)[0] == pytest.approx(20.0, rel=0.02)

@@ -233,6 +233,23 @@ class SimExportError(ValueError):
         self.problems = problems
 
 
+class UnexportedEquipmentWarning(UserWarning):
+    """The graph holds equipment the target has no row for, and leaves it out.
+
+    The model is still built; turn the warning into an error with
+    ``warnings.simplefilter("error", UnexportedEquipmentWarning)``.
+    """
+
+
+class UnknownDefaultWarning(UserWarning):
+    """``defaults`` gives a model a parameter the target does not have.
+
+    The parameter is left out and the model is still built; a misspelt one
+    keeps its built-in value. Turn the warning into an error with
+    ``warnings.simplefilter("error", UnknownDefaultWarning)``.
+    """
+
+
 class Exporter:
     """Reads a :class:`~lazycim.repository.CIMRepository` into a simulator model.
 

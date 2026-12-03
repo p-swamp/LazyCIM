@@ -288,7 +288,8 @@ Pass them to `get_exporter`, after the repository.
 | `f` | The nominal frequency, Hz | `50` |
 | `slack_bus` | The bus name to take the angle reference at | the bus of the largest machine in service |
 | `load_model` | The TOPS model of every load | `"Z"` |
-| `defaults` | Parameters the graph has none for: a dict, a function of the machine's name, a preset name (`"kundur"`, `"ieee39"`), or a list of them | none |
+| `converters` | What a `PowerElectronicsConnection` (wind, solar, battery) becomes: `"vsc"`, a TOPS `VSC`; `"loads"`, a negative load (see [Wind, solar and other converters](#wind-solar-and-other-converters)) | `"vsc"` |
+| `defaults` | Parameters the graph has none for: a dict, a function of the machine's or converter's name, a preset name (`"kundur"`, `"ieee39"`), or a list of them | none |
 | `topology` | `"node_breaker"`: a bus per ConnectivityNode and a `Switch` per switch; `"bus_branch"`: nodes merged through closed switches | `"node_breaker"` |
 | `switch_admittance` | Admittance of a closed switch, per unit on the system base: a positive number is a reactive admittance of that size, a complex number is taken as it is | `-1e4j`, a reactance of `1e-4` |
 | `voltage_fallback` | What a machine with no voltage target regulates to: `None`, `"sv"` or `"nominal"` | `None` |
@@ -297,8 +298,10 @@ Pass them to `get_exporter`, after the repository.
 | `add_controllers` | Give a machine the graph has no governor for a `TGOV1`, and one it has no exciter for a `SEXS`, from the preset in `defaults` | `False` |
 | `unreachable` | What becomes of a part no branch in service joins to the slack bus: `"drop"` leaves it out, `"keep"` keeps its rows (see [Topology and switches](#topology-and-switches)) | `"drop"`; `"keep"` for `LiveTops` |
 
-`defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function of the
-machine's name returning one. What the graph holds always wins:
+`defaults` is a dict of TOPS columns (`H`, `X_d`, ...) or a function returning
+one. The function is called with the name of each machine and of each
+converter, so one that looks names up must expect both. What the graph holds
+always wins:
 
 <!-- skip -->
 ```python
@@ -343,6 +346,7 @@ compares them with the models TOPS installs.
 | `loads` | `ConformLoad`, `NonConformLoad`, `EnergyConsumer` |
 | `shunts` | `LinearShuntCompensator`, by its sections in service |
 | `generators` | `SynchronousMachine`, with its `SynchronousMachineTimeConstantReactance` |
+| `vsc` | `PowerElectronicsConnection`, the wind, solar and battery units behind a converter, as a `VSC`; with `converters="loads"` they are rows of `loads` instead |
 | `gov`, `avr`, `pss` | The governor, exciter and stabilizer of a machine, see [Controllers](#controllers) |
 | `pll` | One `PLL1` per bus, with `plls=True` |
 
@@ -362,8 +366,49 @@ offender:
   <mRID>: has no value for H, D, X_d, ...; add dynamics to the graph or pass defaults
 ```
 
-Not yet exported: three-winding transformers, HVDC, static var compensators
-and equivalent injections.
+Not yet exported: three-winding transformers, HVDC, static var compensators,
+external network and equivalent injections. Equipment with terminals that has no
+row is not an error, since the rest of the grid can still be simulated, but it
+is not silent either: `sim.ids["not_exported"]` lists each mRID with its class,
+and an `UnexportedEquipmentWarning` names the classes. Busbar sections,
+junctions and grounds carry no power of their own and are not listed. To make
+it an error:
+
+<!-- skip -->
+```python
+import warnings
+from lazycim.sim import UnexportedEquipmentWarning
+
+warnings.simplefilter("error", UnexportedEquipmentWarning)
+```
+
+## Wind, solar and other converters
+
+A `PowerElectronicsConnection` is a row of TOPS's `VSC`, whatever its units are
+(`PhotoVoltaicUnit`, `PowerElectronicsWindUnit`, `BatteryUnit`). It injects the
+`p` and `q` of the graph, as `P_setp` and `Q_setp` in MW and Mvar, through PI
+controllers of its current, synchronised to the grid by a PLL. The graph's `p`
+and `q` are what the unit draws, so a unit that generates 40 MW has `p = -40`
+and `P_setp = 40`. Its mRID is in `sim.ids["vsc"]`.
+
+CIM has no attribute for the controller, so its parameters come from `defaults`
+under `"VSC"`, over a PLL of `T_pll = 0.1` s, a current lag of `T_i = 1` s and
+gains `P_K_p`, `P_K_i`, `Q_K_p`, `Q_K_i` of 0.1:
+
+<!-- skip -->
+```python
+get_exporter("tops", repo, defaults=["kundur", {"VSC": {"T_pll": 0.05}}])
+```
+
+A parameter the `VSC` does not have, a misspelt `T_PLL` say, is left out, and an
+`UnknownDefaultWarning` names it; the column keeps its value.
+
+A change of a unit's `p` or `q` is a change of value, which
+[`LiveTops`](#simulate-live) follows by moving the converter's setpoint.
+
+`converters="loads"` makes each a negative load of the `load_model` instead,
+with its mRID in `sim.ids["loads"]`. That keeps the power flow and leaves out
+the converter's dynamics.
 
 ## Topology and switches
 

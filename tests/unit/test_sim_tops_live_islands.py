@@ -113,3 +113,23 @@ def test_what_was_built_can_be_sent_to_another_process():
     built, _ = build(kept(repo))
 
     assert pickle.loads(pickle.dumps(built)) == built
+
+
+def test_a_part_with_a_converter_is_left_out():
+    pv = (
+        "PowerElectronicsConnection",
+        "PV9",
+        {
+            "node": "CN-D",
+            "PowerElectronicsConnection_p": -1.0,
+            "PowerElectronicsConnection_q": 0.0,
+        },
+    )
+    repo = tiny_grid(extra=(pv,))
+    add_stub_line(repo, connected=False)
+
+    built, left_out = build(kept(repo))
+
+    assert left_out == {"buses": {"D"}, "lines": {"L9"}, "vsc": {"PV9"}}
+    assert built.events == []
+    assert "vsc" not in built.model

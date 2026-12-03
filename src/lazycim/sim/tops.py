@@ -15,11 +15,25 @@ slack_bus : str | None
     machine with the largest rated power.
 load_model : str
     The TOPS model of every load, constant impedance ``"Z"`` by default.
+converters : str
+    What a ``PowerElectronicsConnection`` (a wind, solar or battery unit behind
+    a converter) becomes. ``"vsc"`` (default) is a row of TOPS's ``VSC``, under
+    ``model["vsc"]["VSC"]`` with its mRID in ``sim.ids["vsc"]``: it injects the
+    ``p`` and ``q`` of the graph, as ``P_setp`` and ``Q_setp`` in MW and Mvar,
+    through a current controller synchronised by a PLL. The graph has no
+    attribute for the controller's ``T_pll``, ``T_i``, ``P_K_p``, ``P_K_i``,
+    ``Q_K_p`` and ``Q_K_i``; they come from ``defaults`` under ``"VSC"``
+    (``{"VSC": {"T_pll": 0.05}}``), over 0.1 s, 1 s and 0.1 for each gain.
+    One the ``VSC`` has not is left out, with an
+    :class:`~lazycim.sim.UnknownDefaultWarning`.
+    ``"loads"`` makes each a row of ``loads`` instead, a negative load of the
+    ``load_model``, which keeps the power balance and nothing of the dynamics.
 defaults : str | dict | Callable[[str], dict] | list | None
     Parameters for what the graph has none for. A dict is by TOPS column (``H``,
     ``X_d``, ...) with a dict per controller model under its name
-    (``{"IEEET1": {"T_r": 0.02}}``); a function of the machine's name returns
-    one; a name, ``"kundur"`` or ``"ieee39"``, is the typical machine and
+    (``{"IEEET1": {"T_r": 0.02}}``); a function returns one, called with the
+    name of each machine and of each converter, so one that looks names up
+    must expect both; a name, ``"kundur"`` or ``"ieee39"``, is the typical machine and
     controllers of that TOPS model. A list layers them, the later over the
     earlier. What the graph holds wins. A ``T_r`` of 0.02 s, the value of TOPS's
     own K2A test, is the lowest layer of all, since the CIM exciter has no
@@ -72,6 +86,12 @@ unreachable : str
     :func:`drop_unreachable` leaves them out of a kept model later.
     :class:`~lazycim.sim.tops_live.LiveTops` keeps them by default, and decides
     itself what of them it can build.
+
+Equipment with terminals that none of the above reads, such as an
+``ExternalNetworkInjection`` or a ``StaticVarCompensator``, has no row. It is
+listed in ``sim.ids["not_exported"]``, by mRID with its class, and an
+:class:`~lazycim.sim.UnexportedEquipmentWarning` names the classes. Busbar
+sections, junctions and grounds carry no power of their own, and are not listed.
 """
 
 # SPDX-FileCopyrightText: 2026 Louis Pauchet <louis.pauchet@sintef.no>
@@ -79,15 +99,20 @@ unreachable : str
 
 from __future__ import annotations
 
-from collections import defaultdict
+import os
+import warnings
+from collections import Counter, defaultdict
 from typing import Any
 
+import lazycim
 from lazycim import F, L
 from lazycim._typical_dynamics import IEEET1_T_R, PRESETS, Preset
 from lazycim.sim.base import (
     Exporter,
     SimDelta,
     SimModel,
+    UnexportedEquipmentWarning,
+    UnknownDefaultWarning,
     diff_models,
     missing,
     register,
@@ -158,7 +183,27 @@ _REMOVED_OPTIONS = {
 }
 _VOLTAGE_FALLBACKS = (None, "sv", "nominal")
 _UNREACHABLE = ("drop", "keep")
+_CONVERTERS = ("vsc", "loads")
 _PLL_DEFAULTS = {"T_filter": 0.1}
+
+#: The columns of a TOPS ``VSC`` the graph has no attribute for, with the
+#: values TOPS's users give them: a 0.1 s PLL, a 1 s current lag, and PI
+#: controllers of power with gains of 0.1.
+_VSC_DEFAULTS = {
+    "T_pll": 0.1,
+    "T_i": 1.0,
+    "P_K_p": 0.1,
+    "P_K_i": 0.1,
+    "Q_K_p": 0.1,
+    "Q_K_i": 0.1,
+}
+_VSC_HEADER = ["name", "bus", "P_setp", "Q_setp", *_VSC_DEFAULTS]
+
+#: Where a warning skips to find the caller's line: out of lazycim.
+_LAZYCIM = (os.path.dirname(lazycim.__file__),)
+
+#: Equipment with terminals that carries no power of its own, so has no row.
+_NO_ROW = (L.BusbarSections, L.Junctions, L.Grounds, L.GroundDisconnectors)
 
 
 _missing = missing
@@ -167,7 +212,7 @@ _missing = missing
 _SPECS_BY_MODEL = {spec.model: spec for spec in SPECS.values()}
 
 #: What every export starts from, under the layers the caller gives.
-_BUILT_IN_DEFAULTS = {"IEEET1": {"T_r": IEEET1_T_R}}
+_BUILT_IN_DEFAULTS = {"IEEET1": {"T_r": IEEET1_T_R}, "VSC": _VSC_DEFAULTS}
 
 
 def _merged(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
@@ -263,6 +308,11 @@ def drop_unreachable(model: dict[str, Any], dead: set[str]) -> dict[str, set[str
 class TopsExporter(Exporter):
     """Reads the graph into a TOPS model dict. See the module for the options."""
 
+    def __init__(self, repo: Any, **options: Any):
+        super().__init__(repo, **options)
+        #: The class of each object that has no row, read once per object.
+        self._class_of: dict[str, str] = {}
+
     def convert(self) -> SimModel:
         self.rows: dict[str, list[list[Any]]] = defaultdict(list)
         self.ids: dict[str, dict[str, str]] = {
@@ -270,13 +320,16 @@ class TopsExporter(Exporter):
             for c in (
                 *_HEADERS,
                 "generators",
+                "vsc",
                 "switches",
                 "out_of_service",
                 "de_energised",
                 "added",
+                "not_exported",
             )
         }
         self.used: set[str] = set()
+        self.read: set[str] = set()
         self.slack: str | None = None
         self.controller_tables: dict[str, dict[str, list[list[Any]]]] = {}
 
@@ -305,6 +358,11 @@ class TopsExporter(Exporter):
             raise ValueError(
                 f"unreachable must be one of {_UNREACHABLE}, not {self.unreachable!r}"
             )
+        self.converters_as = self.options.get("converters", "vsc")
+        if self.converters_as not in _CONVERTERS:
+            raise ValueError(
+                f"converters must be one of {_CONVERTERS}, not {self.converters_as!r}"
+            )
         plls = self.options.get("plls")
         pll = {**_PLL_DEFAULTS, **(plls if isinstance(plls, dict) else {})}
         if pll.keys() != _PLL_DEFAULTS.keys():
@@ -326,8 +384,11 @@ class TopsExporter(Exporter):
         self.loads()
         self.shunts()
         self.generators()
+        if self.converters_as == "vsc":
+            self.converters()
         if self.options.get("controllers", True):
             self.controllers()
+        self._not_exported(terminals)
         dead = self._unreachable()
 
         buses = sorted(self.used)
@@ -498,6 +559,7 @@ class TopsExporter(Exporter):
             .itertuples()
         }
         rows = list(found.values())
+        self.read.update(found)
         names = unique_names([r.mRID for r in rows], [r.name for r in rows])
 
         return [(row, names[row.mRID]) for row in rows]
@@ -515,6 +577,8 @@ class TopsExporter(Exporter):
         for component, header in _HEADERS.items():
             model[component] = [header, *self.rows[component]]
         model["generators"] = {"GEN": [_GEN_HEADER, *self.rows["generators"]]}
+        if self.rows["vsc"]:
+            model["vsc"] = {"VSC": [_VSC_HEADER, *self.rows["vsc"]]}
         if self.rows["switches"]:
             # TOPS ignores a table that holds only its header, so leave it out.
             model["switches"] = {"Switch": [_SWITCH_HEADER, *self.rows["switches"]]}
@@ -676,11 +740,16 @@ class TopsExporter(Exporter):
                 self._out_of_service(mrid, "transformers")
 
     def loads(self) -> None:
-        """Loads, by the active and reactive power the graph says they draw."""
+        """Loads, by the active and reactive power the graph says they draw.
+
+        With ``converters="loads"``, the PowerElectronicsConnections too: they
+        draw what they generate, negated, as the graph's sign says.
+        """
         model = self.options.get("load_model", "Z")
-        for row, name in self._read(
-            L.ConformLoads, L.NonConformLoads, L.EnergyConsumers, p=F.p, q=F.q
-        ):
+        classes = [L.ConformLoads, L.NonConformLoads, L.EnergyConsumers]
+        if self.converters_as == "loads":
+            classes.append(L.PowerElectronicsConnections)
+        for row, name in self._read(*classes, p=F.p, q=F.q):
             buses = self._buses(row.mRID, 1)
             if buses is None:
                 continue
@@ -794,6 +863,90 @@ class TopsExporter(Exporter):
         self.slack = self.options.get("slack_bus") or largest[1]
         if self.slack is None and not machines:
             self.fail("slack_bus", "no machine to take it from; pass one")
+
+    def converters(self) -> None:
+        """PowerElectronicsConnections, each a TOPS ``VSC`` that injects its p and q.
+
+        The graph's ``p`` and ``q`` are what the unit draws, so generation is
+        negative there and positive in ``P_setp``. The controller's parameters
+        come from ``defaults`` under ``"VSC"``. No preset scales them with a
+        rating, so the converter's ``ratedS`` is not read.
+        A parameter ``defaults`` gives that TOPS's ``VSC`` has not is left out,
+        and an :class:`~lazycim.sim.UnknownDefaultWarning` names it.
+        """
+        unknown: set[str] = set()
+        for row, name in self._read(L.PowerElectronicsConnections, p=F.p, q=F.q):
+            buses = self._buses(row.mRID, 1)
+            if buses is None:
+                continue
+            if _missing(row.p) or _missing(row.q):
+                self.fail(row.mRID, "has no p or q")
+                continue
+            # The built-in layer always holds "VSC", and a layer only adds to it.
+            given = self._defaults(name, 0.0)["VSC"]
+            unknown.update(given.keys() - _VSC_DEFAULTS.keys())
+            absent = [c for c in _VSC_DEFAULTS if _missing(given.get(c))]
+            if absent:
+                self.fail(
+                    row.mRID,
+                    f"has no value for {', '.join(absent)}; pass them in defaults",
+                )
+                continue
+            self.used.add(buses[0])
+            self._add(
+                "vsc",
+                row.mRID,
+                name,
+                buses[0],
+                -row.p,
+                -row.q,
+                *(given[c] for c in _VSC_DEFAULTS),
+            )
+        if unknown:
+            warnings.warn(
+                f"defaults gives VSC no parameter {', '.join(sorted(unknown))}; "
+                f"TOPS's VSC has {', '.join(_VSC_DEFAULTS)}",
+                UnknownDefaultWarning,
+                skip_file_prefixes=_LAZYCIM,
+            )
+
+    def _not_exported(self, terminals) -> None:
+        """List and warn of the equipment with terminals that has no row.
+
+        What was read for a row is exported, or reported if it cannot be; the
+        switches merged in a bus-branch model and what carries no power of its
+        own need none.
+        """
+        handled = set(self.read) | set(switch_states(self.tables))
+        for token in _NO_ROW:
+            handled.update(
+                self.tables.query(token).to_dataframe(mRID=F.mRID).get("mRID", ())
+            )
+        left = sorted(
+            {e for e in terminals.get("equipment", ()) if isinstance(e, str)} - handled
+        )
+        if not left:
+            return
+        for mrid in left:
+            if mrid not in self._class_of:
+                try:
+                    self._class_of[mrid] = type(self.repo.from_mRID(mrid)).__name__
+                except ValueError:
+                    self._class_of[mrid] = "an unknown class"
+            self.ids["not_exported"][mrid] = self._class_of[mrid]
+        count = Counter(self.ids["not_exported"].values())
+        kinds = ", ".join(f"{n} {cls}" for cls, n in sorted(count.items()))
+        what = (
+            "1 piece of equipment has no TOPS row and is"
+            if len(left) == 1
+            else f"{len(left)} pieces of equipment have no TOPS row and are"
+        )
+        warnings.warn(
+            f"{what} left out of the model: {kinds}. "
+            "sim.ids['not_exported'] lists them.",
+            UnexportedEquipmentWarning,
+            skip_file_prefixes=_LAZYCIM,
+        )
 
     def _unreachable(self) -> set[str]:
         """The buses no branch in service joins to the slack bus: de-energised.

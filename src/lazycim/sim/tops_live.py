@@ -270,6 +270,8 @@ def _apply_one(ps: Any, baseline: Baseline, change: RowChange) -> list[str]:
         return [f"load {change.name}: {column} set to {change.new:g}"]
     if component == "generators/GEN" and column in ("V", "P"):
         return [_machine(ps, baseline, change)]
+    if component == "vsc/VSC" and column in ("P_setp", "Q_setp"):
+        return [_converter(ps, change)]
     return [
         f"{component} {change.name}: {column} {change.old} -> {change.new} is not followed live"
     ]
@@ -280,6 +282,16 @@ def _event(
 ) -> str:
     ps.apply_event(category, model, name, action)
     return f"{kind} {name} {_PAST[action]}"
+
+
+def _converter(ps: Any, change: RowChange) -> str:
+    """Move a converter's power setpoint, the input its controller follows."""
+    mdl = ps.dyn_mdls_dict.get("vsc", {}).get("VSC")
+    names = list(mdl.par["name"]) if mdl is not None else []
+    if change.name not in names:
+        return f"{change.component} {change.name} is not in the simulation"
+    mdl.set_input(change.column, change.new, names.index(change.name))
+    return f"converter {change.name}: {change.column} set to {change.new:g}"
 
 
 def _machine(ps: Any, baseline: Baseline, change: RowChange) -> str:
@@ -531,7 +543,7 @@ _BRANCH_TABLES = (
     (("transformers",), "transformers", "connected", ("trafos", "Trafo", "disconnect")),
     (("switches", "Switch"), "switches", "closed", ("switches", "Switch", "open")),
 )
-_INJECTIONS = (("loads",), ("shunts",), ("generators", "GEN"))
+_INJECTIONS = (("loads",), ("shunts",), ("generators", "GEN"), ("vsc", "VSC"))
 
 
 def _table(model: dict[str, Any], path: tuple[str, ...]) -> list[list[Any]]:

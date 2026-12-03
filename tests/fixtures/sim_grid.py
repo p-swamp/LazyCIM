@@ -77,6 +77,9 @@ def tiny_grid(
     parallel_line: bool | None = None,
     parallel_transformer: bool | None = None,
     limits: dict[tuple[str, int], list[tuple[float, float | None]]] | None = None,
+    solar: bool = False,
+    unexported: bool = False,
+    extra: tuple[tuple[str, str, dict[str, Any]], ...] = (),
     **repo_kwargs: Any,
 ) -> CIMRepository:
     """The grid of the module docstring.
@@ -90,6 +93,16 @@ def tiny_grid(
     service (a closed breaker), ``False`` for one out of service (an open
     breaker, a branch whose second terminal is disconnected), ``None`` (the
     default) for none.
+
+    ``solar`` adds ``PV1``, a solar unit behind a converter at C that makes
+    40 MW and 5 Mvar. ``unexported`` adds what the TOPS exporter has no row
+    for, the external grid ``X1`` at B, and a busbar section ``BB1`` at B that
+    needs none.
+
+    ``extra`` adds, for each ``(class, mrid, props)``, an object of that class
+    named after its mRID, with one terminal at ``props["node"]`` (``CN-B`` when
+    not given). The other ``props`` are its attributes, as :meth:`Grid.add`
+    takes them.
     """
     g = Grid()
 
@@ -280,6 +293,35 @@ def tiny_grid(
             **{f"{cls}_{k}": v for k, v in attrs.items()},
             **{link: uri(target)},
         )
+
+    if solar:
+        # The graph's sign is that of a load: generation is negative.
+        g.add(
+            "PowerElectronicsConnection",
+            "PV1",
+            "PV1",
+            PowerElectronicsConnection_p=-40.0,
+            PowerElectronicsConnection_q=-5.0,
+            PowerElectronicsConnection_ratedS=60.0,
+        )
+        g.terminal("PV1", 1, "CN-C")
+        g.add(
+            "PhotoVoltaicUnit",
+            "PV1-U",
+            PowerElectronicsUnit_PowerElectronicsConnection=uri("PV1"),
+        )
+
+    if unexported:
+        g.add("ExternalNetworkInjection", "X1", "X1", ExternalNetworkInjection_p=0.0)
+        g.terminal("X1", 1, "CN-B")
+        g.add("BusbarSection", "BB1", "BB1")
+        g.terminal("BB1", 1, "CN-B")
+
+    for kind, mrid, props in extra:
+        props = dict(props)
+        node = props.pop("node", "CN-B")
+        g.add(kind, mrid, mrid, **props)
+        g.terminal(mrid, 1, node)
 
     for (equipment, end), found in (limits or {}).items():
         terminal = f"T-{equipment}-{end}"
