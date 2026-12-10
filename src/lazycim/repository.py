@@ -68,6 +68,7 @@ from lazycim.history import (
     profile_of,
     quad,
 )
+from lazycim.history.errors import ReadOnlyRepositoryError
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -155,6 +156,12 @@ class CIMRepository:
         :class:`~lazycim.history.Revision`, once the store holds it. A hook
         that raises is logged, not raised. With a hook, each commit's
         revision is exact, at the cost of one query.
+    read_only : bool
+        Refuse every write: setting a field, creating, adding or deleting an
+        object, and committing each raise
+        :class:`~lazycim.history.ReadOnlyRepositoryError`, and change
+        nothing. Reading and refreshing work as always. ``as_of`` views are
+        read-only.
 
     Raises
     ------
@@ -177,6 +184,7 @@ class CIMRepository:
         namespace_aliases: str | Mapping[str, str] = "apply",
         graphs: GraphLayout | Mapping[str, str] | str | None = None,
         on_commit: Iterable[Callable[[Revision], None]] = (),
+        read_only: bool = False,
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
@@ -230,6 +238,7 @@ class CIMRepository:
         # The seam a history store plugs into commit(); None sends the runs.
         self._commit_writer: CommitWriter | None = None
         self._on_commit: tuple[Callable[[Revision], None], ...] = tuple(on_commit)
+        self._read_only = read_only
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
         self._extensions = ExtensionRegistry(self)
@@ -251,6 +260,22 @@ class CIMRepository:
                 f"cache_policy must be a CachePolicy, got {type(policy).__name__}"
             )
         self._expiry.policy = policy
+
+    @property
+    def read_only(self) -> bool:
+        """Whether this repository refuses every write."""
+        return self._read_only
+
+    def _check_writable(self, action: str) -> None:
+        """Refuse `action` on a read-only repository, before anything changes.
+
+        Raises
+        ------
+        ReadOnlyRepositoryError
+            When the repository is read-only.
+        """
+        if self._read_only:
+            raise ReadOnlyRepositoryError(action)
 
     @property
     def namespaces(self) -> NamespaceView:
@@ -1363,6 +1388,7 @@ class CIMRepository:
 
     def add(self, obj: DynamicCIMObject) -> DynamicCIMObject:
         """Register an object (e.g. built off-repository) as created and track it."""
+        self._check_writable("add")
         uri = obj.uri
         if uri is None:
             raise ValueError("Cannot track an object without a URI.")
@@ -1373,6 +1399,7 @@ class CIMRepository:
 
     def delete(self, obj: DynamicCIMObject) -> None:
         """Mark an object for deletion; takes effect on the next `commit()`."""
+        self._check_writable("delete")
         uri = obj.uri
         if uri is None:
             raise ValueError("Cannot delete an object without a URI.")
@@ -1405,7 +1432,10 @@ class CIMRepository:
         ------
         ValueError
             For a naive `valid_time`, before anything is sent.
+        ReadOnlyRepositoryError
+            On a read-only repository.
         """
+        self._check_writable("commit")
         committed_at = datetime.now(UTC)
         if valid_time is not None and valid_time.utcoffset() is None:
             raise ValueError("valid_time must be timezone-aware")
@@ -1989,6 +2019,7 @@ class CIMRepository:
         self, class_name: str, namespace: str | None, fields: dict[str, Any]
     ) -> DynamicCIMObject:
         """Build, validate, and track a new ontology-driven object (used by `repo.L`)."""
+        self._check_writable(f"creating {class_name}")
         class_iri = self._creation_class(class_name, namespace)
         if class_iri is None:
             raise ValueError(
@@ -2161,6 +2192,7 @@ class CIMRepository:
         uri = obj.uri
         if uri is None or old_value == new_value or uri in self._created:
             return
+        self._check_writable(f"setting {name}")
         field_changes = self._modified.setdefault(uri, {})
         self._edit_count += 1
         self._edited_at[uri, name] = self._edit_count
@@ -2299,6 +2331,7 @@ class CIMRepository:
             setattr(obj, key, value)
             return
         name = property_name(predicate)
+        self._check_writable(f"setting {name}")
         fields = type(obj)._ontology_fields
         if fields and name not in fields:
             raise AttributeError(
