@@ -140,6 +140,35 @@ class ChangeSet:
         """The profiles that changed, sorted."""
         return tuple(self.deltas)
 
+    def then(self, later: ChangeSet) -> ChangeSet:
+        """The net change of this change set followed by ``later``.
+
+        Per profile, a quad added by one and removed by the other cancels
+        out: ``added = (a1 - r2) | (a2 - r1)`` and
+        ``removed = (r1 - a2) | (r2 - a1)``.
+
+        Raises
+        ------
+        ValueError
+            If a profile is in a different graph in the two change sets.
+        """
+        deltas = dict(self.deltas)
+        for profile, second in later.deltas.items():
+            first = deltas.get(profile)
+            if first is None:
+                deltas[profile] = second
+                continue
+            if first.graph != second.graph:
+                raise ValueError(
+                    f"profile {profile} is in graph {first.graph} and then in "
+                    f"{second.graph}"
+                )
+            a1, r1, a2, r2 = first.added, first.removed, second.added, second.removed
+            deltas[profile] = ProfileDelta(
+                profile, first.graph, (a1 - r2) | (a2 - r1), (r1 - a2) | (r2 - a1)
+            )
+        return ChangeSet(deltas)
+
     @classmethod
     def from_quads(
         cls,

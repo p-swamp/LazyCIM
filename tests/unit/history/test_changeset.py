@@ -85,3 +85,35 @@ def test_inverse_swaps_added_and_removed_and_undoes_itself():
     assert cs.inverse().deltas["SSH"].added == frozenset({SSH_CLOSED})
     assert cs.inverse().deltas["SSH"].removed == frozenset({SSH_OPEN})
     assert cs.inverse().inverse() == cs
+
+
+SSH_X = quad(A, NAME, Literal("x"), SSH)
+
+
+def test_then_nets_two_change_sets():
+    first = ChangeSet.from_quads([SSH_OPEN], [SSH_CLOSED], LAYOUT)
+    second = ChangeSet.from_quads([SSH_X], [SSH_OPEN], LAYOUT)
+
+    assert first.then(second) == ChangeSet.from_quads([SSH_X], [SSH_CLOSED], LAYOUT)
+
+
+def test_a_change_then_its_inverse_is_nothing_either_way_round():
+    cs = ChangeSet.from_quads([EQ_NAME, SSH_OPEN], [SSH_CLOSED], LAYOUT)
+
+    assert cs.then(cs.inverse()).is_empty()
+    assert cs.inverse().then(cs).is_empty()
+
+
+def test_the_empty_change_set_is_neutral():
+    cs = ChangeSet.from_quads([EQ_NAME], [SSH_CLOSED], LAYOUT)
+
+    assert ChangeSet({}).then(cs) == cs == cs.then(ChangeSet({}))
+
+
+def test_then_refuses_one_profile_in_two_graphs():
+    other = ChangeSet(
+        {"SSH": ProfileDelta("SSH", "elsewhere", frozenset({SSH_X}), frozenset())}
+    )
+
+    with pytest.raises(ValueError, match="SSH"):
+        ChangeSet.from_quads([SSH_OPEN], [], LAYOUT).then(other)
