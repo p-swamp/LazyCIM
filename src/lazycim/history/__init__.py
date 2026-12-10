@@ -8,6 +8,7 @@ from lazycim.history.changeset import (
     ProfileDelta,
     Quad,
     QueryFn,
+    expand_wildcards,
     profile_of,
     quad,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "ProfileDelta",
     "Quad",
     "QueryFn",
+    "expand_wildcards",
     "profile_of",
     "quad",
 ]
