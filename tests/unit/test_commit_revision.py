@@ -1,11 +1,18 @@
 """commit() returns a Revision; pending_changeset() previews it without writing."""
 
 import pytest
-from rdflib import Dataset
+from rdflib import Dataset, Literal, URIRef
 
 from lazycim import CIMRepository, GraphLayout, L
 from lazycim._rdf import Term
-from lazycim.history import ChangeSet
+from lazycim.constants import (
+    CIMS_STEREOTYPE,
+    RDF_TYPE,
+    RDFS_DOMAIN,
+    RDFS_RANGE,
+    UML_ENUMERATION,
+)
+from lazycim.history import ChangeSet, quad
 
 from ..fixtures.cgmes_mini import CIM
 from ..fixtures.graphs import add_sample_ontology, sample_cim_graph
@@ -120,3 +127,70 @@ def test_without_a_layout_the_change_set_has_the_default_profile():
     repo.from_uri("http://grid/Line_1").name = "RENAMED"
 
     assert repo.pending_changeset().profiles() == ("DEFAULT",)
+
+
+BREAKER_MRID = "4a000000-0000-4000-8000-000000000001"
+STORED_BREAKER = f"urn:cim#_{BREAKER_MRID}"
+
+
+def test_describe_reads_loaded_and_deleted_objects_without_a_query():
+    repo = make(DatasetSparqlBackend(cgmes_dataset(union=False)))
+    breaker = repo.query(L.Breakers).first()
+    breaker.delete()
+    repo._uncache(breaker)
+    before = repo.stats.by_kind["history"]
+
+    found = repo._describe([breaker.uri], ChangeSet({}), query=True)
+
+    assert found == {breaker.uri: (BREAKER_MRID, "Breaker")}
+    assert repo.stats.by_kind["history"] == before
+
+
+def test_describe_reads_new_objects_from_the_change_set_and_others_from_the_store():
+    repo = make(DatasetSparqlBackend(cgmes_dataset(union=False)))
+    new = "urn:uuid:fresh"
+    cs = ChangeSet.from_quads(
+        [
+            quad(new, RDF_TYPE, f"{CIM}Breaker", DATA["EQ"]),
+            quad(new, f"{CIM}IdentifiedObject.mRID", Literal("fresh-1"), DATA["EQ"]),
+        ],
+        [],
+        LAYOUT,
+    )
+
+    found = repo._describe([new, STORED_BREAKER, "urn:uuid:nowhere"], cs, query=True)
+
+    assert found == {
+        new: ("fresh-1", "Breaker"),
+        STORED_BREAKER: (BREAKER_MRID, "Breaker"),
+        "urn:uuid:nowhere": ("nowhere", "Unknown"),
+    }
+    assert repo.stats.by_kind["history"] == 1
+
+
+def test_describe_without_query_falls_back():
+    repo = make(DatasetSparqlBackend(cgmes_dataset(union=False)))
+
+    assert repo._describe([STORED_BREAKER], ChangeSet({}), query=False) == {
+        STORED_BREAKER: (BREAKER_MRID, "Unknown")
+    }
+    assert repo.stats.by_kind["history"] == 0
+
+
+def test_a_predicate_ranging_over_an_enumeration_is_one():
+    dataset = cgmes_dataset(union=False)
+    schema = dataset.graph(URIRef("cgmes:schema:EQ"))
+    phases = URIRef(f"{CIM}Terminal.phases")
+    schema.add(
+        (URIRef(f"{CIM}PhaseCode"), URIRef(CIMS_STEREOTYPE), URIRef(UML_ENUMERATION))
+    )
+    schema.add((phases, URIRef(RDFS_DOMAIN), URIRef(f"{CIM}Terminal")))
+    schema.add((phases, URIRef(RDFS_RANGE), URIRef(f"{CIM}PhaseCode")))
+    repo = make(DatasetSparqlBackend(dataset))
+    repo.query(L.Terminals).first()  # reads the Terminal vocabulary
+
+    assert repo._known_enumeration(str(phases)) is False  # not asked yet
+    assert repo._is_enumeration(str(phases)) is True
+    assert repo._known_enumeration(str(phases)) is True
+    assert repo._is_enumeration(f"{CIM}Terminal.ConductingEquipment") is False
+    assert repo._is_enumeration(str(phases)) is True  # memoized
