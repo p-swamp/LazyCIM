@@ -38,6 +38,7 @@ from lazycim.history.vocab import (
     DELTA,
     GENESIS,
     HEAD,
+    LZH,
     PAYLOAD,
     POLICY,
     PREVIOUS,
@@ -374,6 +375,36 @@ class HistoryStore:
             Step(seq, frozenset(added), frozenset(removed))
             for seq, (added, removed) in sorted(parts.items())
         ]
+
+    def revision_deltas(self, rev_id: str) -> tuple[int, dict[str, dict[str, str]]]:
+        """A revision's seq, and what it stored for each profile.
+
+        Returns
+        -------
+        tuple[int, dict[str, dict[str, str]]]
+            The seq, and per profile its ``policy`` and the graphs of its
+            ``added``, ``removed``, ``snapshot`` and ``checkpoint`` parts.
+
+        Raises
+        ------
+        KeyError
+            For an id the history does not have.
+        """
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?seq ?profile ?key ?value WHERE {{ GRAPH <{meta}> {{ "
+            f"<{rev_id}> <{SEQ}> ?seq . OPTIONAL {{ <{rev_id}> <{DELTA}> ?d . "
+            f"?d <{PROFILE}> ?profile ; ?key ?value . "
+            f"FILTER(?key != <{PROFILE}>) }} }} }}"
+        )
+        if not rows:
+            raise KeyError(rev_id)
+        deltas: dict[str, dict[str, str]] = {}
+        for row in rows:
+            if row.get("profile"):
+                local = row["key"].removeprefix(LZH)
+                deltas.setdefault(row["profile"], {})[local] = row["value"]
+        return int(rows[0]["seq"]), deltas
 
     def graph_triples(self, graph: str) -> set[Triple]:
         """Every triple of one graph, as rdflib terms."""

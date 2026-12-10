@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from loguru import logger
 
 from lazycim.graphs import GraphLayout
-from lazycim.history.changeset import UNOWNED_PROFILE
+from lazycim.history.changeset import UNOWNED_PROFILE, ChangeSet, Quad
 from lazycim.history.config import HistoryConfig
 from lazycim.history.errors import BeforeGenesisError
 from lazycim.history.replay import Triple, forward, reverse
@@ -142,6 +142,48 @@ class History:
             None if since is None else _aware(since, "since"),
             None if until is None else _aware(until, "until"),
         )
+
+    def changeset(self, rev_id: str) -> ChangeSet:
+        """The exact triples a revision added and removed, per profile.
+
+        For a snapshot-policy profile, the difference between its snapshot
+        and the profile as it was one revision before. Quads name the
+        profile's live graph. Genesis changed nothing.
+
+        Raises
+        ------
+        KeyError
+            For an id the history does not have.
+        HistoryDivergedError
+            When rebuilding a snapshot profile's previous state finds the
+            store written outside LazyCIM.
+        """
+        store = self._store
+        seq, deltas = store.revision_deltas(rev_id)
+        if seq == 0:
+            return ChangeSet(deltas={})
+        graphs = profile_graphs(store.layout)
+        added: list[Quad] = []
+        removed: list[Quad] = []
+        for profile, delta in deltas.items():
+            if "added" in delta:
+                plus = store.graph_triples(delta["added"])
+                minus = store.graph_triples(delta["removed"])
+            elif "snapshot" in delta:
+                start, source = store.anchor(profile, seq - 1)
+                before = forward(
+                    store.graph_triples(source),
+                    store.steps(profile, start, seq - 1),
+                    profile=profile,
+                )
+                after = store.graph_triples(delta["snapshot"])
+                plus, minus = after - before, before - after
+            else:  # a checkpoint alone: the profile did not change
+                continue
+            graph = graphs[profile]
+            added += [(str(s), str(p), o, graph) for s, p, o in plus]
+            removed += [(str(s), str(p), o, graph) for s, p, o in minus]
+        return ChangeSet.from_quads(added, removed, store.layout)
 
     def as_of(
         self, t: datetime, profiles: Iterable[str] | None = None
