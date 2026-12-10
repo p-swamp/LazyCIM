@@ -12,8 +12,11 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from rdflib import URIRef
+
 from lazycim._rdf import to_term
 from lazycim.graphs import GraphLayout, UnownedPredicateError
+from lazycim.sparql import values_block
 
 #: A subject IRI, a predicate IRI, an rdflib object term and a graph IRI.
 Quad = tuple[str, str, object, str]
@@ -29,6 +32,9 @@ DEFAULT_PROFILE: Final = "DEFAULT"
 
 #: The profile of the layout's graph for values no profile owns.
 UNOWNED_PROFILE: Final = "UNOWNED"
+
+#: The most IRIs or quads one history query binds with VALUES.
+_QUERY_CHUNK: Final = 1000
 
 
 def quad(subject: str, predicate: str, obj: object, graph: str) -> Quad:
@@ -221,6 +227,119 @@ class ChangeSet:
         )
 
 
+def _sort_key(q: Quad) -> tuple[str, str, str, str, str]:
+    """An order on quads whose objects may be IRIs and literals alike."""
+    return (q[0], q[1], type(q[2]).__name__, str(q[2]), q[3])
+
+
+def _chunks[T](items: list[T]) -> Iterable[list[T]]:
+    for start in range(0, len(items), _QUERY_CHUNK):
+        yield items[start : start + _QUERY_CHUNK]
+
+
+class _QuadIndex:
+    """Quads by subject and by object, each list in first-seen order, no repeats."""
+
+    def __init__(self) -> None:
+        self._by_subject: dict[str, dict[Quad, None]] = {}
+        self._by_object: dict[object, dict[Quad, None]] = {}
+
+    def add(self, q: Quad) -> None:
+        self._by_subject.setdefault(q[0], {})[q] = None
+        self._by_object.setdefault(q[2], {})[q] = None
+
+    def matching(
+        self, subject: str | None, obj: object, graphs: tuple[str, ...]
+    ) -> list[Quad]:
+        """The quads in ``graphs`` with this subject, or else with this IRI object."""
+        found = (
+            self._by_subject.get(subject, {})
+            if subject is not None
+            else self._by_object.get(URIRef(str(obj)), {})
+        )
+        return [q for q in found if q[3] in graphs]
+
+
+def _wildcard_query(iris: list[str], graphs: tuple[str, ...]) -> str:
+    """The spec's query for every quad with one of ``iris`` as subject or object."""
+    body = (
+        f"{{ {values_block('?s', iris)} ?s ?p ?o }} "
+        f"UNION {{ {values_block('?o', iris)} ?s ?p ?o }}"
+    )
+    if graphs == (DEFAULT_GRAPH,):
+        return f"SELECT ?s ?p ?o WHERE {{ {body} }}"
+    return (
+        f"SELECT ?s ?p ?o ?g WHERE {{ {values_block('?g', graphs)} "
+        f"GRAPH ?g {{ {body} }} }}"
+    )
+
+
+def _stored_matches(
+    wildcards: list[tuple], query: QueryFn
+) -> dict[tuple[str, ...], _QuadIndex]:
+    """What the store holds for each wildcard, per distinct tuple of graphs."""
+    iris: dict[tuple[str, ...], dict[str, None]] = {}
+    for subject, _predicate, obj, graphs in wildcards:
+        iris.setdefault(graphs, {})[str(subject if subject is not None else obj)] = None
+    found: dict[tuple[str, ...], _QuadIndex] = {}
+    for graphs, group in iris.items():
+        index = found[graphs] = _QuadIndex()
+        for chunk in _chunks(list(group)):
+            for row in query(_wildcard_query(chunk, graphs)):
+                graph = str(row["g"]) if "g" in row else DEFAULT_GRAPH
+                index.add(quad(str(row["s"]), str(row["p"]), row["o"], graph))
+    return found
+
+
+def expand_wildcards(
+    operations: list[tuple[str, tuple]],
+    query: QueryFn,
+    layout: GraphLayout | None,
+) -> list[tuple[str, Quad]]:
+    """Replace each wildcard removal by the concrete quads it removes.
+
+    A wildcard is ``(s, None, None, graphs)`` or ``(None, None, o, graphs)``:
+    every quad in ``graphs`` with subject ``s``, or with the IRI ``o`` as its
+    object. It is replaced in place by the quads that earlier operations
+    added, in their order, then by what the store holds, sorted. The store
+    is asked once per distinct ``graphs`` and per thousand IRIs; without a
+    wildcard it is not asked at all.
+
+    Parameters
+    ----------
+    operations : list[tuple[str, tuple]]
+        ``("add" | "remove", (s, p, o, g))`` operations, placed in graphs.
+    query : QueryFn
+        Runs the wildcard query; rows hold rdflib terms.
+    layout : GraphLayout | None
+        Unused; accepted so that every netting step takes the same arguments.
+
+    Returns
+    -------
+    list[tuple[str, Quad]]
+        The operations, each one concrete quad.
+    """
+    wildcards = [op for _kind, op in operations if op[1] is None]
+    stored = _stored_matches(wildcards, query) if wildcards else {}
+    added = _QuadIndex()
+    out: list[tuple[str, Quad]] = []
+    for kind, op in operations:
+        if op[1] is not None:
+            q = quad(*op)
+            out.append((kind, q))
+            if kind == "add":
+                added.add(q)
+            continue
+        subject, _predicate, obj, graphs = op
+        in_flight = added.matching(subject, obj, graphs)
+        seen = set(in_flight)
+        from_store = [
+            q for q in stored[graphs].matching(subject, obj, graphs) if q not in seen
+        ]
+        out.extend((kind, q) for q in in_flight + sorted(from_store, key=_sort_key))
+    return out
+
+
 __all__ = [
     "DEFAULT_GRAPH",
     "DEFAULT_PROFILE",
@@ -229,6 +348,7 @@ __all__ = [
     "ProfileDelta",
     "Quad",
     "QueryFn",
+    "expand_wildcards",
     "profile_of",
     "quad",
 ]
