@@ -1355,6 +1355,37 @@ class CIMRepository:
         a triple added earlier in the same commit, so running every addition
         first would change what a commit means.
         """
+        operations = self._pending_operations()
+
+        layout = self.graphs
+        if layout is None and operations:
+            self._warn_if_named_graphs()
+        placed = operations if layout is None else self._placed(operations, layout)
+        runs = [
+            (kind, [operation for _kind, operation in run])
+            for kind, run in groupby(placed, key=itemgetter(0))
+        ]
+        self._apply_runs(runs, quads=layout is not None)
+
+        # Only now that the store no longer holds them do deleted objects
+        # leave the cache: collecting a commit's operations changes nothing.
+        for obj in self._deleted.values():
+            self._uncache(obj)
+        self._refresh_terms(operations)
+        self._record_in_catalog(operations)
+
+        # Created objects are in the store now, so from here on they age like
+        # anything loaded from it.
+        for obj in self._created.values():
+            self._expiry.stamp(obj)
+
+        self._created.clear()
+        self._modified.clear()
+        self._edited_at.clear()
+        self._deleted.clear()
+
+    def _pending_operations(self) -> list[tuple[str, tuple]]:
+        """The additions and removals that persist every pending edit, in order."""
         operations: list[tuple[str, tuple]] = []
 
         for uri, obj in list(self._created.items()):
@@ -1389,29 +1420,7 @@ class CIMRepository:
 
         for obj in list(self._deleted.values()):
             operations.extend(self._deletion_operations(obj))
-
-        layout = self.graphs
-        if layout is None and operations:
-            self._warn_if_named_graphs()
-        placed = operations if layout is None else self._placed(operations, layout)
-        runs = [
-            (kind, [operation for _kind, operation in run])
-            for kind, run in groupby(placed, key=itemgetter(0))
-        ]
-        self._apply_runs(runs, quads=layout is not None)
-
-        self._refresh_terms(operations)
-        self._record_in_catalog(operations)
-
-        # Created objects are in the store now, so from here on they age like
-        # anything loaded from it.
-        for obj in self._created.values():
-            self._expiry.stamp(obj)
-
-        self._created.clear()
-        self._modified.clear()
-        self._edited_at.clear()
-        self._deleted.clear()
+        return operations
 
     def _warn_if_named_graphs(self) -> None:
         """Warn, once, that a store with named graphs is written without a layout.
@@ -2220,7 +2229,6 @@ class CIMRepository:
 
     def _deletion_operations(self, obj: DynamicCIMObject) -> list[tuple[str, tuple]]:
         """Return the removals that erase an object and every reference to it."""
-        self._uncache(obj)
         return [("remove", (obj.uri, None, None)), ("remove", (None, None, obj.uri))]
 
     # ======================================================
