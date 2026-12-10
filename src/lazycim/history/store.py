@@ -1,0 +1,300 @@
+"""Every SPARQL text the history sends: the guarded commit request, and its reads.
+
+A commit is one update request. Each of its operations carries the same
+guard on the history head, and the head swap comes last, so the store applies
+either every operation or none: data, snapshot copies, revision graphs, the
+revision's record in the meta graph, then the new head.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from rdflib import Literal, URIRef
+
+from lazycim._rdf import to_sparql
+from lazycim.backends._sparql import _UPDATE_CHUNK
+from lazycim.constants import RDF_TYPE
+from lazycim.graphs import GraphLayout
+from lazycim.history.changeset import UNOWNED_PROFILE, ChangeSet, Quad
+from lazycim.history.config import HistoryConfig
+from lazycim.history.revision import Revision
+from lazycim.history.vocab import (
+    ADDED,
+    COMMITTED_AT,
+    COMPACTED,
+    DELTA,
+    GENESIS,
+    HEAD,
+    PAYLOAD,
+    POLICY,
+    PREVIOUS,
+    PROFILE,
+    PUBLISHED,
+    REMOVED,
+    REVISION,
+    SEQ,
+    SNAPSHOT,
+    SOURCE,
+    VALID_TIME,
+)
+
+#: Runs a SELECT on the store, past the layout's dataset clause.
+QueryFn = Callable[..., list[dict[str, Any]]]
+
+_XSD_DATETIME = "http://www.w3.org/2001/XMLSchema#dateTime"
+
+#: The predicate of each key of a delta description; a policy is a literal,
+#: every other value a graph IRI.
+_DELTA_KEYS = {
+    "policy": POLICY,
+    "added": ADDED,
+    "removed": REMOVED,
+    "snapshot": SNAPSHOT,
+}
+
+
+def profile_graphs(layout: GraphLayout) -> dict[str, str]:
+    """The live graph of every profile the history versions.
+
+    The layout's model graphs, and the unowned graph as profile ``UNOWNED``
+    when the layout has one that is not also a model graph.
+    """
+    graphs = dict(layout.model)
+    unowned = layout.unowned
+    if unowned is not None and unowned not in graphs.values():
+        graphs[UNOWNED_PROFILE] = unowned
+    return graphs
+
+
+def xsd_datetime(moment: datetime) -> str:
+    """A moment as an ``xsd:dateTime`` SPARQL literal, in UTC with a ``Z``.
+
+    Raises
+    ------
+    ValueError
+        For a naive datetime.
+    """
+    if moment.utcoffset() is None:
+        raise ValueError("moment must be timezone-aware")
+    text = moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return f'"{text}"^^<{_XSD_DATETIME}>'
+
+
+def _statement(subject: str, predicate: str, obj: object) -> str:
+    return f"{to_sparql(URIRef(subject))} {to_sparql(URIRef(predicate))} {to_sparql(obj)} ."
+
+
+def _statements(quads: Iterable[Quad]) -> list[str]:
+    """Each quad's triple as SPARQL, sorted so a request is deterministic."""
+    return sorted(_statement(s, p, o) for s, p, o, _g in quads)
+
+
+def _chunks(statements: list[str]) -> list[list[str]]:
+    return [
+        statements[start : start + _UPDATE_CHUNK]
+        for start in range(0, len(statements), _UPDATE_CHUNK)
+    ]
+
+
+def _ground(verb: str, graph: str, statements: list[str], guard: str) -> list[str]:
+    """``INSERT`` or ``DELETE`` of fixed triples, one operation per chunk."""
+    return [
+        f"{verb} {{ GRAPH <{graph}> {{ {' '.join(chunk)} }} }} WHERE {{ {guard} }}"
+        for chunk in _chunks(statements)
+    ]
+
+
+def _data(changeset: ChangeSet, guard: str) -> list[str]:
+    """The data operations: per graph, removal chunk i paired with addition chunk i."""
+    operations = []
+    for delta in sorted(changeset.deltas.values(), key=lambda d: (d.graph, d.profile)):
+        removals = _chunks(_statements(delta.removed))
+        additions = _chunks(_statements(delta.added))
+        for i in range(max(len(removals), len(additions))):
+            parts = []
+            if i < len(removals):
+                parts.append(
+                    f"DELETE {{ GRAPH <{delta.graph}> {{ {' '.join(removals[i])} }} }}"
+                )
+            if i < len(additions):
+                parts.append(
+                    f"INSERT {{ GRAPH <{delta.graph}> {{ {' '.join(additions[i])} }} }}"
+                )
+            operations.append(f"{' '.join(parts)} WHERE {{ {guard} }}")
+    return operations
+
+
+def _snapshot(live: str, target: str, guard: str) -> str:
+    """Copy a live graph, as it is at this point of the request, into ``target``."""
+    return (
+        f"INSERT {{ GRAPH <{target}> {{ ?s ?p ?o }} }} "
+        f"WHERE {{ {guard} GRAPH <{live}> {{ ?s ?p ?o }} }}"
+    )
+
+
+def _payload(revision: Revision) -> str:
+    """The revision's JSON, without triples, as a SPARQL string literal."""
+    text = json.dumps(revision.to_json(), ensure_ascii=False, separators=(",", ":"))
+    return to_sparql(Literal(text))
+
+
+class HistoryStore:
+    """Builds and sends the history's SPARQL for one store and one layout.
+
+    Parameters
+    ----------
+    config : HistoryConfig
+        Where the history graphs go, and each profile's policy.
+    layout : GraphLayout
+        The data graphs being versioned.
+    query : QueryFn
+        Runs a SELECT past the layout's dataset clause, so that the meta
+        graph is visible.
+    update : Callable[[str], None]
+        Sends one SPARQL update request.
+    """
+
+    def __init__(
+        self,
+        config: HistoryConfig,
+        layout: GraphLayout,
+        query: QueryFn,
+        update: Callable[[str], None],
+    ) -> None:
+        self._config = config
+        self._layout = layout
+        self._query = query
+        self._update = update
+
+    @property
+    def config(self) -> HistoryConfig:
+        """Where the history graphs go, and each profile's policy."""
+        return self._config
+
+    @property
+    def layout(self) -> GraphLayout:
+        """The data graphs being versioned."""
+        return self._layout
+
+    def guard(self, expected_head: str | None) -> str:
+        """The pattern every operation of a commit request carries.
+
+        It matches once when the head is `expected_head`, or, for ``None``,
+        when there is no head at all; otherwise it matches nothing, so that
+        the operation does nothing.
+        """
+        meta = self._config.meta_graph()
+        if expected_head is None:
+            return f"FILTER NOT EXISTS {{ GRAPH <{meta}> {{ <{meta}> <{HEAD}> ?anyHead }} }}"
+        return f"GRAPH <{meta}> {{ <{meta}> <{HEAD}> <{expected_head}> }}"
+
+    def _record(
+        self, revision: Revision, deltas: dict[str, dict[str, str]], *, published: bool
+    ) -> list[str]:
+        """The triples of a revision's record in the meta graph, as SPARQL."""
+        rev = f"<{revision.id}>"
+        lines = [
+            f"{rev} <{RDF_TYPE}> <{REVISION}> .",
+            f"{rev} <{SEQ}> {revision.seq} .",
+            f"{rev} <{VALID_TIME}> {xsd_datetime(revision.valid_time)} .",
+            f"{rev} <{COMMITTED_AT}> {xsd_datetime(revision.committed_at)} .",
+            f"{rev} <{SOURCE}> {to_sparql(Literal(revision.source))} .",
+            f"{rev} <{PUBLISHED}> {'true' if published else 'false'} .",
+            f"{rev} <{COMPACTED}> false .",
+            f"{rev} <{PAYLOAD}> {_payload(revision)} .",
+        ]
+        if revision.previous is not None:
+            lines.append(f"{rev} <{PREVIOUS}> <{revision.previous}> .")
+        for profile, description in sorted(deltas.items()):
+            node = f"<{self._config.delta_node(revision.id, profile)}>"
+            lines.append(f"{rev} <{DELTA}> {node} .")
+            lines.append(f"{node} <{PROFILE}> {to_sparql(Literal(profile))} .")
+            for key, value in sorted(description.items()):
+                obj = to_sparql(Literal(value)) if key == "policy" else f"<{value}>"
+                lines.append(f"{node} <{_DELTA_KEYS[key]}> {obj} .")
+        return lines
+
+    def _meta_insert(self, lines: list[str], guard: str) -> str:
+        meta = self._config.meta_graph()
+        return (
+            f"INSERT {{ GRAPH <{meta}> {{ {' '.join(lines)} }} }} WHERE {{ {guard} }}"
+        )
+
+    def genesis_request(self, genesis: Revision) -> list[str]:
+        """The operations that start a history: a snapshot of every profile.
+
+        They are guarded on there being no head, and go before the first
+        commit's operations in the same request.
+        """
+        guard = self.guard(None)
+        operations = []
+        deltas = {}
+        for profile, live in profile_graphs(self._layout).items():
+            target = self._config.revision_graph(genesis.id, profile, "snapshot")
+            operations.append(_snapshot(live, target, guard))
+            deltas[profile] = {
+                "policy": self._config.policy_of(profile),
+                "snapshot": target,
+            }
+        meta = self._config.meta_graph()
+        lines = [f"<{meta}> <{GENESIS}> <{genesis.id}> ."]
+        lines += self._record(genesis, deltas, published=True)
+        operations.append(self._meta_insert(lines, guard))
+        return operations
+
+    def commit_request(
+        self, changeset: ChangeSet, revision: Revision, expected_head: str | None
+    ) -> list[str]:
+        """The operations of one commit, each guarded on `expected_head`.
+
+        In order: the data, a copy of each snapshot-policy profile it
+        touches (after the data), the added and removed graphs of each
+        diff-policy profile, the revision's record, and the head swap.
+        """
+        guard = self.guard(expected_head)
+        live = profile_graphs(self._layout)
+        operations = _data(changeset, guard)
+        deltas: dict[str, dict[str, str]] = {}
+        diffs = []
+        for profile in changeset.profiles():
+            if self._config.policy_of(profile) == "snapshot":
+                target = self._config.revision_graph(revision.id, profile, "snapshot")
+                operations.append(_snapshot(live[profile], target, guard))
+                deltas[profile] = {"policy": "snapshot", "snapshot": target}
+            else:
+                diffs.append(profile)
+                deltas[profile] = {
+                    "policy": "diff",
+                    "added": self._config.revision_graph(revision.id, profile, "added"),
+                    "removed": self._config.revision_graph(
+                        revision.id, profile, "removed"
+                    ),
+                }
+        for profile in diffs:
+            delta = changeset.deltas[profile]
+            for part, quads in (("added", delta.added), ("removed", delta.removed)):
+                operations += _ground(
+                    "INSERT", deltas[profile][part], _statements(quads), guard
+                )
+        operations.append(
+            self._meta_insert(self._record(revision, deltas, published=False), guard)
+        )
+        operations.append(self._head_swap(revision.id, expected_head, guard))
+        return operations
+
+    def _head_swap(self, new: str, expected: str | None, guard: str) -> str:
+        meta = self._config.meta_graph()
+        insert = f"INSERT {{ GRAPH <{meta}> {{ <{meta}> <{HEAD}> <{new}> }} }}"
+        if expected is None:
+            return f"{insert} WHERE {{ {guard} }}"
+        return (
+            f"DELETE {{ GRAPH <{meta}> {{ <{meta}> <{HEAD}> <{expected}> }} }} "
+            f"{insert} WHERE {{ {guard} }}"
+        )
+
+
+__all__ = ["HistoryStore", "QueryFn", "profile_graphs", "xsd_datetime"]
