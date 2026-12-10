@@ -22,12 +22,13 @@ from lazycim._rdf import to_sparql
 from lazycim.constants import RDF_TYPE
 from lazycim.graphs import GraphLayout
 from lazycim.history.changeset import UNOWNED_PROFILE, ChangeSet, Quad
-from lazycim.history.config import HistoryConfig
+from lazycim.history.config import HistoryConfig, Policy
 from lazycim.history.errors import (
     BackdatedChangeError,
     HistoryConflictError,
     HistoryError,
 )
+from lazycim.history.replay import Step, Triple
 from lazycim.history.revision import Revision
 from lazycim.history.vocab import (
     ADDED,
@@ -282,6 +283,105 @@ class HistoryStore:
             f"?g <{VALID_TIME}> ?vt }} }}"
         )
         return datetime.fromisoformat(rows[0]["vt"]) if rows else None
+
+    def _profile_deltas(self, profile: str, after: int, upto: int) -> str:
+        """``?r``, ``?seq`` and ``?d``: each delta of `profile` in ``(after, upto]``."""
+        return (
+            f"?r <{SEQ}> ?seq ; <{DELTA}> ?d . "
+            f"?d <{PROFILE}> {to_sparql(Literal(profile))} . "
+            f"FILTER(?seq > {after} && ?seq <= {upto})"
+        )
+
+    def anchor(self, profile: str, upto: int) -> tuple[int, str]:
+        """The latest full copy of `profile` at or before revision `upto`.
+
+        A snapshot (genesis, or a snapshot-policy revision) or a checkpoint,
+        of a revision that is not compacted.
+
+        Returns
+        -------
+        tuple[int, str]
+            The revision's seq and the copy's graph.
+
+        Raises
+        ------
+        HistoryError
+            When there is none, which means the genesis record is missing.
+        """
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?seq ?graph WHERE {{ GRAPH <{meta}> {{ "
+            f"?r <{SEQ}> ?seq ; <{DELTA}> ?d . "
+            f"?d <{PROFILE}> {to_sparql(Literal(profile))} . "
+            f"{{ ?d <{SNAPSHOT}> ?graph }} UNION {{ ?d <{CHECKPOINT}> ?graph }} "
+            f"FILTER(?seq <= {upto}) "
+            f"FILTER NOT EXISTS {{ ?r <{COMPACTED}> true }} }} }} "
+            "ORDER BY DESC(?seq) LIMIT 1"
+        )
+        if not rows:
+            raise HistoryError(
+                f"No snapshot of {profile} at or before revision {upto}; "
+                "the genesis record is missing"
+            )
+        return int(rows[0]["seq"]), rows[0]["graph"]
+
+    def delta_seqs(
+        self, profile: str, after: int, upto: int, limit: int | None = None
+    ) -> list[tuple[int, Policy]]:
+        """The revisions in ``(after, upto]`` that changed `profile`, by seq.
+
+        Each with what it stored: ``"diff"`` for added and removed graphs,
+        ``"snapshot"`` for a full copy. A checkpoint alone is no change.
+        """
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?seq ?kind WHERE {{ GRAPH <{meta}> {{ "
+            f"{self._profile_deltas(profile, after, upto)} "
+            f'{{ ?d <{ADDED}> ?x BIND("diff" AS ?kind) }} UNION '
+            f'{{ ?d <{SNAPSHOT}> ?x BIND("snapshot" AS ?kind) }} }} }} '
+            "ORDER BY ?seq" + (f" LIMIT {limit}" if limit is not None else "")
+        )
+        return [
+            (int(row["seq"]), "snapshot" if row["kind"] == "snapshot" else "diff")
+            for row in rows
+        ]
+
+    def steps(self, profile: str, after: int, upto: int) -> list[Step]:
+        """What each diff revision in ``(after, upto]`` did to `profile`, by seq.
+
+        A revision whose added and removed graphs are both empty is an empty
+        step, so that a replay sees every revision.
+        """
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?seq ?part ?s ?p ?o WHERE {{ GRAPH <{meta}> {{ "
+            f"{self._profile_deltas(profile, after, upto)} "
+            f'{{ ?d <{ADDED}> ?g BIND("added" AS ?part) }} UNION '
+            f'{{ ?d <{REMOVED}> ?g BIND("removed" AS ?part) }} }} '
+            "GRAPH ?g { ?s ?p ?o } }",
+            terms=("o",),
+        )
+        parts: dict[int, tuple[set[Triple], set[Triple]]] = {
+            seq: (set(), set())
+            for seq, kind in self.delta_seqs(profile, after, upto)
+            if kind == "diff"
+        }
+        for row in rows:
+            added, removed = parts.setdefault(int(row["seq"]), (set(), set()))
+            triple = (URIRef(row["s"]), URIRef(row["p"]), row["o"].to_rdflib())
+            (added if row["part"] == "added" else removed).add(triple)
+        return [
+            Step(seq, frozenset(added), frozenset(removed))
+            for seq, (added, removed) in sorted(parts.items())
+        ]
+
+    def graph_triples(self, graph: str) -> set[Triple]:
+        """Every triple of one graph, as rdflib terms."""
+        rows = self.select(
+            f"SELECT ?s ?p ?o WHERE {{ GRAPH <{graph}> {{ ?s ?p ?o }} }}",
+            terms=("o",),
+        )
+        return {(URIRef(r["s"]), URIRef(r["p"]), r["o"].to_rdflib()) for r in rows}
 
     def read_head(self) -> Head | None:
         """The head's id, seq and valid time, in one query; ``None`` before genesis.
