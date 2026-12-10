@@ -219,6 +219,20 @@ jobs:
           docker logs oxigraph
           exit 1
 
+      # The Fuseki proofs (spec §5.2) run on a throwaway TDB2 dataset that the
+      # test fixture creates and deletes through the admin API (the image's own
+      # `ds` uses the union default graph). Pinned by digest, like Oxigraph.
+      - name: Start Fuseki
+        run: |
+          docker run -d --name fuseki -p 127.0.0.1:3030:3030 \
+            -e ADMIN_PASSWORD=lazycim-test -e ENABLE_UPDATE=true -e ENABLE_DATA_WRITE=true \
+            secoresearch/fuseki:6.3.0@sha256:b2d63a33dd8dad84b1d1df93b23630d6844c11ab02bfa7e6ecc19d6c862d98bf
+          for _ in $(seq 60); do
+            curl -sf http://127.0.0.1:3030/\$/ping && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3030/\$/ping || { docker logs fuseki; exit 1; }
+
       # Nordic44 is CC BY-NC-SA 4.0 and the ENTSO-E profiles are large, so
       # neither is committed. Both are pinned by commit SHA in
       # src/lazycim/_corpora.py, which is what this key has to follow; the test
@@ -241,6 +255,7 @@ jobs:
         timeout-minutes: 60
         env:
           OXIGRAPH_URL: http://127.0.0.1:7878
+          LAZYCIM_TEST_FUSEKI_URL: http://127.0.0.1:3030
         run: >
           uv run pytest -m integration --durations=25
           --cov --cov-report= --cov-fail-under=0

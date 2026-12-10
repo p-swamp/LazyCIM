@@ -8,7 +8,9 @@ so the tier degrades gracefully offline.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from uuid import uuid4
 
 import pytest
 from rdflib import BNode, Graph, Namespace
@@ -323,3 +325,43 @@ def equipment_model(_equipment_instances, equipment_ontology):
         return data
 
     return repository, store, instance_data
+
+
+# ======================================================
+# Fuseki: a throwaway TDB2 dataset
+# ======================================================
+
+
+@pytest.fixture(scope="session")
+def fuseki_url():
+    """The URL of a throwaway Fuseki TDB2 dataset, created here and deleted at teardown.
+
+    The server is LAZYCIM_TEST_FUSEKI_URL, a server base URL such as
+    http://127.0.0.1:3030 (not a dataset URL); else a container started here;
+    else the tests skip. The server must accept admin / fuseki.ADMIN_PASSWORD,
+    as the CI container and the one started here do.
+
+    On both paths a uniquely named dataset `lazycim-test-<8 hex>` is created
+    through the admin API, so the tests never touch a dataset they did not
+    create. Per-test `DROP ALL` resets are allowed ONLY on this dataset.
+    """
+    from ..fixtures import fuseki
+
+    name = f"lazycim-test-{uuid4().hex[:8]}"
+    base = os.environ.get("LAZYCIM_TEST_FUSEKI_URL", "").rstrip("/")
+    container = None
+    if not base:
+        try:
+            container, base = fuseki.start_container()
+        except fuseki.FusekiUnavailable as error:
+            pytest.skip(f"no LAZYCIM_TEST_FUSEKI_URL and no usable Docker: {error}")
+    try:
+        fuseki.wait_until_up(base)
+        url = fuseki.create_tdb2_dataset(base, name)
+        try:
+            yield url
+        finally:
+            fuseki.delete_dataset(base, name)
+    finally:
+        if container is not None:
+            fuseki.stop_container(container)
