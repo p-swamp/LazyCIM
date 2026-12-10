@@ -31,6 +31,7 @@ from lazycim.history.errors import (
 from lazycim.history.revision import Revision
 from lazycim.history.vocab import (
     ADDED,
+    CHECKPOINT,
     COMMITTED_AT,
     COMPACTED,
     DELTA,
@@ -65,6 +66,7 @@ _DELTA_KEYS = {
     "added": ADDED,
     "removed": REMOVED,
     "snapshot": SNAPSHOT,
+    "checkpoint": CHECKPOINT,
 }
 
 
@@ -382,8 +384,9 @@ class HistoryStore:
         """The operations of one commit, each guarded on `expected_head`.
 
         In order: the data, a copy of each snapshot-policy profile it
-        touches (after the data), the added and removed graphs of each
-        diff-policy profile, the revision's record, and the head swap.
+        touches (after the data), on every ``checkpoint_every``-th revision a
+        copy of every diff-policy profile, the added and removed graphs of
+        each diff-policy profile, the revision's record, and the head swap.
         """
         guard = self.guard(expected_head)
         live = profile_graphs(self._layout)
@@ -404,6 +407,19 @@ class HistoryStore:
                         revision.id, profile, "removed"
                     ),
                 }
+        every = self._config.checkpoint_every
+        if every is not None and revision.seq % every == 0:
+            # Every diff profile, touched or not, so a replay of any of them
+            # can start here.
+            for profile, graph in live.items():
+                if self._config.policy_of(profile) == "diff":
+                    target = self._config.revision_graph(
+                        revision.id, profile, "snapshot"
+                    )
+                    operations.append(_snapshot(graph, target, guard))
+                    deltas.setdefault(profile, {"policy": "diff"})["checkpoint"] = (
+                        target
+                    )
         for profile in diffs:
             delta = changeset.deltas[profile]
             for part, quads in (("added", delta.added), ("removed", delta.removed)):
