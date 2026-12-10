@@ -21,8 +21,8 @@ tier does not need the `docs` extra: it runs the examples, and does not build
 the site. The embedded-Oxigraph and export tests skip themselves when
 `pyoxigraph` or `kgraphpy` is not installed.
 
-The markers are `integration`, `slow`, `docs` and `graphdb`. `graphdb` marks
-tests that need a live GraphDB endpoint, named by `LAZYCIM_GRAPHDB_URL`. The
+The markers are `integration`, `slow`, `docs`, `graphdb` and `fuseki`. `graphdb`
+marks tests that need a live GraphDB endpoint, named by `LAZYCIM_GRAPHDB_URL`. The
 Oxigraph server tests are in the integration tier and run when `OXIGRAPH_URL`
 names a server, which CI starts as a container; locally,
 
@@ -30,6 +30,30 @@ names a server, which CI starts as a container; locally,
 docker run --rm -p 127.0.0.1:7878:7878 ghcr.io/oxigraph/oxigraph:0.5.11 \
     serve --bind 0.0.0.0:7878
 OXIGRAPH_URL=http://127.0.0.1:7878 uv run pytest -m integration tests/integration/test_oxigraph.py
+```
+
+`fuseki` marks the integration tests that prove what LazyCIM's commit history
+needs from a store: one `apply()` is one request, one update request is one
+transaction, and a request guarded by the head revision applies all-or-nothing.
+They run twice, on Fuseki/TDB2 and on the embedded Oxigraph store. The Fuseki
+run finds a server in this order:
+
+1. `LAZYCIM_TEST_FUSEKI_URL`, a server base URL such as `http://127.0.0.1:3030`
+   (not a dataset URL), which CI starts as a container;
+2. otherwise, a container of the pinned `secoresearch/fuseki` image, started
+   through a local `docker`;
+3. otherwise, the Fuseki cases skip.
+
+The server must accept `admin` with the password `lazycim-test`. On either path
+the tests create a throwaway TDB2 dataset named `lazycim-test-<8 hex>` through
+the admin API and delete it afterwards. Every test starts with `DROP ALL`, so
+they never use a dataset they did not create, and refuse a name that already
+exists. Locally,
+
+```bash
+docker run --rm -p 127.0.0.1:3030:3030 -e ADMIN_PASSWORD=lazycim-test \
+    -e ENABLE_UPDATE=true -e ENABLE_DATA_WRITE=true secoresearch/fuseki:6.3.0
+LAZYCIM_TEST_FUSEKI_URL=http://127.0.0.1:3030 uv run pytest -m integration tests/integration/test_fuseki_transactions.py
 ```
 
 ## The unit tier
@@ -280,7 +304,7 @@ run `mypy` and fix what it reports.
 ## CI
 
 `.github/workflows/ci.yml` runs lint, the type check, the unit tests,
-integration (with an Oxigraph server started as a container), the docs
+integration (with Oxigraph and Fuseki servers started as containers), the docs
 examples, then the combined coverage gate. It also builds the wheel and
 installs it into a clean environment on Linux, Windows and macOS, builds the
 docs, audits the workflows with zizmor, and on `main` opens the release pull

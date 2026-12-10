@@ -15,6 +15,10 @@ See [Backends](../guide/backends.md) for choosing one, and
 
 ::: lazycim.backends.graphdb.GraphDBBackend
 
+## Fuseki
+
+::: lazycim.backends.fuseki.FusekiBackend
+
 ## Oxigraph (embedded)
 
 ::: lazycim.backends.oxigraph.OxigraphBackend

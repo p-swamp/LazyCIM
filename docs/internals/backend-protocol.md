@@ -154,6 +154,7 @@ this:
 | `InMemoryGraphBackend` | the Protocol | yes | no | yes |
 | `KGraphPyBackend` | the Protocol | no (single triples only) | no | yes |
 | `GraphDBBackend` | `SparqlProtocolBackend` | yes | yes | from `/namespaces` |
+| `FusekiBackend` | `SparqlProtocolBackend` | yes | yes | none |
 | `OxigraphServerBackend` | `SparqlProtocolBackend` | yes | yes | none |
 | `OxigraphBackend` | `SparqlUpdateBackend` | yes | yes | none |
 

@@ -239,7 +239,7 @@ created objects are evicted from the cache.
 
 | Operation | Backend calls |
 | --- | --- |
-| any commit, backend with `apply` (`GraphDBBackend`, `OxigraphServerBackend` over HTTP, `OxigraphBackend` embedded) | 1 request |
+| any commit, backend with `apply` (`GraphDBBackend`, `FusekiBackend` and `OxigraphServerBackend` over HTTP, `OxigraphBackend` embedded) | 1 request |
 | 100 created objects, without `apply` | ~2 |
 | a mixed commit, without `apply` | ~4 |
 
