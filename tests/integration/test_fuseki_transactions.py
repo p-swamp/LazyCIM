@@ -10,6 +10,8 @@ created, which is the only Fuseki dataset `DROP ALL` may touch.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from rdflib import BNode, Literal, URIRef
 
@@ -100,13 +102,26 @@ def test_apply_with_quads_in_several_graphs_is_one_request(
     }
 
 
-SEED = f'INSERT DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} }}'
+#: <G2> exists before every request below, so emptying it a second time can
+#: fail only because an earlier operation of the same request emptied it.
+SEED = (
+    f'INSERT DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} '
+    f'GRAPH <{G2}> {{ <{C}> <{Q}> "C" }} }}'
+)
 #: The non-SILENT operation that empties a graph and fails when it is already gone.
 EMPTY = {"FusekiBackend": "CLEAR GRAPH", "OxigraphBackend": "DROP GRAPH"}
+#: How each store reports that graph as gone: a runtime error, not a parse error.
+NO_SUCH_GRAPH = r"(?i)does not exist|no such graph"
+
+
+def failure_text(error: BaseException) -> str:
+    """The error and, from an HTTP store, the body the server answered with."""
+    response = getattr(error, "response", None)
+    return f"{error} {response.text if response is not None else ''}"
 
 
 def work(backend) -> str:
-    """Change <G1>, fill <G2>, then empty <G2>: every operation changes the store."""
+    """Change <G1>, add to <G2>, then empty <G2>: every operation changes the store."""
     return (
         f'DELETE DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} }} ;\n'
         f'INSERT DATA {{ GRAPH <{G2}> {{ <{B}> <{Q}> "B" }} }} ;\n'
@@ -132,12 +147,13 @@ def test_a_request_whose_last_operation_fails_at_runtime_leaves_no_trace(
     backend.update(SEED)
     before = quads(backend)
 
-    # Emptying <G2> again fails only because the operations before it ran (the
-    # INSERT made <G2>, the first emptying removed it): a runtime error, which
-    # a parse error would not be.
-    with pytest.raises(Exception, match=r"(?i)400|500|does not exist|no such graph"):
+    # <G2> existed when the request began, so emptying it again fails only
+    # because the emptying before it ran. The store's message shows a runtime
+    # error; a parse error would say something else.
+    with pytest.raises(Exception) as failure:
         backend.update(f"{work(backend)} ;\n{EMPTY[type(backend).__name__]} <{G2}>")
 
+    assert re.search(NO_SUCH_GRAPH, failure_text(failure.value))
     assert quads(backend) == before
 
 
@@ -187,6 +203,18 @@ def head(backend) -> str | None:
     return rows[0]["h"]["value"] if rows else None
 
 
+def deltas(backend, revision: str) -> int:
+    """How many delta nodes the record of `revision` has.
+
+    `quads()` maps every blank node to "_" and so cannot count them: a second
+    delta node would collapse into the rows of the first.
+    """
+    rows = backend.execute(
+        f"SELECT ?d WHERE {{ GRAPH <{META}> {{ <{revision}> <{LZH}delta> ?d }} }}"
+    )["results"]["bindings"]
+    return len(rows)
+
+
 def at_head(backend, revision: str) -> None:
     backend.update(
         f'INSERT DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} '
@@ -217,6 +245,7 @@ def test_a_request_guarded_by_the_current_head_applies_every_operation(
         ("_", f"{LZH}profile", Literal("SSH"), META),
         ("_", f"{LZH}snapshot", URIRef(SNAP), META),
     }
+    assert deltas(transactional_backend, R1) == 1
 
 
 def test_a_request_guarded_by_a_stale_head_changes_nothing(transactional_backend):
@@ -238,6 +267,7 @@ def test_the_same_guarded_request_sent_twice_applies_once(transactional_backend)
     transactional_backend.update(request)
 
     assert quads(transactional_backend) == after_first
+    assert deltas(transactional_backend, R1) == 1
 
 
 def test_the_pre_genesis_guard_applies_on_a_store_without_a_head(
