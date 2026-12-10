@@ -32,7 +32,7 @@ def load_seconds(store, layout) -> float:
     )
     started = perf_counter()
     for voltage in reader.query(L.SvVoltages).all():
-        voltage.v  # noqa: B018  (the read is what is timed)
+        voltage.v  # the read is what is timed
     return perf_counter() - started
 
 
