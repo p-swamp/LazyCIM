@@ -1,5 +1,8 @@
 """commit() returns a Revision; pending_changeset() previews it without writing."""
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
+
 import pytest
 from rdflib import Dataset, Literal, URIRef
 
@@ -12,7 +15,7 @@ from lazycim.constants import (
     RDFS_RANGE,
     UML_ENUMERATION,
 )
-from lazycim.history import ChangeSet, quad
+from lazycim.history import ChangeSet, ObjectChange, Revision, quad
 
 from ..fixtures.cgmes_mini import CIM
 from ..fixtures.graphs import add_sample_ontology, sample_cim_graph
@@ -194,3 +197,123 @@ def test_a_predicate_ranging_over_an_enumeration_is_one():
     assert repo._known_enumeration(str(phases)) is True
     assert repo._is_enumeration(f"{CIM}Terminal.ConductingEquipment") is False
     assert repo._is_enumeration(str(phases)) is True  # memoized
+
+
+def test_a_commit_returns_its_revision():
+    repo = make(DatasetSparqlBackend(cgmes_dataset(union=False)))
+    repo.query(L.Breakers).first().open = True
+
+    revision = repo.commit()
+
+    assert isinstance(revision, Revision)
+    assert (revision.seq, revision.previous, revision.source) == (-1, None, "commit")
+    assert revision.id.startswith("urn:uuid:")
+    assert revision.valid_time == revision.committed_at
+    assert revision.valid_time.tzinfo is UTC
+    assert revision.changes == (
+        ObjectChange(
+            "modify", BREAKER_MRID, "Breaker", "SSH", "Switch.open", True, False
+        ),
+    )
+    assert revision.changeset.profiles() == ("SSH",)
+
+
+def test_a_commit_with_nothing_pending_returns_none_and_sends_nothing():
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+
+    assert make(backend).commit() is None
+    assert backend.updates == []
+
+
+def test_a_naive_valid_time_is_refused_before_anything_is_sent():
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+    repo = make(backend)
+    repo.query(L.Breakers).first().open = True
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        repo.commit(valid_time=datetime(2026, 12, 8, 10, 0))  # noqa: DTZ001
+
+    assert backend.updates == []
+    assert repo.status().has_changes
+
+
+def test_an_aware_valid_time_is_kept_in_utc():
+    repo = make(DatasetSparqlBackend(cgmes_dataset(union=False)))
+    repo.query(L.Breakers).first().open = True
+    plus_one = timezone(timedelta(hours=1))
+
+    revision = repo.commit(valid_time=datetime(2026, 12, 8, 11, 0, tzinfo=plus_one))
+
+    assert revision.valid_time == datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
+    assert revision.valid_time.tzinfo is UTC
+
+
+#: Queries the scenario below made during commit() before this plan (measured on
+#: the unchanged commit at fd54b43).
+FAST_PATH_COMMIT_QUERIES = 2
+
+
+def test_a_commit_without_hooks_makes_no_history_query():
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+    repo = make(backend)
+    terminal = repo.query(L.Terminals).first()
+    terminal.ConductingEquipment = repo.query(L.Breakers).first()  # a reference
+    repo.query(L.Breakers).first().open = True
+    before = repo.stats.queries
+
+    repo.commit()
+
+    assert repo.stats.by_kind["history"] == 0
+    assert repo.stats.queries - before == FAST_PATH_COMMIT_QUERIES
+    assert len(backend.updates) == 1
+
+
+def test_deleting_an_object_never_read_still_deletes_it():
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+    repo = make(backend)
+    repo.delete(repo.from_uri(STORED_BREAKER))
+
+    repo.commit()
+
+    assert not any(s == STORED_BREAKER for s, *_ in data_quads(backend))
+
+
+def test_an_installed_writer_gets_the_exact_change_set_and_a_draft():
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+    repo = make(backend)
+    seen = []
+
+    def writer(runs, changeset, draft):
+        seen.append((runs, changeset, draft))
+        return replace(draft, seq=7, previous="urn:uuid:prev")
+
+    repo._commit_writer = writer
+    repo.query(L.Breakers).first().open = True
+
+    revision = repo.commit()
+
+    ((runs, changeset, draft),) = seen
+    assert (draft.seq, draft.previous) == (-1, None)
+    assert (revision.seq, revision.previous, revision.id) == (
+        7,
+        "urn:uuid:prev",
+        draft.id,
+    )
+    assert changeset == draft.changeset and runs
+    assert repo.stats.by_kind["history"] >= 1
+    assert backend.updates == []
+
+
+def test_a_failing_writer_keeps_every_pending_edit():
+    repo = make(DatasetSparqlBackend(cgmes_dataset(union=False)))
+
+    def writer(runs, changeset, draft):
+        raise RuntimeError("head moved")
+
+    repo._commit_writer = writer
+    repo.query(L.Breakers).first().open = True
+
+    with pytest.raises(RuntimeError, match="head moved"):
+        repo.commit()
+
+    assert repo.status().has_changes
