@@ -133,9 +133,25 @@ def with_dataset(query: str, dataset: str) -> str:
     return f"{head}{space}{dataset}{query[at:]}"
 
 
+def has_dataset_clause(query: str) -> bool:
+    """Whether `query` names its own graphs with ``FROM`` or ``FROM NAMED``.
+
+    Only the part before the ``WHERE`` clause is read, with IRIs, strings,
+    comments, variables and prefixed names skipped, so a ``from`` spelled in
+    any of those is not taken for the clause.
+    """
+    return _scan_head(query)[1]
+
+
 def _where_clause_start(query: str) -> int | None:
     """Where the outer ``WHERE`` clause of `query` starts, or None."""
+    return _scan_head(query)[0]
+
+
+def _scan_head(query: str) -> tuple[int | None, bool]:
+    """Where the outer ``WHERE`` clause starts, and whether a ``FROM`` came before."""
     i, end = 0, len(query)
+    saw_from = False
     while i < end:
         char = query[i]
         if char == "<":  # An IRI; only IRIs use < before the WHERE clause.
@@ -147,20 +163,22 @@ def _where_clause_start(query: str) -> int | None:
         elif char in "\"'":
             i = _string_end(query, i)
         elif char == "{":
-            return i
+            return i, saw_from
         elif char in "?$":  # A variable, whatever its name.
             i = _name_end(query, i + 1)
         elif char.isalpha() or char == "_":
             word_end = _name_end(query, i)
+            word = query[i:word_end].upper()
             if query[word_end : word_end + 1] == ":":  # A prefixed name.
                 i = _name_end(query, word_end + 1)
-            elif query[i:word_end].upper() == "WHERE":
-                return i
+            elif word == "WHERE":
+                return i, saw_from
             else:
+                saw_from = saw_from or word == "FROM"
                 i = word_end
         else:
             i += 1
-    return None
+    return None, saw_from
 
 
 def _name_end(text: str, start: int) -> int:
@@ -185,4 +203,4 @@ def _string_end(text: str, start: int) -> int:
     return len(text)
 
 
-__all__ = ["iri", "literal", "values_block", "with_dataset"]
+__all__ = ["has_dataset_clause", "iri", "literal", "values_block", "with_dataset"]
