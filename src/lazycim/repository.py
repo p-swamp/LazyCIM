@@ -37,8 +37,10 @@ from lazycim._rows import (
 from lazycim.cache import TOMBSTONE, CachePolicy, Clock, _ExpiryTracker
 from lazycim.changes import ChangeStatus
 from lazycim.constants import (
+    CIMS_STEREOTYPE,
     DEFAULT_BATCH_SIZE,
     RDF_TYPE,
+    UML_ENUMERATION,
     XSD_TYPE_MAP,
 )
 from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
@@ -56,6 +58,7 @@ from lazycim.history import (
     DEFAULT_GRAPH,
     ChangeSet,
     expand_wildcards,
+    fallback_identity,
     net_changeset,
 )
 from lazycim.lazy import (
@@ -80,6 +83,9 @@ if TYPE_CHECKING:
 
 #: Warnings skip every frame under this directory to reach the user's code.
 _PACKAGE_DIR = os.path.dirname(__file__)
+
+#: The most IRIs one query that describes a commit's objects binds.
+_HISTORY_CHUNK = 1000
 
 
 class CIMRepository:
@@ -207,6 +213,8 @@ class CIMRepository:
         self._edited_at: dict[tuple[str, str], int] = {}
         self._edit_count = 0
         self._deleted: dict[str, DynamicCIMObject] = {}
+        # Range IRI -> whether it is an enumeration, asked once per range.
+        self._enumerations: dict[str, bool] = {}
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
         self._extensions = ExtensionRegistry(self)
@@ -1500,6 +1508,100 @@ class CIMRepository:
             self._as_quads(placed, layout), self._history_query, layout
         )
         return net_changeset(operations, self._history_query, layout)
+
+    def _describe(
+        self, iris: Collection[str], changeset: ChangeSet, *, query: bool
+    ) -> dict[str, tuple[str, str]]:
+        """``(mrid, local class name)`` for every IRI of a commit's changes.
+
+        Each IRI is resolved from the first of: a cached or deleted object;
+        the ``rdf:type`` and ``IdentifiedObject.mRID`` triples of `changeset`;
+        when `query` is set, one query per thousand IRIs left; else
+        :func:`~lazycim.history.fallback_identity`.
+        """
+        found: dict[str, tuple[str, str]] = {}
+        deleted = {obj.uri: obj for obj in self._deleted.values()}
+        for iri in iris:
+            obj = self.object_cache.get(iri) or deleted.get(iri)
+            if obj is None:
+                continue
+            fallback_mrid, fallback_class = fallback_identity(iri)
+            type_iri = obj._type_iri()
+            found[iri] = (
+                obj._field_values().get("mRID") or fallback_mrid,
+                local_name(type_iri) if type_iri else fallback_class,
+            )
+
+        stated: dict[str, dict[str, str]] = {}
+        for delta in changeset.deltas.values():
+            for subject, predicate, value, _graph in delta.added | delta.removed:
+                if predicate == RDF_TYPE:
+                    stated.setdefault(subject, {})["class"] = local_name(str(value))
+                elif predicate.endswith("IdentifiedObject.mRID"):
+                    stated.setdefault(subject, {})["mrid"] = str(value)
+        for iri in iris:
+            if iri not in found and iri in stated:
+                fallback_mrid, fallback_class = fallback_identity(iri)
+                found[iri] = (
+                    stated[iri].get("mrid", fallback_mrid),
+                    stated[iri].get("class", fallback_class),
+                )
+
+        left = sorted(iri for iri in iris if iri not in found)
+        if query:
+            for start in range(0, len(left), _HISTORY_CHUNK):
+                found.update(
+                    self._stored_identities(left[start : start + _HISTORY_CHUNK])
+                )
+        for iri in iris:
+            if iri not in found:
+                found[iri] = fallback_identity(iri)
+        return found
+
+    def _stored_identities(self, iris: list[str]) -> dict[str, tuple[str, str]]:
+        """``(mrid, local class name)`` of the IRIs the store types; one query."""
+        rows = self._query(
+            f"SELECT ?s ?type ?mrid WHERE {{ {values_block('?s', iris)} "
+            "?s a ?type . OPTIONAL { ?s ?mp ?mrid "
+            'FILTER(STRENDS(STR(?mp), "IdentifiedObject.mRID")) } }',
+            kind="history",
+        )
+        types: dict[str, list[str]] = {}
+        mrids: dict[str, list[str]] = {}
+        for row in rows:
+            types.setdefault(row["s"], []).append(row["type"])
+            if row.get("mrid"):
+                mrids.setdefault(row["s"], []).append(row["mrid"])
+        return {
+            iri: (
+                min(mrids[iri]) if iri in mrids else fallback_identity(iri)[0],
+                local_name(min(classes)),
+            )
+            for iri, classes in types.items()
+        }
+
+    def _is_enumeration(self, predicate: str) -> bool:
+        """Whether `predicate` ranges over an enumeration; one query per range.
+
+        A predicate whose range the ontology has not read is not one.
+        """
+        range_iri = self._ontology.declared_range(predicate)
+        if range_iri is None:
+            return False
+        if range_iri not in self._enumerations:
+            rows = self._query(
+                f"SELECT ?e WHERE {{ {values_block('?e', [range_iri])} "
+                f"?e <{CIMS_STEREOTYPE}> <{UML_ENUMERATION}> }} LIMIT 1",
+                kind="ontology",
+            )
+            self._enumerations[range_iri] = bool(rows)
+        return self._enumerations[range_iri]
+
+    def _known_enumeration(self, predicate: str) -> bool:
+        """Whether `predicate` is known to range over an enumeration; never queries."""
+        return self._enumerations.get(
+            self._ontology.declared_range(predicate) or "", False
+        )
 
     def _placed(
         self, operations: list[tuple[str, tuple]], layout: GraphLayout
