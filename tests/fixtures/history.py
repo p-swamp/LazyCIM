@@ -96,3 +96,49 @@ def flip_breaker(repo: CIMRepository) -> DynamicCIMObject:
     breaker = repo.query(L.Breakers).first()
     breaker.open = not breaker.open
     return breaker
+
+
+NAMES = ["LINE-1", "renamed", 'quote " back\\slash\nnewline', "ÆØÅ"]
+
+
+def rename_line(repo, rng, created):
+    # includes a revert to the original name
+    repo.query(L.ACLineSegments).first().name = rng.choice(NAMES)
+
+
+def set_resistance(repo, rng, created):
+    repo.query(L.ACLineSegments).first().r = rng.choice([0.05, 0.1, 0.123456789])
+
+
+def toggle_terminal(repo, rng, created):
+    terminal = rng.choice(repo.query(L.Terminals).all())
+    terminal.connected = not terminal.connected
+
+
+def create_node(repo, rng, created):
+    created.append(repo.L.ConnectivityNode(name=f"CN-{rng.randrange(1000)}"))
+
+
+def delete_node(repo, rng, created):
+    pending = {o.uri for o in repo.status().created}
+    committed = [n for n in created if n.uri not in pending]
+    pool = committed or repo.query(L.ConnectivityNodes).all()
+    if pool:
+        node = rng.choice(pool)
+        repo.delete(node)
+        if node in created:
+            created.remove(node)
+
+
+def flip_breaker_edit(repo, rng, created):
+    flip_breaker(repo)
+
+
+EDITS = [
+    flip_breaker_edit,
+    rename_line,
+    set_resistance,
+    toggle_terminal,
+    create_node,
+    delete_node,
+]
