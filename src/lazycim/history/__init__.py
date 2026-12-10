@@ -27,6 +27,7 @@ from lazycim.history.errors import (
     HistoryNotEnabledError,
     ReadOnlyRepositoryError,
 )
+from lazycim.history.history import History
 from lazycim.history.revision import (
     UNKNOWN_CLASS,
     ChangeKind,
@@ -52,6 +53,7 @@ __all__ = [
     "CommitWriter",
     "DescribeFn",
     "DifferenceConflictError",
+    "History",
     "HistoryConfig",
     "HistoryConflictError",
     "HistoryDivergedError",

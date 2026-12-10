@@ -9,9 +9,11 @@ revision's record in the meta graph, then the new head.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Final
+from uuid import uuid4
 
 from rdflib import Literal, URIRef
 
@@ -20,6 +22,11 @@ from lazycim.constants import RDF_TYPE
 from lazycim.graphs import GraphLayout
 from lazycim.history.changeset import UNOWNED_PROFILE, ChangeSet, Quad
 from lazycim.history.config import HistoryConfig
+from lazycim.history.errors import (
+    BackdatedChangeError,
+    HistoryConflictError,
+    HistoryError,
+)
 from lazycim.history.revision import Revision
 from lazycim.history.vocab import (
     ADDED,
@@ -58,6 +65,25 @@ _DELTA_KEYS = {
     "removed": REMOVED,
     "snapshot": SNAPSHOT,
 }
+
+
+@dataclass(frozen=True)
+class Head:
+    """The history's latest revision, as the meta graph names it.
+
+    Attributes
+    ----------
+    id : str
+        The revision's id.
+    seq : int
+        Its position in the history.
+    valid_time : datetime
+        Its valid time.
+    """
+
+    id: str
+    seq: int
+    valid_time: datetime
 
 
 def profile_graphs(layout: GraphLayout) -> dict[str, str]:
@@ -183,6 +209,99 @@ class HistoryStore:
         """The data graphs being versioned."""
         return self._layout
 
+    def select(
+        self, sparql: str, *, terms: bool | Collection[str] = False
+    ) -> list[dict[str, Any]]:
+        """Run a SELECT past the layout's dataset clause, so the meta graph is seen.
+
+        Parameters
+        ----------
+        sparql : str
+            The query; it names its graphs with ``GRAPH``.
+        terms : bool | Collection[str]
+            The columns to read as :class:`~lazycim._rdf.Term`, as for
+            ``CIMRepository._query``; plain strings otherwise.
+        """
+        return self._query(sparql, terms=terms)
+
+    def update(self, sparql: str) -> None:
+        """Send one SPARQL update request as it is."""
+        self._update(sparql)
+
+    def read_head(self) -> Head | None:
+        """The head's id, seq and valid time, in one query; ``None`` before genesis.
+
+        Raises
+        ------
+        HistoryError
+            When the meta graph names more than one head.
+        """
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?h ?seq ?vt WHERE {{ GRAPH <{meta}> {{ <{meta}> <{HEAD}> ?h . "
+            f"?h <{SEQ}> ?seq ; <{VALID_TIME}> ?vt }} }}"
+        )
+        if not rows:
+            return None
+        if len(rows) > 1:
+            raise HistoryError(
+                f"The history has {len(rows)} heads; the meta graph is corrupt"
+            )
+        (row,) = rows
+        return Head(row["h"], int(row["seq"]), datetime.fromisoformat(row["vt"]))
+
+    def commit(
+        self, changeset: ChangeSet, revision: Revision, expected_head: str | None
+    ) -> Revision:
+        """Write one commit, and genesis before it on a store with no history yet.
+
+        Parameters
+        ----------
+        changeset : ChangeSet
+            The exact change, as it is written.
+        revision : Revision
+            The draft; its ``seq`` and ``previous`` are set from the head.
+        expected_head : str | None
+            The head the change was computed on; ``None`` for none.
+
+        Returns
+        -------
+        Revision
+            The revision as stored.
+
+        Raises
+        ------
+        BackdatedChangeError
+            When the revision's valid time is before the head's; nothing is sent.
+        HistoryConflictError
+            When the head is not `expected_head`; nothing is sent.
+        """
+        head = self.read_head()
+        if head is not None and revision.valid_time < head.valid_time:
+            raise BackdatedChangeError(revision.valid_time, head.valid_time)
+        current = head.id if head else None
+        if current != expected_head:
+            raise HistoryConflictError(expected_head, current)
+        operations = []
+        if head is None:
+            genesis = Revision(
+                id=f"urn:uuid:{uuid4()}",
+                seq=0,
+                previous=None,
+                valid_time=revision.valid_time,
+                committed_at=revision.committed_at,
+                source="genesis",
+                changes=(),
+                changeset=ChangeSet(deltas={}),
+            )
+            operations += self.genesis_request(genesis)
+            revision = replace(revision, seq=1, previous=genesis.id)
+        else:
+            revision = replace(revision, seq=head.seq + 1, previous=head.id)
+        operations += self.commit_request(changeset, revision, current)
+        self._update(" ;\n".join(operations))
+        return revision
+
     def guard(self, expected_head: str | None) -> str:
         """The pattern every operation of a commit request carries.
 
@@ -300,4 +419,4 @@ class HistoryStore:
         )
 
 
-__all__ = ["HistoryStore", "QueryFn", "profile_graphs", "xsd_datetime"]
+__all__ = ["Head", "HistoryStore", "QueryFn", "profile_graphs", "xsd_datetime"]
