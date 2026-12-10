@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from rdflib import Literal
 from rdflib.term import Node
 
 from lazycim import CIMRepository, GraphLayout, L
@@ -75,6 +76,25 @@ def dump(
             for row in bindings
         )
     return out
+
+
+def by_value(graphs: dict) -> dict:
+    """:func:`dump` output with each typed literal read as its value.
+
+    Stores rewrite a typed literal's lexical form: Oxigraph, which holds an
+    ``as_of`` view, writes ``"0.050"^^xsd:double`` as ``"0.05"``, and Jena as
+    ``"5.0E-2"``.
+    """
+
+    def term(o):
+        if isinstance(o, Literal) and o.datatype is not None:
+            return ("typed", o.datatype, o.toPython())
+        return o
+
+    return {
+        g: frozenset((s, p, term(o)) for s, p, o in triples)
+        for g, triples in graphs.items()
+    }
 
 
 def deltas_of(backend, rev_id: str, config: HistoryConfig | None = None):
