@@ -7,6 +7,7 @@ from lazycim._rdf import Term
 from lazycim.history import (
     DEFAULT_GRAPH,
     ChangeSet,
+    changeset_from_operations,
     expand_wildcards,
     net_changeset,
     quad,
@@ -200,3 +201,39 @@ def test_a_non_canonical_removal_is_present_on_every_store(store):
     cs = net_changeset([("remove", removed)], query, LAYOUT)
 
     assert cs.deltas["SSH"].removed == frozenset({removed})
+
+
+def test_the_fast_path_assumes_removals_existed_and_additions_did_not():
+    cs = changeset_from_operations(
+        [
+            ("remove", (A, OPEN, Literal("false"), SSH)),
+            ("add", (A, OPEN, Literal("true"), SSH)),
+        ],
+        LAYOUT,
+    )
+
+    assert cs == ChangeSet.from_quads([NEW], [OLD], LAYOUT)
+
+
+def test_the_fast_path_expands_wildcards_over_known_and_in_flight_quads():
+    known_name = quad(B, NAME, Literal("B"), EQ)
+
+    cs = changeset_from_operations(
+        [
+            ("add", (A, REF, URIRef(B), EQ)),
+            ("remove", (B, None, None, DATA)),
+            ("remove", (None, None, B, DATA)),
+        ],
+        LAYOUT,
+        known=[known_name],
+    )
+
+    assert cs == ChangeSet.from_quads([], [known_name], LAYOUT)
+
+
+def test_an_object_created_and_deleted_in_one_commit_is_no_change():
+    cs = changeset_from_operations(
+        [("add", (A, NAME, "A", EQ)), ("remove", (A, None, None, DATA))], LAYOUT
+    )
+
+    assert cs.is_empty()

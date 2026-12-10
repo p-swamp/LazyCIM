@@ -248,6 +248,10 @@ class _QuadIndex:
         self._by_subject.setdefault(q[0], {})[q] = None
         self._by_object.setdefault(q[2], {})[q] = None
 
+    def discard(self, q: Quad) -> None:
+        self._by_subject.get(q[0], {}).pop(q, None)
+        self._by_object.get(q[2], {}).pop(q, None)
+
     def matching(
         self, subject: str | None, obj: object, graphs: tuple[str, ...]
     ) -> list[Quad]:
@@ -423,6 +427,65 @@ def net_changeset(
     return ChangeSet.from_quads(added, removed, layout)
 
 
+def changeset_from_operations(
+    operations: list[tuple[str, tuple]],
+    layout: GraphLayout | None,
+    known: Iterable[Quad] = (),
+) -> ChangeSet:
+    """The change the operations make, guessed without asking the store.
+
+    A quad is taken to be present before when it is in ``known``, or when the
+    first operation on it removes it; every other quad is taken to be absent.
+    The operations then run in order, a wildcard removing every quad present
+    at that point (known, or added so far) with its subject or object in its
+    graphs. This is exact for what the repository read and wrote; a wildcard
+    cannot see what it never read.
+
+    Parameters
+    ----------
+    operations : list[tuple[str, tuple]]
+        Placed operations, wildcards included, as :func:`expand_wildcards`
+        takes them.
+    layout : GraphLayout | None
+        Maps each graph to its profile.
+    known : Iterable[Quad]
+        Quads known to be in the store, such as those of the deleted objects.
+
+    Returns
+    -------
+    ChangeSet
+    """
+    before = set(known)
+    first_seen: set[Quad] = set()
+    for kind, op in operations:
+        if op[1] is None:
+            continue
+        q = quad(*op)
+        if q not in first_seen:
+            first_seen.add(q)
+            if kind == "remove":
+                before.add(q)
+    present = set(before)
+    index = _QuadIndex()
+    for q in present:
+        index.add(q)
+    for kind, op in operations:
+        if op[1] is None:
+            subject, _predicate, obj, graphs = op
+            gone = index.matching(subject, obj, graphs)
+        elif kind == "add":
+            q = quad(*op)
+            present.add(q)
+            index.add(q)
+            continue
+        else:
+            gone = [quad(*op)]
+        for q in gone:
+            present.discard(q)
+            index.discard(q)
+    return ChangeSet.from_quads(present - before, before - present, layout)
+
+
 __all__ = [
     "DEFAULT_GRAPH",
     "DEFAULT_PROFILE",
@@ -431,6 +494,7 @@ __all__ = [
     "ProfileDelta",
     "Quad",
     "QueryFn",
+    "changeset_from_operations",
     "expand_wildcards",
     "net_changeset",
     "profile_of",
