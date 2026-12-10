@@ -215,6 +215,15 @@ class CIMRepository:
         self._layout = None if self._discover_graphs else self._graph_layout(graphs)
         self._history_config = self._checked_history(history, cim_db, graphs)
         self._history: History | None = None
+        # What a view of this store's past (as_of) is made with.
+        self._view_settings: dict[str, Any] = {
+            "default_namespace": default_namespace,
+            "batch_size": batch_size,
+            "namespaces": namespaces,
+            "search_order": search_order,
+            "namespace_mode": namespace_mode,
+            "namespace_aliases": namespace_aliases,
+        }
         self._reading_graphs = False
         self._profiles: ProfileIndex | None = None
         self._named_graphs_checked = False
@@ -346,6 +355,15 @@ class CIMRepository:
         if self._history_config is None:
             raise HistoryNotEnabledError()
         return self._history_engine()
+
+    def _view_options(self) -> dict[str, Any]:
+        """The constructor options a view of this store's past is made with.
+
+        ``default_namespace``, ``batch_size``, ``namespaces``,
+        ``search_order``, ``namespace_mode`` and ``namespace_aliases``, as
+        they were given.
+        """
+        return dict(self._view_settings)
 
     def _checked_history(
         self, history: bool | HistoryConfig | None, db: Any, graphs: object

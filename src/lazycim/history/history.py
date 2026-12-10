@@ -2,17 +2,40 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
+from loguru import logger
+
+from lazycim.graphs import GraphLayout
+from lazycim.history.changeset import UNOWNED_PROFILE
 from lazycim.history.config import HistoryConfig
 from lazycim.history.errors import BeforeGenesisError
+from lazycim.history.replay import Triple, forward, reverse
 from lazycim.history.revision import Revision
-from lazycim.history.store import Head, HistoryStore
+from lazycim.history.store import Head, HistoryStore, profile_graphs
 
 if TYPE_CHECKING:
+    from lazycim.backends.oxigraph import OxigraphBackend
     from lazycim.repository import CIMRepository
+
+#: How many times ``as_of`` plans again when the head moves during a reverse
+#: replay, before it replays forward only.
+_RETRIES: Final = 3
+
+
+def _oxigraph_backend() -> type[OxigraphBackend]:
+    """The Oxigraph backend class, or an ImportError that names the extra."""
+    try:
+        from lazycim.backends.oxigraph import OxigraphBackend
+    except ImportError as error:
+        raise ImportError(
+            "History.as_of builds the past in an embedded Oxigraph store; "
+            "install it with: pip install 'lazycim[oxigraph]'"
+        ) from error
+    return OxigraphBackend
 
 
 @dataclass(frozen=True)
@@ -120,13 +143,144 @@ class History:
             None if until is None else _aware(until, "until"),
         )
 
-    def _plan(self, profile: str, graph: str, target: int, head: Head) -> ReplayPlan:
+    def as_of(
+        self, t: datetime, profiles: Iterable[str] | None = None
+    ) -> CIMRepository:
+        """The model as it was at valid time `t`, as a read-only repository.
+
+        Each profile is rebuilt from its nearest full copy, replaying the
+        revisions in between, or by undoing the latest revisions from the
+        live graph when that touches fewer; every revision is checked
+        against the state it applies to. The result, with the vocabulary
+        graphs, is loaded into an in-memory Oxigraph store.
+
+        Parameters
+        ----------
+        t : datetime
+            The valid time; timezone-aware.
+        profiles : Iterable[str] | None
+            The profile keywords to rebuild; every profile of the layout,
+            the unowned graph as ``UNOWNED`` included, when ``None``.
+
+        Returns
+        -------
+        CIMRepository
+            A read-only repository over the rebuilt graphs, with this
+            repository's namespace settings and its layout restricted to
+            `profiles`.
+
+        Raises
+        ------
+        ValueError
+            For a naive `t`.
+        KeyError
+            For a profile the layout does not have.
+        BeforeGenesisError
+            When `t` is before the first revision.
+        HistoryDivergedError
+            When the store was written outside LazyCIM.
+        ImportError
+            Without ``pyoxigraph``.
+        """
+        _aware(t, "t")
+        backend_cls = _oxigraph_backend()
+        from lazycim.repository import CIMRepository  # a cycle at import time
+
+        layout = self._store.layout
+        graphs = profile_graphs(layout)
+        wanted = list(graphs) if profiles is None else list(dict.fromkeys(profiles))
+        for profile in wanted:
+            if profile not in graphs:
+                raise KeyError(
+                    f"{profile} is not a profile of this layout; it has "
+                    f"{', '.join(graphs)}"
+                )
+        target = self.at(t)
+        states, plans = self._replay(wanted, graphs, target.seq)
+
+        quads: list[tuple] = [
+            (s, p, o, graphs[profile])
+            for profile, triples in states.items()
+            for s, p, o in triples
+        ]
+        for graph in layout.schema_graphs:
+            quads += [(s, p, o, graph) for s, p, o in self._store.graph_triples(graph)]
+        backend = backend_cls("as_of", union=False)
+        if quads:
+            backend.apply([("add", quads)])
+        logger.debug(
+            "as_of {}: {} profile(s), {} triples, plans {}",
+            t.isoformat(),
+            len(wanted),
+            len(quads),
+            plans,
+        )
+        view_layout = GraphLayout(
+            model={p: graphs[p] for p in wanted if p != UNOWNED_PROFILE},
+            schema=layout.schema,
+            unowned=layout.unowned if UNOWNED_PROFILE in wanted else None,
+        )
+        return CIMRepository(
+            backend, **self._repo._view_options(), graphs=view_layout, read_only=True
+        )
+
+    def _replay(
+        self, wanted: list[str], graphs: dict[str, str], target: int
+    ) -> tuple[dict[str, set[Triple]], list[ReplayPlan]]:
+        """Each wanted profile's triples at revision `target`, and the plans used.
+
+        A reverse replay starts from the live graph, so the head is read
+        again once the graph is read: when it moved, every profile is
+        planned again on the new head. After :data:`_RETRIES` such moves,
+        only forward replay is used, which reads nothing that changes.
+        """
+        store = self._store
+        for attempt in range(_RETRIES + 1):
+            head = store.read_head()
+            assert head is not None  # at() found a revision
+            states: dict[str, set[Triple]] = {}
+            plans: list[ReplayPlan] = []
+            for profile in wanted:
+                plan = self._plan(
+                    profile,
+                    graphs[profile],
+                    target,
+                    head,
+                    allow_reverse=attempt < _RETRIES,
+                )
+                plans.append(plan)
+                state = store.graph_triples(plan.source)
+                if plan.direction == "reverse":
+                    if store.read_head() != head:
+                        logger.debug("The history head moved during as_of; replanning")
+                        break
+                    steps = store.steps(profile, target, head.seq)[::-1]
+                    states[profile] = reverse(state, steps, profile=profile)
+                else:
+                    steps = store.steps(profile, plan.start, target)
+                    states[profile] = forward(state, steps, profile=profile)
+            else:
+                return states, plans
+        raise AssertionError(
+            "the last attempt replays forward only"
+        )  # pragma: no cover
+
+    def _plan(
+        self,
+        profile: str,
+        graph: str,
+        target: int,
+        head: Head,
+        *,
+        allow_reverse: bool = True,
+    ) -> ReplayPlan:
         """The cheapest replay that rebuilds `profile` at revision `target`.
 
         Forward from the latest full copy at or before `target`, unless
         undoing the revisions after `target` from the live graph touches
         fewer of them; a revision that stored a snapshot cannot be undone,
-        so reverse replay never crosses one.
+        so reverse replay never crosses one. `allow_reverse` off plans
+        forward only.
         """
         store = self._store
         start, source = store.anchor(profile, target)
@@ -138,7 +292,11 @@ class History:
         if not forward:
             return ReplayPlan(profile, graph, "forward", source, start, target, 0)
         later = store.delta_seqs(profile, target, head.seq, limit=len(forward) + 1)
-        if len(later) < len(forward) and all(kind == "diff" for _, kind in later):
+        if (
+            allow_reverse
+            and len(later) < len(forward)
+            and all(kind == "diff" for _, kind in later)
+        ):
             return ReplayPlan(
                 profile, graph, "reverse", graph, head.seq, target, len(later)
             )
