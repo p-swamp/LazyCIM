@@ -136,6 +136,7 @@ nav:
       - Data outside the graph: guide/extending.md
       - CGMES profiles: guide/profiles.md
       - Transactions: guide/transactions.md
+      - History and past views: guide/history.md
       - Exporting: guide/exporting.md
       - Simulator models: guide/simulation.md
       - Drawing:
