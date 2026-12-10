@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import uuid4
 
+from loguru import logger
 from rdflib import Literal, URIRef
 
 from lazycim._rdf import to_sparql
@@ -274,7 +275,9 @@ class HistoryStore:
         BackdatedChangeError
             When the revision's valid time is before the head's; nothing is sent.
         HistoryConflictError
-            When the head is not `expected_head`; nothing is sent.
+            When the head is not `expected_head`, so nothing is sent; or when
+            the head read back after the request is not the new revision,
+            because another writer committed first and every guard failed.
         """
         head = self.read_head()
         if head is not None and revision.valid_time < head.valid_time:
@@ -300,6 +303,11 @@ class HistoryStore:
             revision = replace(revision, seq=head.seq + 1, previous=head.id)
         operations += self.commit_request(changeset, revision, current)
         self._update(" ;\n".join(operations))
+        observed = self.read_head()
+        if observed is None or observed.id != revision.id:
+            # Another writer moved the head first: every guard failed.
+            raise HistoryConflictError(current, observed.id if observed else None)
+        logger.debug("History revision {} (seq {}) recorded", revision.id, revision.seq)
         return revision
 
     def guard(self, expected_head: str | None) -> str:
