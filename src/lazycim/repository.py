@@ -1099,10 +1099,15 @@ class CIMRepository:
             self.object_cache[obj.mRID] = obj
 
     def _uncache(self, obj: DynamicCIMObject) -> None:
-        """Forget `obj` under both of the keys `_cache` may have used."""
+        """Forget `obj` under both of the keys `_cache` may have used.
+
+        The mRID is read without a freshness check: an object the store has
+        dropped must still leave the cache, after a commit deleted it too.
+        """
         self.object_cache.pop(obj.uri, None)
-        if obj.mRID:
-            self.object_cache.pop(obj.mRID, None)
+        mrid = obj.__dict__.get("mRID")
+        if mrid:
+            self.object_cache.pop(mrid, None)
 
     def extend(
         self,

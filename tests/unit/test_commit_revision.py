@@ -385,3 +385,18 @@ def test_hooks_do_not_run_without_a_revision(fails, monkeypatch):
         assert repo.commit() is None
 
     assert calls == []
+
+
+def test_deleting_an_object_the_store_already_dropped_completes_the_commit():
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+    calls = []
+    repo = make(backend, on_commit=[calls.append])
+    breaker = repo.query(L.Breakers).first()
+    repo._evict_deleted(breaker)  # as refresh_if_changed does for a dropped object
+    repo.delete(breaker)
+
+    revision = repo.commit()
+
+    assert calls == [revision]
+    assert not repo.status().has_changes
+    assert not any(s == STORED_BREAKER for s, *_ in data_quads(backend))
