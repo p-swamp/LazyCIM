@@ -62,9 +62,8 @@ from lazycim.history import (
     Quad,
     Revision,
     changeset_from_operations,
-    expand_wildcards,
+    exact_changeset,
     fallback_identity,
-    net_changeset,
     object_changes,
     profile_of,
     quad,
@@ -1639,10 +1638,9 @@ class CIMRepository:
         self, placed: list[tuple[str, tuple]], layout: GraphLayout | None
     ) -> ChangeSet:
         """The exact change placed operations make, netted against the store."""
-        operations = expand_wildcards(
+        return exact_changeset(
             self._as_quads(placed, layout), self._history_query, layout
         )
-        return net_changeset(operations, self._history_query, layout)
 
     def _describe(
         self, iris: Collection[str], changeset: ChangeSet, *, query: bool
@@ -1682,7 +1680,10 @@ class CIMRepository:
                     stated[iri].get("class", fallback_class),
                 )
 
-        left = sorted(iri for iri in iris if iri not in found)
+        # A blank node ("_:label") names nothing a new query could find.
+        left = sorted(
+            iri for iri in iris if iri not in found and not iri.startswith("_:")
+        )
         if query:
             for start in range(0, len(left), _HISTORY_CHUNK):
                 found.update(

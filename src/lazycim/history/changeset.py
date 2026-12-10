@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
-from rdflib import URIRef
+from rdflib import BNode, URIRef
 
 from lazycim._rdf import to_sparql, to_term
 from lazycim.graphs import GraphLayout, UnownedPredicateError
@@ -291,7 +291,11 @@ def _stored_matches(
         for chunk in _chunks(list(group)):
             for row in query(_wildcard_query(chunk, graphs)):
                 graph = str(row["g"]) if "g" in row else DEFAULT_GRAPH
-                index.add(quad(str(row["s"]), str(row["p"]), row["o"], graph))
+                subject = row["s"]
+                # A blank node keeps its N-Triples form, so it is never taken
+                # for an IRI.
+                name = f"_:{subject}" if isinstance(subject, BNode) else str(subject)
+                index.add(quad(name, str(row["p"]), row["o"], graph))
     return found
 
 
@@ -323,8 +327,16 @@ def expand_wildcards(
     list[tuple[str, Quad]]
         The operations, each one concrete quad.
     """
+    return _expand(operations, query)[0]
+
+
+def _expand(
+    operations: list[tuple[str, tuple]], query: QueryFn
+) -> tuple[list[tuple[str, Quad]], set[Quad]]:
+    """:func:`expand_wildcards`, and the quads it read from the store."""
     wildcards = [op for _kind, op in operations if op[1] is None]
     stored = _stored_matches(wildcards, query) if wildcards else {}
+    read: set[Quad] = set()
     added = _QuadIndex()
     out: list[tuple[str, Quad]] = []
     for kind, op in operations:
@@ -340,8 +352,9 @@ def expand_wildcards(
         from_store = [
             q for q in stored[graphs].matching(subject, obj, graphs) if q not in seen
         ]
+        read.update(from_store)
         out.extend((kind, q) for q in in_flight + sorted(from_store, key=_sort_key))
-    return out
+    return out, read
 
 
 def _presence_query(numbered: list[tuple[int, Quad]]) -> str:
@@ -400,6 +413,8 @@ def net_changeset(
     operations: list[tuple[str, Quad]],
     query: QueryFn,
     layout: GraphLayout | None,
+    *,
+    present: Iterable[Quad] = (),
 ) -> ChangeSet:
     """The exact change the operations make to the store.
 
@@ -407,6 +422,10 @@ def net_changeset(
     operations are then run in order over that state. A removal of a value
     the store never held, such as a guessed spelling of an old value, and an
     addition of a value it already holds both vanish.
+
+    A quad with a blank node cannot be asked about, since a blank node names
+    nothing outside the result it came in: it is taken to be present before
+    when the first operation on it removes it, as without a store.
 
     Parameters
     ----------
@@ -416,15 +435,53 @@ def net_changeset(
         Runs the presence query.
     layout : GraphLayout | None
         Maps each graph to its profile.
+    present : Iterable[Quad]
+        Quads known to be in the store, such as those the store just
+        returned for a wildcard; they are not asked about again.
 
     Returns
     -------
     ChangeSet
     """
-    distinct = list(dict.fromkeys(q for _kind, q in operations))
-    before = _present_before(distinct, query) if distinct else {}
+    before = dict.fromkeys(present, True)
+    first: dict[Quad, str] = {}
+    for kind, q in operations:
+        first.setdefault(q, kind)
+    for q, kind in first.items():
+        if q not in before and isinstance(q[2], BNode):
+            before[q] = kind == "remove"
+    asked = [q for q in first if q not in before]
+    if asked:
+        before.update(_present_before(asked, query))
     added, removed = _simulate(operations, before)
     return ChangeSet.from_quads(added, removed, layout)
+
+
+def exact_changeset(
+    operations: list[tuple[str, tuple]],
+    query: QueryFn,
+    layout: GraphLayout | None,
+) -> ChangeSet:
+    """The exact change placed operations make: wildcards expanded, then netted.
+
+    What the store returns for a wildcard is present by construction, so only
+    the other quads are asked about.
+
+    Parameters
+    ----------
+    operations : list[tuple[str, tuple]]
+        Placed operations, wildcards included, as quads.
+    query : QueryFn
+        Runs the wildcard and presence queries.
+    layout : GraphLayout | None
+        Maps each graph to its profile.
+
+    Returns
+    -------
+    ChangeSet
+    """
+    concrete, read = _expand(operations, query)
+    return net_changeset(concrete, query, layout, present=read)
 
 
 def changeset_from_operations(
@@ -495,6 +552,7 @@ __all__ = [
     "Quad",
     "QueryFn",
     "changeset_from_operations",
+    "exact_changeset",
     "expand_wildcards",
     "net_changeset",
     "profile_of",
