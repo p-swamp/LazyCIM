@@ -116,7 +116,9 @@ day.
 repo = CIMRepository(
     backend,
     graphs="discover",
-    history=HistoryConfig(policy={"SV": "snapshot", "SSH": "snapshot"}, checkpoint_every=200),
+    history=HistoryConfig(
+        policy={"SV": "snapshot", "SSH": "snapshot"}, checkpoint_every=200
+    ),
 )
 ```
 
