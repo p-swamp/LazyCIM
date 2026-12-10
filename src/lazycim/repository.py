@@ -14,6 +14,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from itertools import groupby
 from operator import itemgetter
 from time import monotonic, perf_counter
@@ -57,9 +58,16 @@ from lazycim.graphs import GraphLayout, NamedGraphWarning
 from lazycim.history import (
     DEFAULT_GRAPH,
     ChangeSet,
+    CommitWriter,
+    Quad,
+    Revision,
+    changeset_from_operations,
     expand_wildcards,
     fallback_identity,
     net_changeset,
+    object_changes,
+    profile_of,
+    quad,
 )
 from lazycim.lazy import (
     CIMClass,
@@ -78,7 +86,6 @@ from lazycim.sparql import values_block, with_dataset
 from lazycim.stats import QueryStats
 
 if TYPE_CHECKING:
-    from datetime import datetime
     from pathlib import Path
 
 #: Warnings skip every frame under this directory to reach the user's code.
@@ -215,6 +222,9 @@ class CIMRepository:
         self._deleted: dict[str, DynamicCIMObject] = {}
         # Range IRI -> whether it is an enumeration, asked once per range.
         self._enumerations: dict[str, bool] = {}
+        # The seam a history store plugs into commit(); None sends the runs.
+        self._commit_writer: CommitWriter | None = None
+        self._on_commit: tuple[Callable[[Revision], None], ...] = ()
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
         self._extensions = ExtensionRegistry(self)
@@ -1358,7 +1368,7 @@ class CIMRepository:
             raise ValueError("Cannot delete an object without a URI.")
         self._deleted[uri] = obj
 
-    def commit(self) -> None:
+    def commit(self, *, valid_time: datetime | None = None) -> Revision | None:
         """Persist all pending created, modified, and deleted changes to the backend.
 
         Operations are collected in order and then coalesced into contiguous
@@ -1368,9 +1378,30 @@ class CIMRepository:
         The order is preserved rather than grouped by kind: a removal can match
         a triple added earlier in the same commit, so running every addition
         first would change what a commit means.
-        """
-        operations = self._pending_operations()
 
+        Parameters
+        ----------
+        valid_time : datetime | None
+            When the change is valid, timezone-aware; now when ``None``.
+
+        Returns
+        -------
+        Revision | None
+            What the commit did, per object and per triple; ``None`` when it
+            changed nothing. Without hooks it is built from the edits alone,
+            at no cost; a deletion then lists only what the repository read.
+
+        Raises
+        ------
+        ValueError
+            For a naive `valid_time`, before anything is sent.
+        """
+        committed_at = datetime.now(UTC)
+        if valid_time is not None and valid_time.utcoffset() is None:
+            raise ValueError("valid_time must be timezone-aware")
+        valid_time = committed_at if valid_time is None else valid_time.astimezone(UTC)
+
+        operations = self._pending_operations()
         layout = self.graphs
         if layout is None and operations:
             self._warn_if_named_graphs()
@@ -1379,8 +1410,91 @@ class CIMRepository:
             (kind, [operation for _kind, operation in run])
             for kind, run in groupby(placed, key=itemgetter(0))
         ]
-        self._apply_runs(runs, quads=layout is not None)
 
+        exact = self._needs_exact_changes()
+        if exact:
+            changeset = self._net_changeset(placed, layout)
+        else:
+            changeset = changeset_from_operations(
+                self._as_quads(placed, layout),
+                layout,
+                self._known_quads(self._deleted.values(), layout),
+            )
+        if changeset.is_empty():
+            if not exact:
+                # A wildcard deletion of an object never read can still matter.
+                self._apply_runs(runs, quads=layout is not None)
+            self._finish_commit(operations)
+            return None
+
+        draft = Revision(
+            id=f"urn:uuid:{uuid4()}",
+            seq=-1,
+            previous=None,
+            valid_time=valid_time,
+            committed_at=committed_at,
+            source="commit",
+            changes=object_changes(
+                changeset,
+                lambda iris: self._describe(iris, changeset, query=exact),
+                range_of=self._ontology.declared_range,
+                is_enumeration=(
+                    self._is_enumeration if exact else self._known_enumeration
+                ),
+            ),
+            changeset=changeset,
+        )
+        revision = (self._commit_writer or self._write_runs)(runs, changeset, draft)
+        self._finish_commit(operations)
+        return revision
+
+    def _needs_exact_changes(self) -> bool:
+        """Whether a commit must net its changes against the store."""
+        return bool(self._on_commit) or self._commit_writer is not None
+
+    def _write_runs(
+        self,
+        runs: list[tuple[str, list[tuple]]],
+        changeset: ChangeSet,
+        draft: Revision,
+    ) -> Revision:
+        """The commit writer without history: send the runs, keep the draft."""
+        self._apply_runs(runs, quads=self.graphs is not None)
+        return draft
+
+    def _known_quads(
+        self, objects: Iterable[DynamicCIMObject], layout: GraphLayout | None
+    ) -> list[Quad]:
+        """The quads the repository read for `objects`, with their types.
+
+        Each object's terms in the graph they were read from (the default
+        graph without a layout; terms read from no graph of the layout are
+        left out), and its type in each of those graphs, or in every data
+        graph when none is known.
+        """
+        quads: list[Quad] = []
+        for obj in objects:
+            uri = obj.uri
+            if uri is None:
+                continue
+            graphs: set[str] = set()
+            for predicate, terms in obj._terms.items():
+                for term in terms:
+                    graph = DEFAULT_GRAPH if layout is None else term.graph
+                    if graph is None or profile_of(graph, layout) is None:
+                        continue
+                    graphs.add(graph)
+                    quads.append(quad(uri, predicate, term.to_rdflib(), graph))
+            type_iri = obj._type_iri()
+            if type_iri is None:
+                continue
+            if not graphs:
+                graphs = {DEFAULT_GRAPH} if layout is None else set(layout.data_graphs)
+            quads.extend(quad(uri, RDF_TYPE, type_iri, g) for g in sorted(graphs))
+        return quads
+
+    def _finish_commit(self, operations: list[tuple[str, tuple]]) -> None:
+        """Bring the cache in line with a commit that is in the store now."""
         # Only now that the store no longer holds them do deleted objects
         # leave the cache: collecting a commit's operations changes nothing.
         for obj in self._deleted.values():
