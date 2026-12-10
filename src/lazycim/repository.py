@@ -52,6 +52,12 @@ from lazycim.export import (
 )
 from lazycim.extensions import ExtensionRegistry
 from lazycim.graphs import GraphLayout, NamedGraphWarning
+from lazycim.history import (
+    DEFAULT_GRAPH,
+    ChangeSet,
+    expand_wildcards,
+    net_changeset,
+)
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -1384,12 +1390,17 @@ class CIMRepository:
         self._edited_at.clear()
         self._deleted.clear()
 
-    def _pending_operations(self) -> list[tuple[str, tuple]]:
-        """The additions and removals that persist every pending edit, in order."""
+    def _pending_operations(self, *, dry_run: bool = False) -> list[tuple[str, tuple]]:
+        """The additions and removals that persist every pending edit, in order.
+
+        With `dry_run`, nothing about the objects changes: new objects keep
+        their type and cache entries, and edited ones their values by
+        predicate.
+        """
         operations: list[tuple[str, tuple]] = []
 
         for uri, obj in list(self._created.items()):
-            operations.extend(self._created_operations(uri, obj))
+            operations.extend(self._created_operations(uri, obj, dry_run=dry_run))
 
         # Within the modification phase the removals are grouped ahead of the
         # additions, which keeps them to two runs instead of two per field. It
@@ -1408,7 +1419,7 @@ class CIMRepository:
                 key=lambda change: self._edited_at.get((uri, change[0]), 0),
             ):
                 for operation in self._modification_operations(
-                    uri, name, old_value, new_value
+                    uri, name, old_value, new_value, dry_run=dry_run
                 ):
                     if operation[0] == "remove":
                         modification_removals.append(operation)
@@ -1441,6 +1452,54 @@ class CIMRepository:
             warnings.warn(
                 NamedGraphWarning(rows[0]["g"]), skip_file_prefixes=(_PACKAGE_DIR,)
             )
+
+    def pending_changeset(self) -> ChangeSet:
+        """The exact change the next :meth:`commit` would make, without making it.
+
+        The pending edits are placed as a commit places them, and the store is
+        asked which of their triples it holds: one query per thousand triples,
+        plus one per thousand deleted objects. Nothing is written and no object
+        changes.
+
+        Returns
+        -------
+        ChangeSet
+            The triples the commit would add and remove, per profile; empty
+            when nothing is pending.
+        """
+        operations = self._pending_operations(dry_run=True)
+        if not operations:
+            return ChangeSet({})
+        layout = self.graphs
+        placed = operations if layout is None else self._placed(operations, layout)
+        return self._net_changeset(placed, layout)
+
+    @staticmethod
+    def _as_quads(
+        placed: list[tuple[str, tuple]], layout: GraphLayout | None
+    ) -> list[tuple[str, tuple]]:
+        """Placed operations as quads; without a layout, in the default graph."""
+        if layout is not None:
+            return placed
+        quads: list[tuple[str, tuple]] = []
+        for kind, (subject, predicate, value) in placed:
+            graph = DEFAULT_GRAPH if predicate is not None else (DEFAULT_GRAPH,)
+            quads.append((kind, (subject, predicate, value, graph)))
+        return quads
+
+    def _history_query(self, sparql: str) -> list[dict[str, object]]:
+        """Run a history query, each cell an rdflib term spelled as stored."""
+        rows = self._query(sparql, kind="history", terms=True, scope="named")
+        return [{key: term.to_rdflib() for key, term in row.items()} for row in rows]
+
+    def _net_changeset(
+        self, placed: list[tuple[str, tuple]], layout: GraphLayout | None
+    ) -> ChangeSet:
+        """The exact change placed operations make, netted against the store."""
+        operations = expand_wildcards(
+            self._as_quads(placed, layout), self._history_query, layout
+        )
+        return net_changeset(operations, self._history_query, layout)
 
     def _placed(
         self, operations: list[tuple[str, tuple]], layout: GraphLayout
@@ -2122,14 +2181,18 @@ class CIMRepository:
                 obj._terms.pop(predicate, None)
 
     def _created_operations(
-        self, uri: str, obj: DynamicCIMObject
+        self, uri: str, obj: DynamicCIMObject, *, dry_run: bool = False
     ) -> list[tuple[str, tuple]]:
-        """Return the additions that persist a newly created object."""
+        """Return the additions that persist a newly created object.
+
+        Unless `dry_run`, the object is also given its type and cached.
+        """
         rdf_type = obj._type_iri() or f"{self.default_namespace}{type(obj).__name__}"
         ontology = self._ontology.ontology_schema_for(rdf_type)
 
         operations: list[tuple[str, tuple]] = [("add", (uri, RDF_TYPE, rdf_type))]
-        obj._rdf_type = rdf_type
+        if not dry_run:
+            obj._rdf_type = rdf_type
         # Every object gets an mRID -- it is how LazyCIM names and caches it --
         # but only an IdentifiedObject has one to state. A PositionPoint or a
         # CurveData stating one would carry an attribute its profile lacks.
@@ -2163,13 +2226,23 @@ class CIMRepository:
             if (predicate, term) not in written:
                 operations.append(("add", (uri, predicate, term)))
 
-        self._cache(obj)
+        if not dry_run:
+            self._cache(obj)
         return operations
 
     def _modification_operations(
-        self, uri: str, field_name: str, old_value: Any, new_value: Any
+        self,
+        uri: str,
+        field_name: str,
+        old_value: Any,
+        new_value: Any,
+        *,
+        dry_run: bool = False,
     ) -> list[tuple[str, tuple]]:
-        """Return the removal and addition that replace one field value."""
+        """Return the removal and addition that replace one field value.
+
+        Unless `dry_run`, the object also records the value by predicate.
+        """
         obj = self.object_cache.get(uri)
         if obj is None or self._namespaces_unknown():
             return []
@@ -2189,10 +2262,11 @@ class CIMRepository:
             # else the one the field means on this class.
             held = [p for p in obj._terms if property_name(p) == name]
             predicate = self._field_predicate(rdf_type, name, held) or ontology[name][1]
-        if new_value is None:
-            obj._values_by_predicate.pop(predicate, None)
-        else:
-            obj._values_by_predicate[predicate] = new_value
+        if not dry_run:
+            if new_value is None:
+                obj._values_by_predicate.pop(predicate, None)
+            else:
+                obj._values_by_predicate[predicate] = new_value
 
         # What the object holds is the coerced Python value, while the store
         # holds a term -- "0.050"^^xsd:double, or a plain "true" -- that never
