@@ -98,3 +98,44 @@ def test_apply_with_quads_in_several_graphs_is_one_request(
         (A, P, Literal("true"), G1),
         (B, Q, Literal("B"), G2),
     }
+
+
+SEED = f'INSERT DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} }}'
+#: The non-SILENT operation that empties a graph and fails when it is already gone.
+EMPTY = {"FusekiBackend": "CLEAR GRAPH", "OxigraphBackend": "DROP GRAPH"}
+
+
+def work(backend) -> str:
+    """Change <G1>, fill <G2>, then empty <G2>: every operation changes the store."""
+    return (
+        f'DELETE DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} }} ;\n'
+        f'INSERT DATA {{ GRAPH <{G2}> {{ <{B}> <{Q}> "B" }} }} ;\n'
+        f"{EMPTY[type(backend).__name__]} <{G2}>"
+    )
+
+
+def test_the_request_without_its_failing_operation_leaves_its_trace(
+    transactional_backend,
+):
+    """Positive control: the operations themselves do run and do change the store."""
+    transactional_backend.update(SEED)
+
+    transactional_backend.update(work(transactional_backend))
+
+    assert quads(transactional_backend) == set()
+
+
+def test_a_request_whose_last_operation_fails_at_runtime_leaves_no_trace(
+    transactional_backend,
+):
+    backend = transactional_backend
+    backend.update(SEED)
+    before = quads(backend)
+
+    # Emptying <G2> again fails only because the operations before it ran (the
+    # INSERT made <G2>, the first emptying removed it): a runtime error, which
+    # a parse error would not be.
+    with pytest.raises(Exception, match=r"(?i)400|500|does not exist|no such graph"):
+        backend.update(f"{work(backend)} ;\n{EMPTY[type(backend).__name__]} <{G2}>")
+
+    assert quads(backend) == before
