@@ -231,6 +231,58 @@ class HistoryStore:
         """Send one SPARQL update request as it is."""
         self._update(sparql)
 
+    def _payload_rows(
+        self, condition: str, *, order: str = "ASC", limit: int | None = None
+    ) -> list[Revision]:
+        """The revisions whose record matches `condition`, ordered by seq.
+
+        ``?r``, ``?seq`` and ``?vt`` are bound in `condition`: the revision,
+        its seq and its valid time. Each revision is read from its payload,
+        so its change set is empty.
+        """
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?payload WHERE {{ GRAPH <{meta}> {{ ?r a <{REVISION}> ; "
+            f"<{SEQ}> ?seq ; <{VALID_TIME}> ?vt ; <{PAYLOAD}> ?payload . "
+            f"FILTER({condition}) }} }} ORDER BY {order}(?seq)"
+            + (f" LIMIT {limit}" if limit is not None else "")
+        )
+        return [Revision.from_json(json.loads(row["payload"])) for row in rows]
+
+    def head_revision(self) -> Revision | None:
+        """The head revision, read from its payload; ``None`` before genesis."""
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?payload WHERE {{ GRAPH <{meta}> {{ <{meta}> <{HEAD}> ?r . "
+            f"?r <{PAYLOAD}> ?payload }} }}"
+        )
+        return Revision.from_json(json.loads(rows[0]["payload"])) if rows else None
+
+    def revision_at(self, t: datetime) -> Revision | None:
+        """The revision valid at `t`: the highest seq with a valid time ≤ `t`."""
+        found = self._payload_rows(f"?vt <= {xsd_datetime(t)}", order="DESC", limit=1)
+        return found[0] if found else None
+
+    def revisions(
+        self, since: datetime | None, until: datetime | None
+    ) -> list[Revision]:
+        """The revisions after genesis with a valid time in ``(since, until]``."""
+        conditions = ["?seq >= 1"]
+        if since is not None:
+            conditions.append(f"?vt > {xsd_datetime(since)}")
+        if until is not None:
+            conditions.append(f"?vt <= {xsd_datetime(until)}")
+        return self._payload_rows(" && ".join(conditions))
+
+    def genesis_time(self) -> datetime | None:
+        """The valid time of genesis; ``None`` before genesis."""
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT ?vt WHERE {{ GRAPH <{meta}> {{ <{meta}> <{GENESIS}> ?g . "
+            f"?g <{VALID_TIME}> ?vt }} }}"
+        )
+        return datetime.fromisoformat(rows[0]["vt"]) if rows else None
+
     def read_head(self) -> Head | None:
         """The head's id, seq and valid time, in one query; ``None`` before genesis.
 

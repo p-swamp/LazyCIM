@@ -35,3 +35,4 @@ def test_a_writer_that_lost_the_race_writes_nothing_and_keeps_its_edit(
     assert caught.value.observed == winner["rev"].id
     assert dump(backend, LAYOUT.data_graphs) == winner["data"]
     assert a.status().has_changes is True
+    assert a.history.head().id == winner["rev"].id
