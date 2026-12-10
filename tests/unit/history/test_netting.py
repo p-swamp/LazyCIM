@@ -1,5 +1,5 @@
 import pytest
-from rdflib import Literal, URIRef
+from rdflib import BNode, Literal, URIRef
 from rdflib.namespace import XSD
 
 from lazycim import GraphLayout
@@ -8,6 +8,7 @@ from lazycim.history import (
     DEFAULT_GRAPH,
     ChangeSet,
     changeset_from_operations,
+    exact_changeset,
     expand_wildcards,
     net_changeset,
     quad,
@@ -237,3 +238,27 @@ def test_an_object_created_and_deleted_in_one_commit_is_no_change():
     )
 
     assert cs.is_empty()
+
+
+def test_what_a_wildcard_read_from_the_store_is_not_asked_about_again():
+    stored = {"s": URIRef(B), "p": URIRef(NAME), "o": Literal("B"), "g": URIRef(EQ)}
+    sent: list[str] = []
+
+    def query(sparql):
+        sent.append(sparql)
+        return [] if "VALUES (?i" in sparql else [stored]
+
+    cs = exact_changeset([("remove", (B, None, None, DATA))], query, LAYOUT)
+
+    assert cs == ChangeSet.from_quads([], [quad(B, NAME, Literal("B"), EQ)], LAYOUT)
+    assert len(sent) == 1
+
+
+def test_a_blank_node_is_never_asked_about():
+    query, sent = presence()
+    note = quad(A, NAME, BNode("note"), EQ)
+
+    cs = net_changeset([("remove", note), ("add", NEW)], query, LAYOUT)
+
+    assert cs == ChangeSet.from_quads([NEW], [note], LAYOUT)
+    assert "_:note" not in sent[0]

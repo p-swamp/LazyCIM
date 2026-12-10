@@ -400,3 +400,22 @@ def test_deleting_an_object_the_store_already_dropped_completes_the_commit():
     assert calls == [revision]
     assert not repo.status().has_changes
     assert not any(s == STORED_BREAKER for s, *_ in data_quads(backend))
+
+
+def test_blank_nodes_next_to_a_deleted_object_do_not_stop_an_exact_commit(backend):
+    eq = DATA["EQ"]
+    backend.update(
+        f"INSERT DATA {{ GRAPH <{eq}> {{ "
+        f"<{STORED_BREAKER}> <{CIM}IdentifiedObject.description> _:note . "
+        f"_:other <{CIM}Terminal.ConductingEquipment> <{STORED_BREAKER}> }} }}"
+    )
+    repo = make(backend, on_commit=[lambda revision: None])
+    repo.query(L.Breakers).first().delete()
+    before = data_quads(backend)
+
+    revision = repo.commit()
+
+    gone = before - data_quads(backend)
+    removed = [q for d in revision.changeset.deltas.values() for q in d.removed]
+    assert len(removed) == len(gone)
+    assert not [q for d in revision.changeset.deltas.values() for q in d.added]
