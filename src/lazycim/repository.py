@@ -151,6 +151,11 @@ class CIMRepository:
         IRI}`` for the data graphs, says where they are; ``"discover"`` reads
         the store's graph names once and follows the ``cgmes:model:<keyword>``
         and ``cgmes:schema:<keyword>`` convention.
+    on_commit : Iterable[Callable[[Revision], None]]
+        Called in order with each commit's
+        :class:`~lazycim.history.Revision`, once the store holds it. A hook
+        that raises is logged, not raised. With a hook, each commit's
+        revision is exact, at the cost of one query.
 
     Raises
     ------
@@ -172,6 +177,7 @@ class CIMRepository:
         namespace_mode: str = "auto",
         namespace_aliases: str | Mapping[str, str] = "apply",
         graphs: GraphLayout | Mapping[str, str] | str | None = None,
+        on_commit: Iterable[Callable[[Revision], None]] = (),
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
@@ -224,7 +230,7 @@ class CIMRepository:
         self._enumerations: dict[str, bool] = {}
         # The seam a history store plugs into commit(); None sends the runs.
         self._commit_writer: CommitWriter | None = None
-        self._on_commit: tuple[Callable[[Revision], None], ...] = ()
+        self._on_commit: tuple[Callable[[Revision], None], ...] = tuple(on_commit)
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
         self._extensions = ExtensionRegistry(self)
@@ -1446,7 +1452,17 @@ class CIMRepository:
         )
         revision = (self._commit_writer or self._write_runs)(runs, changeset, draft)
         self._finish_commit(operations)
+        self._run_hooks(revision)
         return revision
+
+    def _run_hooks(self, revision: Revision) -> None:
+        """Hand a committed revision to each hook; a failing hook is only logged."""
+        for hook in self._on_commit:
+            try:
+                hook(revision)
+            except Exception:  # noqa: BLE001
+                # The commit already happened: a hook must never undo or hide it.
+                logger.exception("on_commit hook {!r} failed", hook)
 
     def _needs_exact_changes(self) -> bool:
         """Whether a commit must net its changes against the store."""
