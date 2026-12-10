@@ -11,7 +11,7 @@ created, which is the only Fuseki dataset `DROP ALL` may touch.
 from __future__ import annotations
 
 import pytest
-from rdflib import BNode, Literal
+from rdflib import BNode, Literal, URIRef
 
 from lazycim._rdf import Term
 
@@ -139,3 +139,137 @@ def test_a_request_whose_last_operation_fails_at_runtime_leaves_no_trace(
         backend.update(f"{work(backend)} ;\n{EMPTY[type(backend).__name__]} <{G2}>")
 
     assert quads(backend) == before
+
+
+LZH = "urn:lazycim:history:vocab#"
+META = "urn:lazycim:history:meta"
+SNAP = "urn:lazycim:history:rev/r1/SSH/snapshot"
+R0, R1 = "urn:uuid:r0", "urn:uuid:r1"
+
+
+def guard(expected: str | None) -> str:
+    if expected is None:
+        return f"FILTER NOT EXISTS {{ GRAPH <{META}> {{ <{META}> <{LZH}head> ?any }} }}"
+    return f"GRAPH <{META}> {{ <{META}> <{LZH}head> <{expected}> }}"
+
+
+def guarded_request(expected: str | None, new: str, *, swap_first: bool = False) -> str:
+    """Data change, snapshot copy, revision record, head swap; each op guarded."""
+    g = guard(expected)
+    swap = (
+        (
+            f"DELETE {{ GRAPH <{META}> {{ <{META}> <{LZH}head> <{expected}> }} }} "
+            if expected is not None
+            else ""
+        )
+        + f"INSERT {{ GRAPH <{META}> {{ <{META}> <{LZH}head> <{new}> }} }} WHERE {{ {g} }}"
+    )
+    work = [
+        (
+            f'DELETE {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} }} '
+            f'INSERT {{ GRAPH <{G1}> {{ <{A}> <{P}> "true" }} }} WHERE {{ {g} }}'
+        ),
+        f"INSERT {{ GRAPH <{SNAP}> {{ ?s ?p ?o }} }} WHERE {{ {g} GRAPH <{G1}> {{ ?s ?p ?o }} }}",
+        (
+            f"INSERT {{ GRAPH <{META}> {{ <{new}> a <{LZH}Revision> ; <{LZH}seq> 1 ; "
+            f'<{LZH}delta> [ <{LZH}profile> "SSH" ; <{LZH}snapshot> <{SNAP}> ] }} }} '
+            f"WHERE {{ {g} }}"
+        ),
+    ]
+    return " ;\n".join([swap, *work] if swap_first else [*work, swap])
+
+
+def head(backend) -> str | None:
+    rows = backend.execute(
+        f"SELECT ?h WHERE {{ GRAPH <{META}> {{ <{META}> <{LZH}head> ?h }} }}"
+    )["results"]["bindings"]
+    assert len(rows) <= 1
+    return rows[0]["h"]["value"] if rows else None
+
+
+def at_head(backend, revision: str) -> None:
+    backend.update(
+        f'INSERT DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} '
+        f"GRAPH <{META}> {{ <{META}> <{LZH}head> <{revision}> }} }}"
+    )
+
+
+def test_a_request_guarded_by_the_current_head_applies_every_operation(
+    transactional_backend,
+):
+    at_head(transactional_backend, R0)
+
+    transactional_backend.update(guarded_request(R0, R1))
+
+    assert head(transactional_backend) == R1
+    assert quads(transactional_backend) == {
+        (A, P, Literal("true"), G1),
+        (A, P, Literal("true"), SNAP),
+        (META, f"{LZH}head", URIRef(R1), META),
+        (
+            R1,
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+            URIRef(f"{LZH}Revision"),
+            META,
+        ),
+        (R1, f"{LZH}seq", Literal(1), META),
+        (R1, f"{LZH}delta", "_", META),
+        ("_", f"{LZH}profile", Literal("SSH"), META),
+        ("_", f"{LZH}snapshot", URIRef(SNAP), META),
+    }
+
+
+def test_a_request_guarded_by_a_stale_head_changes_nothing(transactional_backend):
+    at_head(transactional_backend, R1)
+    before = quads(transactional_backend)
+
+    transactional_backend.update(guarded_request(R0, "urn:uuid:r2"))
+
+    assert quads(transactional_backend) == before
+    assert head(transactional_backend) == R1
+
+
+def test_the_same_guarded_request_sent_twice_applies_once(transactional_backend):
+    at_head(transactional_backend, R0)
+    request = guarded_request(R0, R1)
+
+    transactional_backend.update(request)
+    after_first = quads(transactional_backend)
+    transactional_backend.update(request)
+
+    assert quads(transactional_backend) == after_first
+
+
+def test_the_pre_genesis_guard_applies_on_a_store_without_a_head(
+    transactional_backend,
+):
+    transactional_backend.update(
+        f'INSERT DATA {{ GRAPH <{G1}> {{ <{A}> <{P}> "false" }} }}'
+    )
+
+    transactional_backend.update(guarded_request(None, R0))
+
+    assert head(transactional_backend) == R0
+    assert (A, P, Literal("true"), G1) in quads(transactional_backend)
+
+
+def test_the_pre_genesis_guard_does_nothing_once_a_head_exists(transactional_backend):
+    at_head(transactional_backend, R0)
+    before = quads(transactional_backend)
+
+    transactional_backend.update(guarded_request(None, R1))
+
+    assert quads(transactional_backend) == before
+
+
+def test_a_head_swap_placed_first_disables_every_later_operation(
+    transactional_backend,
+):
+    """Negative control: why the swap must be the last operation."""
+    at_head(transactional_backend, R0)
+
+    transactional_backend.update(guarded_request(R0, R1, swap_first=True))
+
+    assert head(transactional_backend) == R1
+    assert (A, P, Literal("false"), G1) in quads(transactional_backend)
+    assert not any(g == SNAP for *_, g in quads(transactional_backend))
