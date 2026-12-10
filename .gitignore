@@ -8,6 +8,8 @@ __pycache__/
 
 # Tools
 graphify-out
+.scratch
+.vscode
 
 # Distribution / packaging
 .Python
