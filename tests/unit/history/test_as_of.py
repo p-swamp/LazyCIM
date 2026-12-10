@@ -12,7 +12,7 @@ from lazycim.history import (
 )
 
 from ...fixtures.cgmes_mini import CIM
-from ...fixtures.history import LAYOUT, at, dump, flip_breaker, history_repo
+from ...fixtures.history import LAYOUT, at, by_value, dump, flip_breaker, history_repo
 from ...fixtures.named_graphs import model_graph
 
 pytest.importorskip("pyoxigraph", reason="as_of needs the oxigraph extra")
@@ -96,21 +96,6 @@ def test_without_pyoxigraph_as_of_names_the_extra(repo, monkeypatch):
 
     with pytest.raises(ImportError, match=r"lazycim\[oxigraph\]"):
         repo.history.as_of(at(1))
-
-
-def by_value(graphs: dict) -> dict:
-    """Each triple with a typed literal read as its value: Oxigraph, which holds
-    the view, writes ``"0.050"^^xsd:double`` as ``"0.05"``."""
-
-    def term(o):
-        if isinstance(o, Literal) and o.datatype is not None:
-            return ("typed", o.datatype, o.toPython())
-        return o
-
-    return {
-        g: frozenset((s, p, term(o)) for s, p, o in triples)
-        for g, triples in graphs.items()
-    }
 
 
 def test_odd_literals_survive_as_of(backend, repo):
