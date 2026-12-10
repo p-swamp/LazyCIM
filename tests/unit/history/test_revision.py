@@ -1,3 +1,6 @@
+import json
+from datetime import UTC, datetime
+
 from rdflib import Literal, URIRef
 from rdflib.namespace import XSD
 
@@ -6,6 +9,7 @@ from lazycim.constants import RDF_TYPE
 from lazycim.history import (
     ChangeSet,
     ObjectChange,
+    Revision,
     fallback_identity,
     object_changes,
     quad,
@@ -125,3 +129,75 @@ def test_a_typed_literal_is_decoded_by_its_datatype():
     describe, _ = describe_from(IDS)
 
     assert object_changes(cs, describe)[0].value == 0.05
+
+
+WHEN = datetime(2026, 12, 8, 10, 42, 7, tzinfo=UTC)
+AT = datetime(2026, 12, 8, 10, 42, 7, 120000, tzinfo=UTC)
+
+
+def revision(changeset) -> Revision:
+    describe, _ = describe_from(IDS)
+    return Revision(
+        id="urn:uuid:r42",
+        seq=-1,
+        previous=None,
+        valid_time=WHEN,
+        committed_at=AT,
+        source="commit",
+        changes=object_changes(changeset, describe, range_of=lambda p: BOOLEAN),
+        changeset=changeset,
+    )
+
+
+def test_to_json_is_the_kafka_payload():
+    cs = ChangeSet.from_quads(
+        [quad(BRK, OPEN, Literal("true"), SSH)],
+        [quad(BRK, OPEN, Literal("false"), SSH)],
+        LAYOUT,
+    )
+
+    assert revision(cs).to_json() == {
+        "rev": "urn:uuid:r42",
+        "seq": -1,
+        "prev": None,
+        "valid_time": "2026-12-08T10:42:07Z",
+        "committed_at": "2026-12-08T10:42:07.120000Z",
+        "source": "commit",
+        "changes": [
+            {
+                "kind": "modify",
+                "mrid": "brk",
+                "class": "Breaker",
+                "profile": "SSH",
+                "attribute": "Switch.open",
+                "value": True,
+                "old": False,
+            }
+        ],
+    }
+
+
+def test_from_json_inverts_to_json_exactly():
+    awkward = [
+        quad(BRK, NAME, Literal('say "hi"\\ \nbye\r\tend'), EQ),
+        quad(BRK, NAME, Literal("hei", lang="nb"), EQ),
+        quad(BRK, OPEN, Literal("0.050", datatype=XSD.double, normalize=False), SSH),
+        quad(NEW, REF, URIRef(BRK), EQ),
+    ]
+    original = revision(
+        ChangeSet.from_quads(awkward, [quad(BRK, OPEN, Literal("1"), SSH)], LAYOUT)
+    )
+
+    data = original.to_json(triples=True)
+
+    assert Revision.from_json(data) == original
+    assert Revision.from_json(json.loads(json.dumps(data))) == original
+    assert data["triples"]["SSH"]["added"] == [
+        [BRK, OPEN, '"0.050"^^<http://www.w3.org/2001/XMLSchema#double>', SSH]
+    ]
+
+
+def test_without_triples_the_change_set_is_not_carried():
+    cs = ChangeSet.from_quads([quad(BRK, OPEN, Literal("true"), SSH)], [], LAYOUT)
+
+    assert Revision.from_json(revision(cs).to_json()).changeset == ChangeSet({})
