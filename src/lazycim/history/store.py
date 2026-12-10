@@ -11,12 +11,11 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 from rdflib import Literal, URIRef
 
 from lazycim._rdf import to_sparql
-from lazycim.backends._sparql import _UPDATE_CHUNK
 from lazycim.constants import RDF_TYPE
 from lazycim.graphs import GraphLayout
 from lazycim.history.changeset import UNOWNED_PROFILE, ChangeSet, Quad
@@ -44,6 +43,10 @@ from lazycim.history.vocab import (
 
 #: Runs a SELECT on the store, past the layout's dataset clause.
 QueryFn = Callable[..., list[dict[str, Any]]]
+
+#: The most statements one operation writes, as the SPARQL backends chunk
+#: theirs (``lazycim.backends._sparql``, which needs ``requests`` to import).
+_UPDATE_CHUNK: Final = 1000
 
 _XSD_DATETIME = "http://www.w3.org/2001/XMLSchema#dateTime"
 
