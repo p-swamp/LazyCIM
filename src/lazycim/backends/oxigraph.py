@@ -22,6 +22,7 @@ from lazycim._rdf import DEFAULT_PUBLIC_ID
 from lazycim.config import EnvSetting, env_str
 from lazycim.constants import DCAT_KEYWORD, DCTERMS_CONFORMS_TO, MD_PROFILE
 from lazycim.graphs import MODEL_PREFIX, SCHEMA_PREFIX
+from lazycim.sparql import has_dataset_clause
 
 from ..backend import SparqlJsonResult
 from ._loading import NamedGraphLoader
@@ -82,8 +83,13 @@ class OxigraphBackend(SparqlUpdateBackend, NamedGraphLoader):
     # ------------------------------------------------------------------
 
     def execute(self, query: str) -> SparqlJsonResult:
-        """Run a SPARQL query and return its answer as SPARQL-JSON."""
-        result = self.store.query(query, use_default_graph_as_union=self.union)
+        """Run a SPARQL query and return its answer as SPARQL-JSON.
+
+        In union mode a query that names its graphs with ``FROM`` reads only
+        those: pyoxigraph's union flag would otherwise override the clause.
+        """
+        union = self.union and not has_dataset_clause(query)
+        result = self.store.query(query, use_default_graph_as_union=union)
         return json.loads(result.serialize(format=ox.QueryResultsFormat.JSON))
 
     def _update(self, sparql: str) -> None:
