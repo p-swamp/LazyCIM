@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from loguru import logger
 from rdflib import Dataset, Literal, URIRef
 
 from lazycim import CIMRepository, GraphLayout, L
@@ -317,3 +318,70 @@ def test_a_failing_writer_keeps_every_pending_edit():
         repo.commit()
 
     assert repo.status().has_changes
+
+
+def test_hooks_get_the_revision_after_the_store_holds_it():
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+    seen = []
+
+    def hook(revision):
+        seen.append((revision, len(backend.updates)))
+
+    repo = make(backend, on_commit=[hook])
+    repo.query(L.Breakers).first().open = True
+
+    revision = repo.commit()
+
+    assert seen == [(revision, 1)]
+
+
+def test_a_failing_hook_is_logged_and_the_next_one_still_runs():
+    calls, errors = [], []
+    sink = logger.add(errors.append, level="ERROR")
+
+    def broken(revision):
+        raise RuntimeError("kafka down")
+
+    try:
+        repo = make(
+            DatasetSparqlBackend(cgmes_dataset(union=False)),
+            on_commit=[broken, calls.append],
+        )
+        repo.query(L.Breakers).first().open = True
+        revision = repo.commit()
+    finally:
+        logger.remove(sink)
+
+    assert calls == [revision]
+    assert any("kafka down" in str(message) for message in errors)
+
+
+def test_hooks_make_the_revision_exact_at_one_presence_query():
+    repo = make(
+        DatasetSparqlBackend(cgmes_dataset(union=False)), on_commit=[lambda r: None]
+    )
+    repo.query(L.Breakers).first().open = True
+
+    repo.commit()
+
+    assert repo.stats.by_kind["history"] == 1
+
+
+@pytest.mark.parametrize("fails", [True, False], ids=["write-fails", "nothing-pending"])
+def test_hooks_do_not_run_without_a_revision(fails, monkeypatch):
+    backend = DatasetSparqlBackend(cgmes_dataset(union=False))
+    calls = []
+    repo = make(backend, on_commit=[calls.append])
+    if fails:
+        repo.query(L.Breakers).first().open = True
+
+        def down(sparql):
+            raise OSError("down")
+
+        monkeypatch.setattr(backend, "_update", down)
+        with pytest.raises(OSError):
+            repo.commit()
+    else:
+        assert repo.commit() is None
+
+    assert calls == []
