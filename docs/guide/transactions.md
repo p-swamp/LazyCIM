@@ -86,6 +86,45 @@ assert repo.query(L.VoltageLevels).count() == 22
 On a remote store this is the difference between a second and a minute — see
 [Performance](performance.md).
 
+## What a commit returns
+
+`commit()` returns a `Revision`, or `None` when nothing changed. It lists what
+the commit did, per object, and the exact triples it added and removed per
+profile:
+
+```python
+from lazycim import L
+from lazycim.demo import load_toy
+
+published = []
+repo = load_toy(on_commit=[published.append])
+
+line = repo.query(L.ACLineSegments).first()
+line.name = "RENAMED"
+revision = repo.commit()
+
+assert published == [revision]
+assert revision.changes[0].attribute == "IdentifiedObject.name"
+print(revision.to_json()["changes"])
+```
+
+`on_commit` hooks run after the store holds the change, in order. A hook that
+raises is logged, not raised: the commit has already happened. With a hook,
+the change list is exact, at the cost of one query per commit. Without one,
+the revision is built from the edits alone and costs nothing. Pass
+`valid_time=` (timezone-aware) to say when the change is valid; it defaults to
+now, in UTC. `repo.pending_changeset()` shows the exact change before you
+commit:
+
+```python
+line.name = "RENAMED AGAIN"
+
+pending = repo.pending_changeset()
+
+assert not pending.is_empty()
+assert repo.status().has_changes  # nothing was written
+```
+
 ## Discarding
 
 ```python
