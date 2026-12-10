@@ -2919,13 +2919,19 @@ class CIMRepository:
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
 
         # With named graphs, each value says which graph holds it: that is the
-        # graph an edit replaces it in. The query reads every named graph and
-        # the values of other graphs are dropped here: a dataset clause would
-        # do the same, but makes Oxigraph two to three times slower.
+        # graph an edit replaces it in. The store may hold other graphs, such
+        # as the history's snapshots, each repeating the subject's values:
+        # VALUES keeps the query to the data graphs, without a dataset clause,
+        # which makes Oxigraph two to three times slower. Values of other
+        # graphs are still dropped here.
         layout = self.graphs
         in_graphs = layout is not None
         data_graphs = frozenset(layout.data_graphs) if layout else frozenset()
-        triple = "GRAPH ?g { ?s ?p ?o . }" if in_graphs else "?s ?p ?o ."
+        triple = (
+            f"{values_block('?g', layout.data_graphs)} GRAPH ?g {{ ?s ?p ?o . }}"
+            if layout is not None
+            else "?s ?p ?o ."
+        )
 
         for start in range(0, len(uris), self.batch_size):
             chunk = uris[start : start + self.batch_size]
