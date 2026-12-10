@@ -213,6 +213,41 @@ A server started without `--location` forgets everything when it stops.
 | Export | yes, one file per profile graph unless this client loaded the files |
 | Persistence | the server's |
 
+## Fuseki { #fuseki }
+
+```bash
+pip install 'LazyCIM[fuseki]'
+```
+
+```py
+from lazycim import CIMRepository, FusekiBackend
+
+backend = FusekiBackend("http://localhost:3030/cim")
+```
+
+`FusekiBackend` talks to one Apache Jena Fuseki dataset: queries go to
+`{url}/query` and updates to `{url}/update`. A commit is one SPARQL update,
+which Fuseki runs as one transaction on a TDB2 dataset. Keep each profile in a
+named graph and use a [graph layout](named-graphs.md).
+
+!!! warning "`unionDefaultGraph`"
+    A TDB2 dataset configured with `tdb2:unionDefaultGraph true` answers a
+    query without `FROM`/`GRAPH` with the union of its named graphs, and the
+    graph it *stores* as default is no longer part of what such a query reads.
+    So on such a dataset, a repository with `graphs=None` writes to a graph its
+    own reads never see: always pass a layout (or `graphs="discover"`). Other
+    tools that query without `FROM` also see every named graph, including
+    LazyCIM's history graphs (`urn:lazycim:history:…`) once history is on.
+    Readers should use LazyCIM or name their graphs with `FROM`.
+
+| | |
+| --- | --- |
+| Extra needed | `fuseki` (`requests`) |
+| Reads | yes |
+| Writes | yes; a commit is one request |
+| Named graphs | yes, with a [graph layout](named-graphs.md) |
+| Persistence | the server's |
+
 ## kgraphpy { #kgraphpy }
 
 `KGraphPyBackend` also loads CIM/XML files, through
@@ -286,6 +321,7 @@ backend = InMemoryGraphBackend.from_env("nordic44", files=["other.xml"])
 | --- | --- |
 | `InMemoryGraphBackend` | `{NAME}_FILES`, `{NAME}_FORMAT`, `{NAME}_PUBLIC_ID` |
 | `GraphDBBackend` | `{NAME}_GRAPHDB_URL` |
+| `FusekiBackend` | `{NAME}_FUSEKI_URL` |
 | `OxigraphServerBackend` | `{NAME}_OXIGRAPH_URL` |
 | `OxigraphBackend` | `{NAME}_OXIGRAPH_PATH` (optional; in memory when unset) |
 | `KGraphPyBackend` | `{NAME}_CIM_FILES`, `{NAME}_ONTOLOGY_FILES` (optional) |

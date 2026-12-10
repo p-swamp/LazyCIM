@@ -34,6 +34,9 @@ kgraphpy = ["kgraphpy"]
 
 graphdb = ["requests>=2.31.0"]
 
+# An Apache Jena Fuseki dataset over HTTP.
+fuseki = ["requests>=2.31.0"]
+
 # An embedded Oxigraph store (pyoxigraph) and a client for an Oxigraph server.
 oxigraph = ["pyoxigraph>=0.4", "requests>=2.31.0"]
 
