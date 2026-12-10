@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from rdflib import Dataset, Graph, URIRef
 
@@ -22,6 +23,9 @@ from lazycim.backends.graphdb import GraphDBBackend
 from lazycim.export import vocabulary_source
 
 from .cgmes_mini import EQ_FILE, SSH_FILE, TP_FILE, VOCABULARY_FILES
+
+if TYPE_CHECKING:
+    from lazycim.backends.oxigraph import OxigraphBackend
 
 MODEL_FILES = {"EQ": EQ_FILE, "SSH": SSH_FILE, "TP": TP_FILE}
 
@@ -97,3 +101,17 @@ class DatasetSparqlBackend(GraphDBBackend):
         # update is all about the default graph, so it runs there directly.
         target = self._writer if "GRAPH" in sparql else self._writer.default_graph
         target.update(sparql)
+
+
+def oxigraph_copy(dataset: Dataset) -> OxigraphBackend:
+    """An in-memory Oxigraph store holding every quad of ``dataset``, without union."""
+    import pyoxigraph as ox
+
+    from lazycim.backends.oxigraph import OxigraphBackend
+
+    backend = OxigraphBackend(union=False)
+    backend.store.load(
+        exact_view(dataset).serialize(format="nquads").encode(),
+        format=ox.RdfFormat.N_QUADS,
+    )
+    return backend
