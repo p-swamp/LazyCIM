@@ -14,7 +14,7 @@ from typing import Final
 
 from rdflib import URIRef
 
-from lazycim._rdf import to_term
+from lazycim._rdf import to_sparql, to_term
 from lazycim.graphs import GraphLayout, UnownedPredicateError
 from lazycim.sparql import values_block
 
@@ -340,6 +340,89 @@ def expand_wildcards(
     return out
 
 
+def _presence_query(numbered: list[tuple[int, Quad]]) -> str:
+    """Which of these quads the store holds, answered by their row numbers.
+
+    Rows are matched by number, never by the terms the store returns, because
+    a store may spell a literal differently from how it was written (Oxigraph
+    reads ``"0.050"^^xsd:double`` back as ``"0.05"``).
+    """
+    if numbered[0][1][3] == DEFAULT_GRAPH:
+        rows = " ".join(
+            f"({i} <{s}> <{p}> {to_sparql(o)})" for i, (s, p, o, _g) in numbered
+        )
+        return f"SELECT ?i WHERE {{ VALUES (?i ?s ?p ?o) {{ {rows} }} ?s ?p ?o }}"
+    rows = " ".join(
+        f"({i} <{s}> <{p}> {to_sparql(o)} <{g}>)" for i, (s, p, o, g) in numbered
+    )
+    return (
+        f"SELECT ?i WHERE {{ VALUES (?i ?s ?p ?o ?g) {{ {rows} }} "
+        "GRAPH ?g { ?s ?p ?o } }"
+    )
+
+
+def _present_before(quads: list[Quad], query: QueryFn) -> dict[Quad, bool]:
+    """Whether the store holds each quad, asked a thousand quads at a time."""
+    numbered = list(enumerate(quads))
+    default = [(i, q) for i, q in numbered if q[3] == DEFAULT_GRAPH]
+    named = [(i, q) for i, q in numbered if q[3] != DEFAULT_GRAPH]
+    present = dict.fromkeys(quads, False)
+    for group in (named, default):
+        for chunk in _chunks(group):
+            for row in query(_presence_query(chunk)):
+                present[quads[int(str(row["i"]))]] = True
+    return present
+
+
+def _simulate(
+    operations: list[tuple[str, Quad]], before: Mapping[Quad, bool]
+) -> tuple[set[Quad], set[Quad]]:
+    """Run the operations in order over ``before``: the quads added and removed.
+
+    Returns
+    -------
+    tuple[set[Quad], set[Quad]]
+        The quads absent before and present after, and the reverse.
+    """
+    state = dict(before)
+    for kind, q in operations:
+        state[q] = kind == "add"
+    added = {q for q, now in state.items() if now and not before.get(q, False)}
+    removed = {q for q, now in state.items() if not now and before.get(q, False)}
+    return added, removed
+
+
+def net_changeset(
+    operations: list[tuple[str, Quad]],
+    query: QueryFn,
+    layout: GraphLayout | None,
+) -> ChangeSet:
+    """The exact change the operations make to the store.
+
+    The store is asked which of the operations' distinct quads it holds; the
+    operations are then run in order over that state. A removal of a value
+    the store never held, such as a guessed spelling of an old value, and an
+    addition of a value it already holds both vanish.
+
+    Parameters
+    ----------
+    operations : list[tuple[str, Quad]]
+        Concrete operations, as :func:`expand_wildcards` returns them.
+    query : QueryFn
+        Runs the presence query.
+    layout : GraphLayout | None
+        Maps each graph to its profile.
+
+    Returns
+    -------
+    ChangeSet
+    """
+    distinct = list(dict.fromkeys(q for _kind, q in operations))
+    before = _present_before(distinct, query) if distinct else {}
+    added, removed = _simulate(operations, before)
+    return ChangeSet.from_quads(added, removed, layout)
+
+
 __all__ = [
     "DEFAULT_GRAPH",
     "DEFAULT_PROFILE",
@@ -349,6 +432,7 @@ __all__ = [
     "Quad",
     "QueryFn",
     "expand_wildcards",
+    "net_changeset",
     "profile_of",
     "quad",
 ]

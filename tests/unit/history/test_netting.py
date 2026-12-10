@@ -1,10 +1,23 @@
 import pytest
 from rdflib import Literal, URIRef
+from rdflib.namespace import XSD
 
+from lazycim import GraphLayout
 from lazycim._rdf import Term
-from lazycim.history import DEFAULT_GRAPH, expand_wildcards, quad
+from lazycim.history import (
+    DEFAULT_GRAPH,
+    ChangeSet,
+    expand_wildcards,
+    net_changeset,
+    quad,
+)
 
-from ...fixtures.named_graphs import DatasetSparqlBackend, cgmes_dataset, model_graph
+from ...fixtures.named_graphs import (
+    DatasetSparqlBackend,
+    cgmes_dataset,
+    model_graph,
+    oxigraph_copy,
+)
 
 CIM = "http://iec.ch/TC57/CIM100#"
 EQ, SSH = model_graph("EQ"), model_graph("SSH")
@@ -109,3 +122,81 @@ def test_the_query_runs_on_a_real_store(union):
 
     assert {q[3] for _k, q in out} == {EQ, SSH}
     assert all(q[0] == breaker for _k, q in out)
+
+
+OPEN = f"{CIM}Switch.open"
+OLD, NEW = quad(A, OPEN, Literal("false"), SSH), quad(A, OPEN, Literal("true"), SSH)
+GUESS = quad(A, OPEN, Literal(False), SSH)
+LAYOUT = GraphLayout(model={"EQ": EQ, "SSH": SSH})
+
+
+def presence(*present_indexes):
+    return fake_query([{"i": Literal(i)} for i in present_indexes])
+
+
+def test_a_present_removal_and_an_absent_addition_net_to_a_modification():
+    query, sent = presence(0)
+
+    cs = net_changeset([("remove", OLD), ("add", NEW)], query, LAYOUT)
+
+    assert cs == ChangeSet.from_quads([NEW], [OLD], LAYOUT)
+    assert "VALUES (?i ?s ?p ?o ?g)" in sent[0]
+
+
+def test_removals_of_values_that_never_existed_vanish():
+    query, _ = presence(0)
+
+    cs = net_changeset(
+        [("remove", OLD), ("remove", GUESS), ("add", NEW)], query, LAYOUT
+    )
+
+    assert cs.deltas["SSH"].removed == frozenset({OLD})
+
+
+@pytest.mark.parametrize(
+    ("operations", "present"),
+    [
+        ([("add", NEW), ("remove", NEW)], ()),
+        ([("remove", OLD), ("add", OLD)], (0,)),
+        ([("add", OLD)], (0,)),
+    ],
+    ids=["add-then-remove", "remove-then-add", "add-present"],
+)
+def test_a_round_trip_or_a_no_op_nets_to_nothing(operations, present):
+    query, _ = presence(*present)
+
+    assert net_changeset(operations, query, LAYOUT).is_empty()
+
+
+def test_each_distinct_quad_is_asked_once_in_chunks_of_a_thousand():
+    query, sent = presence()
+    quads = [quad(f"urn:uuid:{i}", OPEN, Literal("x"), SSH) for i in range(1001)]
+
+    net_changeset([("add", q) for q in quads] + [("add", quads[0])], query, LAYOUT)
+
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("store", ["rdflib", "oxigraph"])
+def test_a_non_canonical_removal_is_present_on_every_store(store):
+    if store == "oxigraph":
+        pytest.importorskip("pyoxigraph", reason="needs the 'oxigraph' extra")
+    dataset = cgmes_dataset(union=False)
+    backend = (
+        DatasetSparqlBackend(dataset) if store == "rdflib" else oxigraph_copy(dataset)
+    )
+    stored = Literal("0.050", datatype=XSD.double, normalize=False)
+    backend.update(
+        f"INSERT DATA {{ GRAPH <{SSH}> {{ <{A}> <{OPEN}> {stored.n3()} }} }}"
+    )
+
+    def query(sparql):
+        return [
+            {k: Term.from_binding(v).to_rdflib() for k, v in row.items()}
+            for row in backend.execute(sparql)["results"]["bindings"]
+        ]
+
+    removed = quad(A, OPEN, stored, SSH)
+    cs = net_changeset([("remove", removed)], query, LAYOUT)
+
+    assert cs.deltas["SSH"].removed == frozenset({removed})
