@@ -15,10 +15,14 @@ class HistoryError(RuntimeError):
 
 
 class HistoryNotEnabledError(HistoryError):
-    """``repo.history`` was used on a repository made without ``history=``."""
+    """History was needed on a repository made without ``history=``.
 
-    def __init__(self) -> None:
-        super().__init__("History is not enabled; pass history=True to CIMRepository")
+    For ``repo.history``, or for a commit to a store that keeps a history,
+    which the commit would not record.
+    """
+
+    def __init__(self, reason: str = "History is not enabled") -> None:
+        super().__init__(f"{reason}; pass history=True to CIMRepository")
 
 
 class HistoryLayoutError(HistoryError):

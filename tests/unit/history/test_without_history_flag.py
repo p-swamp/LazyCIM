@@ -7,11 +7,12 @@ from lazycim import CIMRepository, L
 from lazycim.history import (
     HistoryConfig,
     HistoryLayoutError,
+    HistoryNotEnabledError,
     vocab,
 )
 
 from ...fixtures.cgmes_mini import CIM
-from ...fixtures.history import LAYOUT, at, flip_breaker, history_repo
+from ...fixtures.history import LAYOUT, at, dump, flip_breaker, history_repo
 from ...fixtures.named_graphs import DatasetSparqlBackend
 
 META = HistoryConfig().meta_graph()
@@ -57,3 +58,39 @@ def test_a_history_store_whose_graphs_follow_no_convention_is_refused():
         r"named cgmes:model:<keyword>; pass graphs= to CIMRepository$",
     ):
         plain(backend).graphs
+
+
+@pytest.mark.parametrize(
+    "graphs", [LAYOUT, "discover", None], ids=["layout", "discover", "none"]
+)
+def test_a_commit_without_history_on_a_store_that_keeps_one_is_refused(backend, graphs):
+    with_history(backend)
+    repo = plain(backend, graphs=graphs)
+    before = dump(backend, [*LAYOUT.data_graphs, META])
+    flip_breaker(repo)
+
+    with pytest.raises(
+        HistoryNotEnabledError,
+        match=r"^This store keeps a LazyCIM history, which a commit without "
+        r"history= would not record; pass history=True to CIMRepository$",
+    ):
+        repo.commit(valid_time=at(2))
+
+    assert dump(backend, [*LAYOUT.data_graphs, META]) == before
+    assert repo.status().has_changes is True
+
+
+def test_a_commit_with_nothing_pending_is_not_refused(backend):
+    with_history(backend)
+
+    assert plain(backend, graphs=LAYOUT).commit() is None
+
+
+def test_a_store_without_history_is_asked_once_whether_it_keeps_one(backend):
+    repo = plain(backend, graphs=LAYOUT)
+    flip_breaker(repo)
+    repo.commit()
+    flip_breaker(repo)
+    repo.commit()
+
+    assert repo.stats.by_kind["history"] == 1

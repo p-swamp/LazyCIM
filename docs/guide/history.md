@@ -167,6 +167,11 @@ A repository made without `history=` still reads the latest version:
   history's copies. A store whose graphs are not named
   `cgmes:model:<keyword>` raises `HistoryLayoutError`; pass `graphs=`.
 
+It cannot write to it, because the history would not record the commit:
+`commit()` raises `HistoryNotEnabledError` before anything is sent, and the
+edits stay pending. Open the store with `history=True`, or with the
+`HistoryConfig` the history was written with.
+
 The question is asked once per repository, of the default namespace
 `urn:lazycim:history:` only. A history kept under another namespace, or
 started after the repository asked, is not seen.
@@ -196,7 +201,7 @@ All are importable from `lazycim.history` and derive from `HistoryError`.
 
 | Error | When |
 | --- | --- |
-| `HistoryNotEnabledError` | `repo.history` on a repository made without `history=` |
+| `HistoryNotEnabledError` | `repo.history`, or a commit to a store that keeps a history, on a repository made without `history=` |
 | `HistoryLayoutError` | `history=` without a graph layout, or on a backend without `apply()` and `update()`; no `graphs=` on a store that keeps a history in graphs not named by the convention |
 | `BackdatedChangeError` | A valid time before the head's; nothing is sent |
 | `HistoryConflictError` | Another writer moved the head first; nothing is written |

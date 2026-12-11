@@ -113,6 +113,10 @@ _UNDISCOVERABLE = (
     "This store keeps a LazyCIM history, but none of its graphs is named "
     "cgmes:model:<keyword>; pass graphs= to CIMRepository"
 )
+_UNRECORDED = (
+    "This store keeps a LazyCIM history, which a commit without history= "
+    "would not record"
+)
 
 
 class CIMRepository:
@@ -1594,6 +1598,10 @@ class CIMRepository:
             For a naive `valid_time`, before anything is sent.
         ReadOnlyRepositoryError
             On a read-only repository.
+        HistoryNotEnabledError
+            Made without ``history=``, when the store keeps a LazyCIM history
+            that the commit would not record; nothing is sent and the edits
+            stay pending. Whether it keeps one is asked once per repository.
         """
         self._check_writable("commit")
         committed_at = datetime.now(UTC)
@@ -1602,6 +1610,8 @@ class CIMRepository:
         valid_time = committed_at if valid_time is None else valid_time.astimezone(UTC)
 
         operations = self._pending_operations()
+        if operations and self._history_config is None and self._store_keeps_history():
+            raise HistoryNotEnabledError(_UNRECORDED)
         layout = self.graphs
         if layout is None and operations:
             self._warn_if_named_graphs()
