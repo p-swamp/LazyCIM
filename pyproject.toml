@@ -58,7 +58,7 @@ notebooks = [
 ]
 
 # Pinned so CI and local runs cannot disagree about what a lint error is.
-lint = ["ruff==0.16.9"]
+lint = ["ruff==0.17.6"]
 
 # Grid drawing (lazycim.viz). Pure Python, no Graphviz or other system binary.
 viz = [
@@ -98,12 +98,12 @@ tests = [
 # pytest 9.2 removed Node._nodeid, which mutmut 3.8.0's stats plugin reads, so
 # every run ended with "failed to collect stats". Drop the pin when mutmut does
 # not need it.
-mutation = ["mutmut==3.8.0", "pytest<9.2"]
+mutation = ["mutmut==3.8.1", "pytest<9.3"]
 
 # Pinned like ruff, so CI and local runs report the same errors. The stubs are
 # for the libraries that do not ship their own types.
 typecheck = [
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "pandas-stubs",
     "types-requests",
     "types-networkx",
@@ -143,7 +143,7 @@ Documentation = "https://p-swamp.github.io/LazyCIM/"
 # it is written is listed in docs/project/deploying-docs.md.
 
 [build-system]
-requires = ["uv_build>=0.12.5,<0.13.0"]
+requires = ["uv_build>=0.12.5,<0.14.0"]
 build-backend = "uv_build"
 
 
