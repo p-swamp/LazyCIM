@@ -5,7 +5,15 @@ from lazycim import GraphLayout
 from lazycim.history import HistoryConfig, HistoryError, vocab
 from lazycim.history.store import profile_graphs, xsd_datetime
 
-from ...fixtures.history import LAYOUT, at, dump, flip_breaker, history_repo, select
+from ...fixtures.history import (
+    LAYOUT,
+    at,
+    by_value,
+    dump,
+    flip_breaker,
+    history_repo,
+    select,
+)
 
 UNOWNED = "cgmes:unowned"
 META = HistoryConfig().meta_graph()
@@ -80,3 +88,20 @@ def test_a_profile_without_any_snapshot_has_no_anchor(repo):
 def test_a_naive_time_has_no_xsd_datetime():
     with pytest.raises(ValueError, match=r"^moment must be timezone-aware$"):
         xsd_datetime(at(1).replace(tzinfo=None))
+
+
+def test_two_keywords_on_one_graph_are_one_profile(backend):
+    pytest.importorskip("pyoxigraph", reason="as_of needs the oxigraph extra")
+    ssh = LAYOUT.model["SSH"]
+    shared = GraphLayout(model={**LAYOUT.model, "ZZ": ssh}, schema=LAYOUT.schema)
+    repo = history_repo(backend, graphs=shared)
+    flip_breaker(repo)
+    repo.commit(valid_time=at(1))
+
+    view = repo.history.as_of(at(1))
+
+    assert profile_graphs(shared) == LAYOUT.model
+    assert by_value(dump(view.db, [ssh])) == by_value(dump(backend, [ssh]))
+    assert view.graphs.model == shared.model
+    alias = repo.history.as_of(at(1), profiles=["ZZ"])
+    assert alias.graphs.model == {"SSH": ssh, "ZZ": ssh}
