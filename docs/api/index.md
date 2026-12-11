@@ -36,6 +36,7 @@ for name in (
 | `DynamicModelFactory` | Builds those classes | [Models](models.md) |
 | `InMemoryGraphBackend` | File and in-memory store | [Backends](backends.md) |
 | `GraphDBBackend` | Remote SPARQL endpoint | [Backends](backends.md) |
+| `FusekiBackend` | Apache Jena Fuseki dataset over HTTP | [Backends](backends.md#fuseki) |
 | `OxigraphBackend` | Embedded Oxigraph store (pyoxigraph) | [Backends](backends.md#oxigraph-embedded) |
 | `OxigraphServerBackend` | Oxigraph server over HTTP | [Backends](backends.md#oxigraph-server) |
 | `KGraphPyBackend` | kgraphpy file loader | [Backends](backends.md) |

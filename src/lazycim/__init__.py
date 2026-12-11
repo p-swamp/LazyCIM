@@ -34,6 +34,7 @@ from lazycim.repository import CIMRepository
 from .backend import GraphBackendModel, SparqlJsonResult
 
 if TYPE_CHECKING:
+    from .backends.fuseki import FusekiBackend
     from .backends.graphdb import GraphDBBackend
     from .backends.kgraphpy import KGraphPyBackend
     from .backends.memory import InMemoryGraphBackend
@@ -47,6 +48,7 @@ L = LazyGraphClasses()
 # the public name to its module and the extra that provides its dependencies;
 # `None` marks a backend that needs no extra and so is always available.
 _LAZY_BACKENDS: dict[str, tuple[str, str | None]] = {
+    "FusekiBackend": ("lazycim.backends.fuseki", "fuseki"),
     "GraphDBBackend": ("lazycim.backends.graphdb", "graphdb"),
     "InMemoryGraphBackend": ("lazycim.backends.memory", None),
     "KGraphPyBackend": ("lazycim.backends.kgraphpy", "kgraphpy"),
@@ -120,6 +122,7 @@ __all__ = [
     "DynamicCIMObject",
     "DynamicModelFactory",
     "F",
+    "FusekiBackend",
     "GraphBackendModel",
     "GraphDBBackend",
     "GraphLayout",

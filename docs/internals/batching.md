@@ -103,7 +103,8 @@ assert work.queries < 40
 
 Operations are collected in order and coalesced into contiguous runs, so a
 mixed commit is about four backend calls. A backend with `apply`
-(`GraphDBBackend`, `OxigraphServerBackend`, the embedded `OxigraphBackend`)
+(`GraphDBBackend`, `FusekiBackend`, `OxigraphServerBackend`, the embedded
+`OxigraphBackend`)
 takes every run at once and sends the whole commit as one SPARQL update: one
 request, whatever the size. The one request per chunk is the fallback, in
 `add_triples` and `remove_triples`: triples go 1000 to a request, and removals

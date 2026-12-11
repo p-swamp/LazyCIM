@@ -64,8 +64,8 @@ Order is preserved rather than grouped by kind, because a removal can match a
 triple added earlier in the same commit.
 
 What happens next depends on the backend. One with an `apply()` method
-(`GraphDBBackend`, `OxigraphServerBackend` and the embedded `OxigraphBackend`)
-takes all the runs together and sends them as one SPARQL update, which the store
+(`GraphDBBackend`, `FusekiBackend`, `OxigraphServerBackend` and the embedded
+`OxigraphBackend`) takes all the runs together and sends them as one SPARQL update, which the store
 applies as a single transaction. Any other backend (`InMemoryGraphBackend`,
 `KGraphPyBackend`) gets one call per run, so a mixed commit is roughly four
 backend calls.
@@ -109,8 +109,8 @@ the cache. It touches the store only in the sense that it never reached it.
 
 !!! warning "`commit()` is atomic only on a backend with `apply()`"
 
-    On GraphDB and Oxigraph the whole commit is one SPARQL update, so the store
-    writes all of it or none of it. On a backend without `apply()` (in-memory,
+    On GraphDB, Fuseki and Oxigraph the whole commit is one SPARQL update, so
+    the store writes all of it or none of it. On a backend without `apply()` (in-memory,
     KGraphPy) it is a batched flush: there is no backend-side transaction, and
     if the store fails partway through, some triples are written and some are
     not.

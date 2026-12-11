@@ -9,7 +9,8 @@ By default LazyCIM reads and writes the store's default graph, as it always
 has. On a store laid out like this, that has two consequences:
 
 - **Reads** only see the data if the server unions its named graphs into the
-  default graph (Oxigraph's `--union-default-graph`, GraphDB by default).
+  default graph (Oxigraph's `--union-default-graph`, Fuseki's
+  `tdb2:unionDefaultGraph`, GraphDB by default).
 - **Writes** go to the default graph. Flipping a breaker leaves `false` in its
   SSH graph and adds `true` in the default graph, so a reader of the union sees
   both values.
@@ -122,8 +123,8 @@ is not bothered. The check is one query that returns at most one row.
 ## The backend
 
 Named-graph writes need a backend with an `apply` method, which sends a whole
-commit as one SPARQL update: `GraphDBBackend`, `OxigraphServerBackend` and the
-embedded `OxigraphBackend` have one. A layout on a backend without it, such as
+commit as one SPARQL update: `GraphDBBackend`, `FusekiBackend`,
+`OxigraphServerBackend` and the embedded `OxigraphBackend` have one. A layout on a backend without it, such as
 `InMemoryGraphBackend`, makes `commit()` raise `TypeError`. See
 [Writing a backend](../internals/backend-protocol.md).
 
