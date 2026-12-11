@@ -91,8 +91,17 @@ graph.
 Each profile is rebuilt from its latest full copy at or before `t`, by
 applying the revisions in between. When undoing the latest revisions from
 the live graph touches fewer of them, that is done instead. Each revision is
-checked against the state it is applied to, so a store written outside
-LazyCIM raises `HistoryDivergedError` rather than giving a wrong view.
+checked against the state it is applied to: when a replay meets a triple
+that a write outside LazyCIM added or removed, it raises
+`HistoryDivergedError`. An outside write to triples no replayed revision
+touches is not detected. A replay that starts from a copy never sees it; a
+replay that undoes revisions from the live graph keeps it.
+
+A profile that joins the layout after genesis, such as an SV graph that
+`graphs="discover"` finds later, is copied by the next commit as it was at
+the head before that commit. `as_of` gives an empty graph for it at earlier
+times. Keywords that name the same graph are one profile, under the first
+keyword in sorted order.
 
 `as_of` needs the `oxigraph` extra: `pip install 'lazycim[oxigraph]'`.
 
@@ -149,7 +158,8 @@ A layout with a graph inside the history namespace is refused.
 
 ## Two writers
 
-A commit is guarded by the head it was built on. When another writer
+A commit is guarded by the head it was built on: the head it read before
+reading the store to work out its exact change. When another writer
 commits first, nothing is written and the commit raises
 `HistoryConflictError`, with the edits still pending. To recover, discard
 them with `rollback()`, reload what you need, and make the edits again.
@@ -158,8 +168,9 @@ them with `rollback()`, reload what you need, and make the edits again.
 
 - The state before the first commit cannot be reached through `as_of`:
   genesis takes the first commit's valid time.
-- Writes made outside LazyCIM are not recorded. A replay that crosses them
-  raises `HistoryDivergedError`.
+- Writes made outside LazyCIM are not recorded, and only partly detected: a
+  replay raises `HistoryDivergedError` when they touch the triples it
+  replays.
 - Data graphs must hold no blank nodes; a history copy would not keep their
   identity.
 - `as_of` needs `lazycim[oxigraph]`.
