@@ -156,6 +156,21 @@ A layout with a graph inside the history namespace is refused.
     query without `FROM` or `GRAPH` see every named graph, history included.
     Readers should use LazyCIM or name their graphs with `FROM`.
 
+### Opening it without `history=`
+
+A repository made without `history=` still reads the latest version:
+
+- With `graphs=` or `graphs="discover"`, it reads the layout's data graphs.
+- With no `graphs=`, it asks the store whether it keeps a history. When it
+  does, the repository discovers its layout as `graphs="discover"` would,
+  because a default graph that is the union of every graph also holds the
+  history's copies. A store whose graphs are not named
+  `cgmes:model:<keyword>` raises `HistoryLayoutError`; pass `graphs=`.
+
+The question is asked once per repository, of the default namespace
+`urn:lazycim:history:` only. A history kept under another namespace, or
+started after the repository asked, is not seen.
+
 ## Two writers
 
 A commit is guarded by the head it was built on: the head it read before
@@ -182,7 +197,7 @@ All are importable from `lazycim.history` and derive from `HistoryError`.
 | Error | When |
 | --- | --- |
 | `HistoryNotEnabledError` | `repo.history` on a repository made without `history=` |
-| `HistoryLayoutError` | `history=` without a graph layout, or on a backend without `apply()` and `update()` |
+| `HistoryLayoutError` | `history=` without a graph layout, or on a backend without `apply()` and `update()`; no `graphs=` on a store that keeps a history in graphs not named by the convention |
 | `BackdatedChangeError` | A valid time before the head's; nothing is sent |
 | `HistoryConflictError` | Another writer moved the head first; nothing is written |
 | `HistoryDivergedError` | A replay found the store written outside LazyCIM |

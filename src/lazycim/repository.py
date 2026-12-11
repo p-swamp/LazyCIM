@@ -78,6 +78,7 @@ from lazycim.history.errors import (
 )
 from lazycim.history.history import History
 from lazycim.history.store import HistoryStore
+from lazycim.history.vocab import HEAD as HISTORY_HEAD
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -107,6 +108,10 @@ _HISTORY_CHUNK = 1000
 _NO_LAYOUT = (
     "History needs a graph layout: every quad belongs to a profile. "
     "Pass graphs='discover' or a GraphLayout"
+)
+_UNDISCOVERABLE = (
+    "This store keeps a LazyCIM history, but none of its graphs is named "
+    "cgmes:model:<keyword>; pass graphs= to CIMRepository"
 )
 
 
@@ -214,6 +219,12 @@ class CIMRepository:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
         self._discover_graphs = graphs == "discover"
         self._layout = None if self._discover_graphs else self._graph_layout(graphs)
+        # Without a layout, a store that keeps a history is read through the
+        # layout its graph names spell, since its default graph may be the
+        # union of every graph, history copies included.
+        self._layout_from_history = graphs is None
+        # Whether the store keeps a history, asked once (_store_keeps_history).
+        self._store_history: bool | None = None
         self._history_config = self._checked_history(history, cim_db, graphs)
         self._history: History | None = None
         # What a view of this store's past (as_of) is made with.
@@ -336,11 +347,54 @@ class CIMRepository:
         None reads and writes the store's default graph. With
         ``graphs="discover"``, the first look reads the store's graph names,
         once; a store with no graph named by the convention has no layout.
+        Made with ``graphs=None``, a repository over a store that keeps a
+        LazyCIM history discovers its layout the same way, so that it reads
+        the latest version and never the history's copies.
+
+        Raises
+        ------
+        HistoryLayoutError
+            Made with ``graphs=None``, when the store keeps a history but no
+            graph is named by the convention.
         """
         if self._discover_graphs and self._layout is None:
             self._layout = self._discovered_layout()
             self._discover_graphs = False
+        if self._layout_from_history:
+            if self._store_keeps_history():
+                layout = self._discovered_layout()
+                if layout is None:
+                    raise HistoryLayoutError(_UNDISCOVERABLE)
+                logger.info(
+                    "The store keeps a LazyCIM history; reading its discovered "
+                    "layout {}",
+                    sorted(layout.model),
+                )
+                self._layout = layout
+            self._layout_from_history = False
         return self._layout
+
+    def _store_keeps_history(self) -> bool:
+        """Whether the store has a LazyCIM history head, asked once.
+
+        It looks in the default history namespace: a history kept under
+        another ``HistoryConfig.namespace`` is not found.
+        """
+        if self._store_history is None:
+            meta = HistoryConfig().meta_graph()
+            try:
+                rows = self._query(
+                    f"SELECT ?h WHERE {{ GRAPH <{meta}> {{ <{meta}> <{HISTORY_HEAD}> ?h }} }} "
+                    "LIMIT 1",
+                    kind="history",
+                    scope="named",
+                )
+            except Exception:  # noqa: BLE001
+                # A store that cannot be asked about named graphs (rdflib
+                # raises a bare Exception for GRAPH on a plain graph) keeps none.
+                rows = []
+            self._store_history = bool(rows and rows[0].get("h"))
+        return self._store_history
 
     @property
     def history(self) -> History:
