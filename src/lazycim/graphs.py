@@ -138,6 +138,30 @@ class GraphLayout:
         """Every graph that holds a vocabulary, sorted."""
         return tuple(sorted(set(self._schema.values())))
 
+    def validate_reserved(self, namespace: str) -> None:
+        """Refuse a layout with a graph inside a namespace LazyCIM writes itself.
+
+        Parameters
+        ----------
+        namespace : str
+            The history namespace.
+
+        Raises
+        ------
+        ValueError
+            Naming the first graph, in sorted order, of the data, schema and
+            unowned graphs that starts with `namespace`.
+        """
+        graphs = {*self.data_graphs, *self.schema_graphs}
+        if self._unowned is not None:
+            graphs.add(self._unowned)
+        for graph in sorted(graphs):
+            if graph.startswith(namespace):
+                raise ValueError(
+                    f"{graph} is inside the history namespace {namespace}, which "
+                    "LazyCIM reserves for its own graphs"
+                )
+
     def dataset(self, role: Role) -> str:
         """The dataset clause a query of `role` reads: ``FROM`` and ``FROM NAMED``.
 

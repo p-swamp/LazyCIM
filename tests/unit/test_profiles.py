@@ -155,6 +155,7 @@ def test_a_store_that_merged_its_vocabularies_yields_an_empty_index():
 def test_reading_the_index_from_the_store_costs_two_ontology_queries():
     dataset = vocabulary_dataset(sample_cim_graph(), VOCABULARY_FILES)
     repo = CIMRepository(RecordingRDFStore(dataset))
+    repo.graphs  # without a layout: whether the store keeps a history, asked once
 
     with repo.measure() as work:
         ProfileIndex.from_store(repo)
@@ -165,6 +166,7 @@ def test_reading_the_index_from_the_store_costs_two_ontology_queries():
 
 def test_a_store_without_vocabulary_graphs_costs_one_query():
     repo = CIMRepository(RecordingRDFStore(Dataset(default_union=True)))
+    repo.graphs  # without a layout: whether the store keeps a history, asked once
 
     with repo.measure() as work:
         ProfileIndex.from_store(repo)

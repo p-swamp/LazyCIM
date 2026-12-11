@@ -24,7 +24,8 @@ from dataclasses import dataclass, field, fields, replace
 #: ``catalog``    discovering the predicate names available in a namespace
 #: ``lookup``     resolving an identifier, such as mRID to URI
 #: ``probe``      fingerprinting the store to see whether it changed
-#: ``history``    netting a commit against the store and describing its objects
+#: ``history``    netting a commit against the store and describing its objects,
+#:                reading the history, and asking once whether the store keeps one
 #: ``other``      anything not yet attributed
 QUERY_KINDS = (
     "ontology",
