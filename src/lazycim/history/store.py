@@ -95,9 +95,15 @@ def profile_graphs(layout: GraphLayout) -> dict[str, str]:
     """The live graph of every profile the history versions.
 
     The layout's model graphs, and the unowned graph as profile ``UNOWNED``
-    when the layout has one that is not also a model graph.
+    when the layout has one that is not also a model graph. A graph that
+    several keywords name is one profile, under the keyword
+    :func:`~lazycim.history.changeset.profile_of` gives it: the first in
+    sorted order.
     """
-    graphs = dict(layout.model)
+    owner: dict[str, str] = {}
+    for keyword, graph in sorted(layout.model.items()):
+        owner.setdefault(graph, keyword)
+    graphs = {k: g for k, g in layout.model.items() if owner[g] == k}
     unowned = layout.unowned
     if unowned is not None and unowned not in graphs.values():
         graphs[UNOWNED_PROFILE] = unowned

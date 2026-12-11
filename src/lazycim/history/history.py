@@ -230,13 +230,23 @@ class History:
 
         layout = self._store.layout
         graphs = profile_graphs(layout)
-        wanted = list(graphs) if profiles is None else list(dict.fromkeys(profiles))
-        for profile in wanted:
-            if profile not in graphs:
-                raise KeyError(
-                    f"{profile} is not a profile of this layout; it has "
-                    f"{', '.join(graphs)}"
+        if profiles is None:
+            wanted = list(graphs)
+        else:
+            # A keyword that shares its graph stands for the graph's profile.
+            owners = {graph: keyword for keyword, graph in graphs.items()}
+            wanted = []
+            for profile in dict.fromkeys(profiles):
+                if profile not in graphs and profile not in layout.model:
+                    raise KeyError(
+                        f"{profile} is not a profile of this layout; it has "
+                        f"{', '.join(graphs)}"
+                    )
+                owner = (
+                    owners[layout.model[profile]] if profile not in graphs else profile
                 )
+                if owner not in wanted:
+                    wanted.append(owner)
         target = self.at(t)
         states, plans = self._replay(wanted, graphs, target.seq)
 
@@ -257,8 +267,9 @@ class History:
             len(quads),
             plans,
         )
+        rebuilt = {graphs[p] for p in wanted}
         view_layout = GraphLayout(
-            model={p: graphs[p] for p in wanted if p != UNOWNED_PROFILE},
+            model={k: g for k, g in layout.model.items() if g in rebuilt},
             schema=layout.schema,
             unowned=layout.unowned if UNOWNED_PROFILE in wanted else None,
         )
