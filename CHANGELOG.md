@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.3](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.3.2...lazycim-v0.3.3) (2026-12-11)
+
+
+### Features
+
+* **backends:** add FusekiBackend and prove TDB2 transactions for history ([#72](https://github.com/p-swamp/LazyCIM/issues/72)) ([9cde5ad](https://github.com/p-swamp/LazyCIM/commit/9cde5adfbb4a0494ac4323224fa0c6b1909ba7ce))
+* **backends:** add FusekiBackend for Apache Jena Fuseki datasets ([123d66a](https://github.com/p-swamp/LazyCIM/commit/123d66a90853702c80e6483b13567b735a0a09fc))
+
+
+### Documentation
+
+* list FusekiBackend wherever the other backends appear ([1e991a7](https://github.com/p-swamp/LazyCIM/commit/1e991a71c79d0f77e847c025c4af217ff3a4db00))
+
 ## [0.3.2](https://github.com/p-swamp/LazyCIM/compare/lazycim-v0.3.1...lazycim-v0.3.2) (2026-12-03)
 
 
