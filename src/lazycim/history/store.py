@@ -299,7 +299,7 @@ class HistoryStore:
             f"FILTER(?seq > {after} && ?seq <= {upto})"
         )
 
-    def anchor(self, profile: str, upto: int) -> tuple[int, str]:
+    def anchor(self, profile: str, upto: int) -> tuple[int, str] | None:
         """The latest full copy of `profile` at or before revision `upto`.
 
         A snapshot (genesis, or a snapshot-policy revision) or a checkpoint,
@@ -307,13 +307,9 @@ class HistoryStore:
 
         Returns
         -------
-        tuple[int, str]
-            The revision's seq and the copy's graph.
-
-        Raises
-        ------
-        HistoryError
-            When there is none, which means the genesis record is missing.
+        tuple[int, str] | None
+            The revision's seq and the copy's graph; ``None`` when there is
+            none, because the profile joined the layout after `upto`.
         """
         meta = self._config.meta_graph()
         rows = self.select(
@@ -326,11 +322,18 @@ class HistoryStore:
             "ORDER BY DESC(?seq) LIMIT 1"
         )
         if not rows:
-            raise HistoryError(
-                f"No snapshot of {profile} at or before revision {upto}; "
-                "the genesis record is missing"
-            )
+            return None
         return int(rows[0]["seq"]), rows[0]["graph"]
+
+    def recorded_profiles(self) -> set[str]:
+        """The profiles the history holds at least one full copy of."""
+        meta = self._config.meta_graph()
+        rows = self.select(
+            f"SELECT DISTINCT ?profile WHERE {{ GRAPH <{meta}> {{ "
+            f"?d <{PROFILE}> ?profile . "
+            f"{{ ?d <{SNAPSHOT}> ?graph }} UNION {{ ?d <{CHECKPOINT}> ?graph }} }} }}"
+        )
+        return {row["profile"] for row in rows}
 
     def delta_seqs(
         self, profile: str, after: int, upto: int, limit: int | None = None
@@ -447,6 +450,9 @@ class HistoryStore:
     ) -> Revision:
         """Write one commit, and genesis before it on a store with no history yet.
 
+        A profile of the layout the history holds no copy of yet is copied
+        first, as a checkpoint of the head (:meth:`join_request`).
+
         Parameters
         ----------
         changeset : ChangeSet
@@ -491,6 +497,8 @@ class HistoryStore:
             operations += self.genesis_request(genesis)
             revision = replace(revision, seq=1, previous=genesis.id)
         else:
+            joining = profile_graphs(self._layout).keys() - self.recorded_profiles()
+            operations += self.join_request(head.id, sorted(joining))
             revision = replace(revision, seq=head.seq + 1, previous=head.id)
         operations += self.commit_request(changeset, revision, current)
         self._update(" ;\n".join(operations))
@@ -531,12 +539,21 @@ class HistoryStore:
         if revision.previous is not None:
             lines.append(f"{rev} <{PREVIOUS}> <{revision.previous}> .")
         for profile, description in sorted(deltas.items()):
-            node = f"<{self._config.delta_node(revision.id, profile)}>"
-            lines.append(f"{rev} <{DELTA}> {node} .")
-            lines.append(f"{node} <{PROFILE}> {to_sparql(Literal(profile))} .")
-            for key, value in sorted(description.items()):
-                obj = to_sparql(Literal(value)) if key == "policy" else f"<{value}>"
-                lines.append(f"{node} <{_DELTA_KEYS[key]}> {obj} .")
+            lines += self._delta_lines(revision.id, profile, description)
+        return lines
+
+    def _delta_lines(
+        self, rev_id: str, profile: str, description: dict[str, str]
+    ) -> list[str]:
+        """The triples of what a revision stored for one profile, as SPARQL."""
+        node = f"<{self._config.delta_node(rev_id, profile)}>"
+        lines = [
+            f"<{rev_id}> <{DELTA}> {node} .",
+            f"{node} <{PROFILE}> {to_sparql(Literal(profile))} .",
+        ]
+        for key, value in sorted(description.items()):
+            obj = to_sparql(Literal(value)) if key == "policy" else f"<{value}>"
+            lines.append(f"{node} <{_DELTA_KEYS[key]}> {obj} .")
         return lines
 
     def _meta_insert(self, lines: list[str], guard: str) -> str:
@@ -564,6 +581,31 @@ class HistoryStore:
         meta = self._config.meta_graph()
         lines = [f"<{meta}> <{GENESIS}> <{genesis.id}> ."]
         lines += self._record(genesis, deltas, published=True)
+        operations.append(self._meta_insert(lines, guard))
+        return operations
+
+    def join_request(self, head: str, profiles: list[str]) -> list[str]:
+        """The operations that start recording profiles that joined the layout.
+
+        A profile added after genesis has no full copy to replay from. Each
+        one's live graph is copied as a checkpoint of the head revision: the
+        operations go first in the commit's request, before its data, so the
+        copy is what the graph held at the head. They carry the same guard.
+        """
+        if not profiles:
+            return []
+        guard = self.guard(head)
+        live = profile_graphs(self._layout)
+        operations = []
+        lines = []
+        for profile in profiles:
+            target = self._config.revision_graph(head, profile, "snapshot")
+            operations.append(_snapshot(live[profile], target, guard))
+            lines += self._delta_lines(
+                head,
+                profile,
+                {"policy": self._config.policy_of(profile), "checkpoint": target},
+            )
         operations.append(self._meta_insert(lines, guard))
         return operations
 

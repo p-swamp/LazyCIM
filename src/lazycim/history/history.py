@@ -51,9 +51,10 @@ class ReplayPlan:
     direction : {"forward", "reverse"}
         Apply the revisions after an anchor, or undo those after the target
         from the live graph.
-    source : str
+    source : str | None
         The graph to start from: the anchor's copy (forward) or the live
-        graph (reverse).
+        graph (reverse); ``None`` for an empty graph, when the profile
+        joined the layout after the target.
     start : int
         The seq `source` stands for: the anchor's, or the head's.
     target : int
@@ -65,7 +66,7 @@ class ReplayPlan:
     profile: str
     graph: str
     direction: Literal["forward", "reverse"]
-    source: str
+    source: str | None
     start: int
     target: int
     steps: int
@@ -170,11 +171,15 @@ class History:
                 plus = store.graph_triples(delta["added"])
                 minus = store.graph_triples(delta["removed"])
             elif "snapshot" in delta:
-                start, source = store.anchor(profile, seq - 1)
-                before = forward(
-                    store.graph_triples(source),
-                    store.steps(profile, start, seq - 1),
-                    profile=profile,
+                anchor = store.anchor(profile, seq - 1)
+                before = (
+                    set()
+                    if anchor is None  # nothing recorded before: all of it is new
+                    else forward(
+                        store.graph_triples(anchor[1]),
+                        store.steps(profile, anchor[0], seq - 1),
+                        profile=profile,
+                    )
                 )
                 after = store.graph_triples(delta["snapshot"])
                 plus, minus = after - before, before - after
@@ -302,6 +307,9 @@ class History:
                     allow_reverse=attempt < _RETRIES,
                 )
                 plans.append(plan)
+                if plan.source is None:
+                    states[profile] = set()
+                    continue
                 state = store.graph_triples(plan.source)
                 if plan.direction == "reverse":
                     if store.read_head() != head:
@@ -333,10 +341,14 @@ class History:
         undoing the revisions after `target` from the live graph touches
         fewer of them; a revision that stored a snapshot cannot be undone,
         so reverse replay never crosses one. `allow_reverse` off plans
-        forward only.
+        forward only. A profile with no copy at or before `target` joined
+        the layout later: its plan starts from an empty graph.
         """
         store = self._store
-        start, source = store.anchor(profile, target)
+        anchor = store.anchor(profile, target)
+        if anchor is None:
+            return ReplayPlan(profile, graph, "forward", None, target, target, 0)
+        start, source = anchor
         forward = [
             seq
             for seq, kind in store.delta_seqs(profile, start, target)
