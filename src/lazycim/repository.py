@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from itertools import groupby
 from operator import itemgetter
 from time import monotonic, perf_counter
+from types import EllipsisType
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -1556,6 +1557,16 @@ class CIMRepository:
             for kind, run in groupby(placed, key=itemgetter(0))
         ]
 
+        writer = self._commit_writer or self._write_runs
+        if writer == self._history_writer:
+            # Read the head before netting: the guard must protect the head the
+            # change set is computed on, or a rival commit landing in between
+            # would pass it.
+            head = self._history_engine()._store.read_head()
+            writer = functools.partial(
+                self._history_writer, expected_head=head.id if head else None
+            )
+
         exact = self._needs_exact_changes()
         if exact:
             changeset = self._net_changeset(placed, layout)
@@ -1589,7 +1600,7 @@ class CIMRepository:
             ),
             changeset=changeset,
         )
-        revision = (self._commit_writer or self._write_runs)(runs, changeset, draft)
+        revision = writer(runs, changeset, draft)
         self._finish_commit(operations)
         self._run_hooks(revision)
         return revision
@@ -1622,17 +1633,23 @@ class CIMRepository:
         runs: list[tuple[str, list[tuple]]],
         changeset: ChangeSet,
         draft: Revision,
+        *,
+        expected_head: str | EllipsisType | None = ...,
     ) -> Revision:
         """The commit writer with history: the change set in one guarded request.
 
         The runs are not sent: the exact change set replaces them.
+        :meth:`commit` passes `expected_head`, the head it read before netting
+        the change set; without it, the head is read here.
         """
-        head = self._history_engine()._store.read_head()
+        if expected_head is ...:
+            head = self._history_engine()._store.read_head()
+            expected_head = head.id if head else None
         return self._commit_changeset(
             changeset,
             valid_time=draft.valid_time,
             source=draft.source,
-            expected_head=head.id if head else None,
+            expected_head=expected_head,
             draft=draft,
         )
 
