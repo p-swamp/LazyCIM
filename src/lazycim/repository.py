@@ -14,6 +14,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from itertools import groupby
 from operator import itemgetter
 from time import monotonic, perf_counter
@@ -37,8 +38,10 @@ from lazycim._rows import (
 from lazycim.cache import TOMBSTONE, CachePolicy, Clock, _ExpiryTracker
 from lazycim.changes import ChangeStatus
 from lazycim.constants import (
+    CIMS_STEREOTYPE,
     DEFAULT_BATCH_SIZE,
     RDF_TYPE,
+    UML_ENUMERATION,
     XSD_TYPE_MAP,
 )
 from lazycim.debug import debug_object  # noqa: F401  (kept importable from here)
@@ -52,6 +55,19 @@ from lazycim.export import (
 )
 from lazycim.extensions import ExtensionRegistry
 from lazycim.graphs import GraphLayout, NamedGraphWarning
+from lazycim.history import (
+    DEFAULT_GRAPH,
+    ChangeSet,
+    CommitWriter,
+    Quad,
+    Revision,
+    changeset_from_operations,
+    exact_changeset,
+    fallback_identity,
+    object_changes,
+    profile_of,
+    quad,
+)
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -69,11 +85,13 @@ from lazycim.sparql import values_block, with_dataset
 from lazycim.stats import QueryStats
 
 if TYPE_CHECKING:
-    from datetime import datetime
     from pathlib import Path
 
 #: Warnings skip every frame under this directory to reach the user's code.
 _PACKAGE_DIR = os.path.dirname(__file__)
+
+#: The most IRIs one query that describes a commit's objects binds.
+_HISTORY_CHUNK = 1000
 
 
 class CIMRepository:
@@ -132,6 +150,11 @@ class CIMRepository:
         IRI}`` for the data graphs, says where they are; ``"discover"`` reads
         the store's graph names once and follows the ``cgmes:model:<keyword>``
         and ``cgmes:schema:<keyword>`` convention.
+    on_commit : Iterable[Callable[[Revision], None]]
+        Called in order with each commit's
+        :class:`~lazycim.history.Revision`, once the store holds it. A hook
+        that raises is logged, not raised. With a hook, each commit's
+        revision is exact, at the cost of one query.
 
     Raises
     ------
@@ -153,6 +176,7 @@ class CIMRepository:
         namespace_mode: str = "auto",
         namespace_aliases: str | Mapping[str, str] = "apply",
         graphs: GraphLayout | Mapping[str, str] | str | None = None,
+        on_commit: Iterable[Callable[[Revision], None]] = (),
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
@@ -201,6 +225,11 @@ class CIMRepository:
         self._edited_at: dict[tuple[str, str], int] = {}
         self._edit_count = 0
         self._deleted: dict[str, DynamicCIMObject] = {}
+        # Range IRI -> whether it is an enumeration, asked once per range.
+        self._enumerations: dict[str, bool] = {}
+        # The seam a history store plugs into commit(); None sends the runs.
+        self._commit_writer: CommitWriter | None = None
+        self._on_commit: tuple[Callable[[Revision], None], ...] = tuple(on_commit)
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
         self._extensions = ExtensionRegistry(self)
@@ -1069,10 +1098,15 @@ class CIMRepository:
             self.object_cache[obj.mRID] = obj
 
     def _uncache(self, obj: DynamicCIMObject) -> None:
-        """Forget `obj` under both of the keys `_cache` may have used."""
+        """Forget `obj` under both of the keys `_cache` may have used.
+
+        The mRID is read without a freshness check: an object the store has
+        dropped must still leave the cache, after a commit deleted it too.
+        """
         self.object_cache.pop(obj.uri, None)
-        if obj.mRID:
-            self.object_cache.pop(obj.mRID, None)
+        mrid = obj.__dict__.get("mRID")
+        if mrid:
+            self.object_cache.pop(mrid, None)
 
     def extend(
         self,
@@ -1344,7 +1378,7 @@ class CIMRepository:
             raise ValueError("Cannot delete an object without a URI.")
         self._deleted[uri] = obj
 
-    def commit(self) -> None:
+    def commit(self, *, valid_time: datetime | None = None) -> Revision | None:
         """Persist all pending created, modified, and deleted changes to the backend.
 
         Operations are collected in order and then coalesced into contiguous
@@ -1354,11 +1388,161 @@ class CIMRepository:
         The order is preserved rather than grouped by kind: a removal can match
         a triple added earlier in the same commit, so running every addition
         first would change what a commit means.
+
+        Parameters
+        ----------
+        valid_time : datetime | None
+            When the change is valid, timezone-aware; now when ``None``.
+
+        Returns
+        -------
+        Revision | None
+            What the commit did, per object and per triple; ``None`` when it
+            changed nothing. Without hooks it is built from the edits alone,
+            at no cost; a deletion then lists only what the repository read.
+
+        Raises
+        ------
+        ValueError
+            For a naive `valid_time`, before anything is sent.
+        """
+        committed_at = datetime.now(UTC)
+        if valid_time is not None and valid_time.utcoffset() is None:
+            raise ValueError("valid_time must be timezone-aware")
+        valid_time = committed_at if valid_time is None else valid_time.astimezone(UTC)
+
+        operations = self._pending_operations()
+        layout = self.graphs
+        if layout is None and operations:
+            self._warn_if_named_graphs()
+        placed = operations if layout is None else self._placed(operations, layout)
+        runs = [
+            (kind, [operation for _kind, operation in run])
+            for kind, run in groupby(placed, key=itemgetter(0))
+        ]
+
+        exact = self._needs_exact_changes()
+        if exact:
+            changeset = self._net_changeset(placed, layout)
+        else:
+            changeset = changeset_from_operations(
+                self._as_quads(placed, layout),
+                layout,
+                self._known_quads(self._deleted.values(), layout),
+            )
+        if changeset.is_empty():
+            if not exact:
+                # A wildcard deletion of an object never read can still matter.
+                self._apply_runs(runs, quads=layout is not None)
+            self._finish_commit(operations)
+            return None
+
+        draft = Revision(
+            id=f"urn:uuid:{uuid4()}",
+            seq=-1,
+            previous=None,
+            valid_time=valid_time,
+            committed_at=committed_at,
+            source="commit",
+            changes=object_changes(
+                changeset,
+                lambda iris: self._describe(iris, changeset, query=exact),
+                range_of=self._ontology.declared_range,
+                is_enumeration=(
+                    self._is_enumeration if exact else self._known_enumeration
+                ),
+            ),
+            changeset=changeset,
+        )
+        revision = (self._commit_writer or self._write_runs)(runs, changeset, draft)
+        self._finish_commit(operations)
+        self._run_hooks(revision)
+        return revision
+
+    def _run_hooks(self, revision: Revision) -> None:
+        """Hand a committed revision to each hook; a failing hook is only logged."""
+        for hook in self._on_commit:
+            try:
+                hook(revision)
+            except Exception:  # noqa: BLE001
+                # The commit already happened: a hook must never undo or hide it.
+                logger.exception("on_commit hook {!r} failed", hook)
+
+    def _needs_exact_changes(self) -> bool:
+        """Whether a commit must net its changes against the store."""
+        return bool(self._on_commit) or self._commit_writer is not None
+
+    def _write_runs(
+        self,
+        runs: list[tuple[str, list[tuple]]],
+        changeset: ChangeSet,
+        draft: Revision,
+    ) -> Revision:
+        """The commit writer without history: send the runs, keep the draft."""
+        self._apply_runs(runs, quads=self.graphs is not None)
+        return draft
+
+    def _known_quads(
+        self, objects: Iterable[DynamicCIMObject], layout: GraphLayout | None
+    ) -> list[Quad]:
+        """The quads the repository read for `objects`, with their types.
+
+        Each object's terms in the graph they were read from (the default
+        graph without a layout; terms read from no graph of the layout are
+        left out), and its type in each of those graphs, or in every data
+        graph when none is known.
+        """
+        quads: list[Quad] = []
+        for obj in objects:
+            uri = obj.uri
+            if uri is None:
+                continue
+            graphs: set[str] = set()
+            for predicate, terms in obj._terms.items():
+                for term in terms:
+                    graph = DEFAULT_GRAPH if layout is None else term.graph
+                    if graph is None or profile_of(graph, layout) is None:
+                        continue
+                    graphs.add(graph)
+                    quads.append(quad(uri, predicate, term.to_rdflib(), graph))
+            type_iri = obj._type_iri()
+            if type_iri is None:
+                continue
+            if not graphs:
+                graphs = {DEFAULT_GRAPH} if layout is None else set(layout.data_graphs)
+            quads.extend(quad(uri, RDF_TYPE, type_iri, g) for g in sorted(graphs))
+        return quads
+
+    def _finish_commit(self, operations: list[tuple[str, tuple]]) -> None:
+        """Bring the cache in line with a commit that is in the store now."""
+        # Only now that the store no longer holds them do deleted objects
+        # leave the cache: collecting a commit's operations changes nothing.
+        for obj in self._deleted.values():
+            self._uncache(obj)
+        self._refresh_terms(operations)
+        self._record_in_catalog(operations)
+
+        # Created objects are in the store now, so from here on they age like
+        # anything loaded from it.
+        for obj in self._created.values():
+            self._expiry.stamp(obj)
+
+        self._created.clear()
+        self._modified.clear()
+        self._edited_at.clear()
+        self._deleted.clear()
+
+    def _pending_operations(self, *, dry_run: bool = False) -> list[tuple[str, tuple]]:
+        """The additions and removals that persist every pending edit, in order.
+
+        With `dry_run`, nothing about the objects changes: new objects keep
+        their type and cache entries, and edited ones their values by
+        predicate.
         """
         operations: list[tuple[str, tuple]] = []
 
         for uri, obj in list(self._created.items()):
-            operations.extend(self._created_operations(uri, obj))
+            operations.extend(self._created_operations(uri, obj, dry_run=dry_run))
 
         # Within the modification phase the removals are grouped ahead of the
         # additions, which keeps them to two runs instead of two per field. It
@@ -1377,7 +1561,7 @@ class CIMRepository:
                 key=lambda change: self._edited_at.get((uri, change[0]), 0),
             ):
                 for operation in self._modification_operations(
-                    uri, name, old_value, new_value
+                    uri, name, old_value, new_value, dry_run=dry_run
                 ):
                     if operation[0] == "remove":
                         modification_removals.append(operation)
@@ -1389,29 +1573,7 @@ class CIMRepository:
 
         for obj in list(self._deleted.values()):
             operations.extend(self._deletion_operations(obj))
-
-        layout = self.graphs
-        if layout is None and operations:
-            self._warn_if_named_graphs()
-        placed = operations if layout is None else self._placed(operations, layout)
-        runs = [
-            (kind, [operation for _kind, operation in run])
-            for kind, run in groupby(placed, key=itemgetter(0))
-        ]
-        self._apply_runs(runs, quads=layout is not None)
-
-        self._refresh_terms(operations)
-        self._record_in_catalog(operations)
-
-        # Created objects are in the store now, so from here on they age like
-        # anything loaded from it.
-        for obj in self._created.values():
-            self._expiry.stamp(obj)
-
-        self._created.clear()
-        self._modified.clear()
-        self._edited_at.clear()
-        self._deleted.clear()
+        return operations
 
     def _warn_if_named_graphs(self) -> None:
         """Warn, once, that a store with named graphs is written without a layout.
@@ -1432,6 +1594,150 @@ class CIMRepository:
             warnings.warn(
                 NamedGraphWarning(rows[0]["g"]), skip_file_prefixes=(_PACKAGE_DIR,)
             )
+
+    def pending_changeset(self) -> ChangeSet:
+        """The exact change the next :meth:`commit` would make, without making it.
+
+        The pending edits are placed as a commit places them, and the store is
+        asked which of their triples it holds: one query per thousand triples,
+        plus one per thousand deleted objects. Nothing is written and no object
+        changes.
+
+        Returns
+        -------
+        ChangeSet
+            The triples the commit would add and remove, per profile; empty
+            when nothing is pending.
+        """
+        operations = self._pending_operations(dry_run=True)
+        if not operations:
+            return ChangeSet({})
+        layout = self.graphs
+        placed = operations if layout is None else self._placed(operations, layout)
+        return self._net_changeset(placed, layout)
+
+    @staticmethod
+    def _as_quads(
+        placed: list[tuple[str, tuple]], layout: GraphLayout | None
+    ) -> list[tuple[str, tuple]]:
+        """Placed operations as quads; without a layout, in the default graph."""
+        if layout is not None:
+            return placed
+        quads: list[tuple[str, tuple]] = []
+        for kind, (subject, predicate, value) in placed:
+            graph = DEFAULT_GRAPH if predicate is not None else (DEFAULT_GRAPH,)
+            quads.append((kind, (subject, predicate, value, graph)))
+        return quads
+
+    def _history_query(self, sparql: str) -> list[dict[str, object]]:
+        """Run a history query, each cell an rdflib term spelled as stored."""
+        rows = self._query(sparql, kind="history", terms=True, scope="named")
+        return [{key: term.to_rdflib() for key, term in row.items()} for row in rows]
+
+    def _net_changeset(
+        self, placed: list[tuple[str, tuple]], layout: GraphLayout | None
+    ) -> ChangeSet:
+        """The exact change placed operations make, netted against the store."""
+        return exact_changeset(
+            self._as_quads(placed, layout), self._history_query, layout
+        )
+
+    def _describe(
+        self, iris: Collection[str], changeset: ChangeSet, *, query: bool
+    ) -> dict[str, tuple[str, str]]:
+        """``(mrid, local class name)`` for every IRI of a commit's changes.
+
+        Each IRI is resolved from the first of: a cached or deleted object;
+        the ``rdf:type`` and ``IdentifiedObject.mRID`` triples of `changeset`;
+        when `query` is set, one query per thousand IRIs left; else
+        :func:`~lazycim.history.fallback_identity`.
+        """
+        found: dict[str, tuple[str, str]] = {}
+        deleted = {obj.uri: obj for obj in self._deleted.values()}
+        for iri in iris:
+            obj = self.object_cache.get(iri) or deleted.get(iri)
+            if obj is None:
+                continue
+            fallback_mrid, fallback_class = fallback_identity(iri)
+            type_iri = obj._type_iri()
+            found[iri] = (
+                obj._field_values().get("mRID") or fallback_mrid,
+                local_name(type_iri) if type_iri else fallback_class,
+            )
+
+        stated: dict[str, dict[str, str]] = {}
+        for delta in changeset.deltas.values():
+            for subject, predicate, value, _graph in delta.added | delta.removed:
+                if predicate == RDF_TYPE:
+                    stated.setdefault(subject, {})["class"] = local_name(str(value))
+                elif predicate.endswith("IdentifiedObject.mRID"):
+                    stated.setdefault(subject, {})["mrid"] = str(value)
+        for iri in iris:
+            if iri not in found and iri in stated:
+                fallback_mrid, fallback_class = fallback_identity(iri)
+                found[iri] = (
+                    stated[iri].get("mrid", fallback_mrid),
+                    stated[iri].get("class", fallback_class),
+                )
+
+        # A blank node ("_:label") names nothing a new query could find.
+        left = sorted(
+            iri for iri in iris if iri not in found and not iri.startswith("_:")
+        )
+        if query:
+            for start in range(0, len(left), _HISTORY_CHUNK):
+                found.update(
+                    self._stored_identities(left[start : start + _HISTORY_CHUNK])
+                )
+        for iri in iris:
+            if iri not in found:
+                found[iri] = fallback_identity(iri)
+        return found
+
+    def _stored_identities(self, iris: list[str]) -> dict[str, tuple[str, str]]:
+        """``(mrid, local class name)`` of the IRIs the store types; one query."""
+        rows = self._query(
+            f"SELECT ?s ?type ?mrid WHERE {{ {values_block('?s', iris)} "
+            "?s a ?type . OPTIONAL { ?s ?mp ?mrid "
+            'FILTER(STRENDS(STR(?mp), "IdentifiedObject.mRID")) } }',
+            kind="history",
+        )
+        types: dict[str, list[str]] = {}
+        mrids: dict[str, list[str]] = {}
+        for row in rows:
+            types.setdefault(row["s"], []).append(row["type"])
+            if row.get("mrid"):
+                mrids.setdefault(row["s"], []).append(row["mrid"])
+        return {
+            iri: (
+                min(mrids[iri]) if iri in mrids else fallback_identity(iri)[0],
+                local_name(min(classes)),
+            )
+            for iri, classes in types.items()
+        }
+
+    def _is_enumeration(self, predicate: str) -> bool:
+        """Whether `predicate` ranges over an enumeration; one query per range.
+
+        A predicate whose range the ontology has not read is not one.
+        """
+        range_iri = self._ontology.declared_range(predicate)
+        if range_iri is None:
+            return False
+        if range_iri not in self._enumerations:
+            rows = self._query(
+                f"SELECT ?e WHERE {{ {values_block('?e', [range_iri])} "
+                f"?e <{CIMS_STEREOTYPE}> <{UML_ENUMERATION}> }} LIMIT 1",
+                kind="ontology",
+            )
+            self._enumerations[range_iri] = bool(rows)
+        return self._enumerations[range_iri]
+
+    def _known_enumeration(self, predicate: str) -> bool:
+        """Whether `predicate` is known to range over an enumeration; never queries."""
+        return self._enumerations.get(
+            self._ontology.declared_range(predicate) or "", False
+        )
 
     def _placed(
         self, operations: list[tuple[str, tuple]], layout: GraphLayout
@@ -2113,14 +2419,18 @@ class CIMRepository:
                 obj._terms.pop(predicate, None)
 
     def _created_operations(
-        self, uri: str, obj: DynamicCIMObject
+        self, uri: str, obj: DynamicCIMObject, *, dry_run: bool = False
     ) -> list[tuple[str, tuple]]:
-        """Return the additions that persist a newly created object."""
+        """Return the additions that persist a newly created object.
+
+        Unless `dry_run`, the object is also given its type and cached.
+        """
         rdf_type = obj._type_iri() or f"{self.default_namespace}{type(obj).__name__}"
         ontology = self._ontology.ontology_schema_for(rdf_type)
 
         operations: list[tuple[str, tuple]] = [("add", (uri, RDF_TYPE, rdf_type))]
-        obj._rdf_type = rdf_type
+        if not dry_run:
+            obj._rdf_type = rdf_type
         # Every object gets an mRID -- it is how LazyCIM names and caches it --
         # but only an IdentifiedObject has one to state. A PositionPoint or a
         # CurveData stating one would carry an attribute its profile lacks.
@@ -2154,13 +2464,23 @@ class CIMRepository:
             if (predicate, term) not in written:
                 operations.append(("add", (uri, predicate, term)))
 
-        self._cache(obj)
+        if not dry_run:
+            self._cache(obj)
         return operations
 
     def _modification_operations(
-        self, uri: str, field_name: str, old_value: Any, new_value: Any
+        self,
+        uri: str,
+        field_name: str,
+        old_value: Any,
+        new_value: Any,
+        *,
+        dry_run: bool = False,
     ) -> list[tuple[str, tuple]]:
-        """Return the removal and addition that replace one field value."""
+        """Return the removal and addition that replace one field value.
+
+        Unless `dry_run`, the object also records the value by predicate.
+        """
         obj = self.object_cache.get(uri)
         if obj is None or self._namespaces_unknown():
             return []
@@ -2180,10 +2500,11 @@ class CIMRepository:
             # else the one the field means on this class.
             held = [p for p in obj._terms if property_name(p) == name]
             predicate = self._field_predicate(rdf_type, name, held) or ontology[name][1]
-        if new_value is None:
-            obj._values_by_predicate.pop(predicate, None)
-        else:
-            obj._values_by_predicate[predicate] = new_value
+        if not dry_run:
+            if new_value is None:
+                obj._values_by_predicate.pop(predicate, None)
+            else:
+                obj._values_by_predicate[predicate] = new_value
 
         # What the object holds is the coerced Python value, while the store
         # holds a term -- "0.050"^^xsd:double, or a plain "true" -- that never
@@ -2220,7 +2541,6 @@ class CIMRepository:
 
     def _deletion_operations(self, obj: DynamicCIMObject) -> list[tuple[str, tuple]]:
         """Return the removals that erase an object and every reference to it."""
-        self._uncache(obj)
         return [("remove", (obj.uri, None, None)), ("remove", (None, None, obj.uri))]
 
     # ======================================================
