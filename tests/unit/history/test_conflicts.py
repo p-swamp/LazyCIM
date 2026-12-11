@@ -36,3 +36,32 @@ def test_a_writer_that_lost_the_race_writes_nothing_and_keeps_its_edit(
     assert dump(backend, LAYOUT.data_graphs) == winner["data"]
     assert a.status().has_changes is True
     assert a.history.head().id == winner["rev"].id
+
+
+def test_a_commit_that_lands_while_the_change_is_netted_is_a_conflict(
+    backend, monkeypatch
+):
+    a = history_repo(backend)
+    b = history_repo(backend)
+    flip_breaker(a)
+    first = a.commit(valid_time=at(1))
+    flip_breaker(a)
+    flip_breaker(b)
+    net = a._net_changeset
+    winner = {}
+
+    def b_commits_meanwhile(*args, **kwargs):
+        changeset = net(*args, **kwargs)
+        winner["rev"] = b.commit(valid_time=at(2))
+        return changeset
+
+    monkeypatch.setattr(a, "_net_changeset", b_commits_meanwhile)
+
+    with pytest.raises(HistoryConflictError) as caught:
+        a.commit(valid_time=at(3))
+
+    assert (caught.value.expected, caught.value.observed) == (
+        first.id,
+        winner["rev"].id,
+    )
+    assert a.history.head().id == winner["rev"].id
