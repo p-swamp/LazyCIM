@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import warnings
 from collections.abc import (
@@ -18,6 +19,7 @@ from datetime import UTC, datetime
 from itertools import groupby
 from operator import itemgetter
 from time import monotonic, perf_counter
+from types import EllipsisType
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -68,6 +70,15 @@ from lazycim.history import (
     profile_of,
     quad,
 )
+from lazycim.history.config import HistoryConfig
+from lazycim.history.errors import (
+    HistoryLayoutError,
+    HistoryNotEnabledError,
+    ReadOnlyRepositoryError,
+)
+from lazycim.history.history import History
+from lazycim.history.store import HistoryStore
+from lazycim.history.vocab import HEAD as HISTORY_HEAD
 from lazycim.lazy import (
     CIMClass,
     CIMField,
@@ -92,6 +103,20 @@ _PACKAGE_DIR = os.path.dirname(__file__)
 
 #: The most IRIs one query that describes a commit's objects binds.
 _HISTORY_CHUNK = 1000
+
+#: Why history cannot run without a graph layout.
+_NO_LAYOUT = (
+    "History needs a graph layout: every quad belongs to a profile. "
+    "Pass graphs='discover' or a GraphLayout"
+)
+_UNDISCOVERABLE = (
+    "This store keeps a LazyCIM history, but none of its graphs is named "
+    "cgmes:model:<keyword>; pass graphs= to CIMRepository"
+)
+_UNRECORDED = (
+    "This store keeps a LazyCIM history, which a commit without history= "
+    "would not record"
+)
 
 
 class CIMRepository:
@@ -155,12 +180,26 @@ class CIMRepository:
         :class:`~lazycim.history.Revision`, once the store holds it. A hook
         that raises is logged, not raised. With a hook, each commit's
         revision is exact, at the cost of one query.
+    read_only : bool
+        Refuse every write: setting a field, creating, adding or deleting an
+        object, and committing each raise
+        :class:`~lazycim.history.ReadOnlyRepositoryError`, and change
+        nothing. Reading and refreshing work as always. ``as_of`` views are
+        read-only.
+    history : bool | HistoryConfig | None
+        Keep a linear, valid-time history of every commit in the store,
+        written in the same request as the data; ``True`` is
+        ``HistoryConfig()``. Off by default. It needs a graph layout and a
+        backend with ``apply()`` and ``update()``. See ``repo.history``.
 
     Raises
     ------
     ValueError
         For `batch_size` below 1, or a namespace or graphs option outside its
-        choices.
+        choices, or a layout with a graph inside the history namespace.
+    HistoryLayoutError
+        With `history`, for a backend without ``apply()`` or ``update()``, or
+        no graph layout.
     """
 
     def __init__(
@@ -177,11 +216,30 @@ class CIMRepository:
         namespace_aliases: str | Mapping[str, str] = "apply",
         graphs: GraphLayout | Mapping[str, str] | str | None = None,
         on_commit: Iterable[Callable[[Revision], None]] = (),
+        read_only: bool = False,
+        history: bool | HistoryConfig | None = None,
     ) -> None:
         if batch_size < 1:
             raise ValueError(f"batch_size must be at least 1, got {batch_size}")
         self._discover_graphs = graphs == "discover"
         self._layout = None if self._discover_graphs else self._graph_layout(graphs)
+        # Without a layout, a store that keeps a history is read through the
+        # layout its graph names spell, since its default graph may be the
+        # union of every graph, history copies included.
+        self._layout_from_history = graphs is None
+        # Whether the store keeps a history, asked once (_store_keeps_history).
+        self._store_history: bool | None = None
+        self._history_config = self._checked_history(history, cim_db, graphs)
+        self._history: History | None = None
+        # What a view of this store's past (as_of) is made with.
+        self._view_settings: dict[str, Any] = {
+            "default_namespace": default_namespace,
+            "batch_size": batch_size,
+            "namespaces": namespaces,
+            "search_order": search_order,
+            "namespace_mode": namespace_mode,
+            "namespace_aliases": namespace_aliases,
+        }
         self._reading_graphs = False
         self._profiles: ProfileIndex | None = None
         self._named_graphs_checked = False
@@ -229,7 +287,10 @@ class CIMRepository:
         self._enumerations: dict[str, bool] = {}
         # The seam a history store plugs into commit(); None sends the runs.
         self._commit_writer: CommitWriter | None = None
+        if self._history_config is not None:
+            self._commit_writer = self._history_writer
         self._on_commit: tuple[Callable[[Revision], None], ...] = tuple(on_commit)
+        self._read_only = read_only
         self.stats = QueryStats()
         self.L = _RepoBoundClasses(self)
         self._extensions = ExtensionRegistry(self)
@@ -253,6 +314,22 @@ class CIMRepository:
         self._expiry.policy = policy
 
     @property
+    def read_only(self) -> bool:
+        """Whether this repository refuses every write."""
+        return self._read_only
+
+    def _check_writable(self, action: str) -> None:
+        """Refuse `action` on a read-only repository, before anything changes.
+
+        Raises
+        ------
+        ReadOnlyRepositoryError
+            When the repository is read-only.
+        """
+        if self._read_only:
+            raise ReadOnlyRepositoryError(action)
+
+    @property
     def namespaces(self) -> NamespaceView:
         """The namespaces this repository knows, as a read-only mapping.
 
@@ -274,11 +351,123 @@ class CIMRepository:
         None reads and writes the store's default graph. With
         ``graphs="discover"``, the first look reads the store's graph names,
         once; a store with no graph named by the convention has no layout.
+        Made with ``graphs=None``, a repository over a store that keeps a
+        LazyCIM history discovers its layout the same way, so that it reads
+        the latest version and never the history's copies.
+
+        Raises
+        ------
+        HistoryLayoutError
+            Made with ``graphs=None``, when the store keeps a history but no
+            graph is named by the convention.
         """
         if self._discover_graphs and self._layout is None:
             self._layout = self._discovered_layout()
             self._discover_graphs = False
+        if self._layout_from_history:
+            if self._store_keeps_history():
+                layout = self._discovered_layout()
+                if layout is None:
+                    raise HistoryLayoutError(_UNDISCOVERABLE)
+                logger.info(
+                    "The store keeps a LazyCIM history; reading its discovered "
+                    "layout {}",
+                    sorted(layout.model),
+                )
+                self._layout = layout
+            self._layout_from_history = False
         return self._layout
+
+    def _store_keeps_history(self) -> bool:
+        """Whether the store has a LazyCIM history head, asked once.
+
+        It looks in the default history namespace: a history kept under
+        another ``HistoryConfig.namespace`` is not found.
+        """
+        if self._store_history is None:
+            meta = HistoryConfig().meta_graph()
+            try:
+                rows = self._query(
+                    f"SELECT ?h WHERE {{ GRAPH <{meta}> {{ <{meta}> <{HISTORY_HEAD}> ?h }} }} "
+                    "LIMIT 1",
+                    kind="history",
+                    scope="named",
+                )
+            except Exception:  # noqa: BLE001
+                # A store that cannot be asked about named graphs (rdflib
+                # raises a bare Exception for GRAPH on a plain graph) keeps none.
+                rows = []
+            self._store_history = bool(rows and rows[0].get("h"))
+        return self._store_history
+
+    @property
+    def history(self) -> History:
+        """The history of this repository's store: its revisions and past views.
+
+        Raises
+        ------
+        HistoryNotEnabledError
+            When the repository was made without ``history=``.
+        HistoryLayoutError
+            With ``graphs="discover"``, when the store has no graph layout.
+        """
+        if self._history_config is None:
+            raise HistoryNotEnabledError()
+        return self._history_engine()
+
+    def _view_options(self) -> dict[str, Any]:
+        """The constructor options a view of this store's past is made with.
+
+        ``default_namespace``, ``batch_size``, ``namespaces``,
+        ``search_order``, ``namespace_mode`` and ``namespace_aliases``, as
+        they were given.
+        """
+        return dict(self._view_settings)
+
+    def _checked_history(
+        self, history: bool | HistoryConfig | None, db: Any, graphs: object
+    ) -> HistoryConfig | None:
+        """The history config ``history=`` gives, once the store can hold it.
+
+        A discovered layout is checked on first use instead, by
+        :meth:`_history_engine`.
+        """
+        if history is None or history is False:
+            return None
+        config = HistoryConfig() if history is True else history
+        missing = [
+            f"{name}()"
+            for name in ("apply", "update")
+            if not callable(getattr(db, name, None))
+        ]
+        if missing:
+            raise HistoryLayoutError(
+                "History needs a backend with apply() and update(); "
+                f"{type(db).__name__} lacks {', '.join(missing)}"
+            )
+        if graphs is None:
+            raise HistoryLayoutError(_NO_LAYOUT)
+        if self._layout is not None:
+            self._layout.validate_reserved(config.namespace)
+        return config
+
+    def _history_engine(self) -> History:
+        """The history, built on first use once the layout is known and checked."""
+        if self._history is None:
+            config = self._history_config
+            assert config is not None  # every caller checked
+            layout = self.graphs
+            if layout is None:
+                raise HistoryLayoutError(_NO_LAYOUT)
+            layout.validate_reserved(config.namespace)
+            store = HistoryStore(
+                config,
+                layout,
+                query=functools.partial(self._query, kind="history", scope="named"),
+                update=self.db.update,
+            )
+            self._history = History(self, store)
+        return self._history
 
     @staticmethod
     def _graph_layout(graphs: object) -> GraphLayout | None:
@@ -1363,6 +1552,7 @@ class CIMRepository:
 
     def add(self, obj: DynamicCIMObject) -> DynamicCIMObject:
         """Register an object (e.g. built off-repository) as created and track it."""
+        self._check_writable("add")
         uri = obj.uri
         if uri is None:
             raise ValueError("Cannot track an object without a URI.")
@@ -1373,6 +1563,7 @@ class CIMRepository:
 
     def delete(self, obj: DynamicCIMObject) -> None:
         """Mark an object for deletion; takes effect on the next `commit()`."""
+        self._check_writable("delete")
         uri = obj.uri
         if uri is None:
             raise ValueError("Cannot delete an object without a URI.")
@@ -1405,13 +1596,22 @@ class CIMRepository:
         ------
         ValueError
             For a naive `valid_time`, before anything is sent.
+        ReadOnlyRepositoryError
+            On a read-only repository.
+        HistoryNotEnabledError
+            Made without ``history=``, when the store keeps a LazyCIM history
+            that the commit would not record; nothing is sent and the edits
+            stay pending. Whether it keeps one is asked once per repository.
         """
+        self._check_writable("commit")
         committed_at = datetime.now(UTC)
         if valid_time is not None and valid_time.utcoffset() is None:
             raise ValueError("valid_time must be timezone-aware")
         valid_time = committed_at if valid_time is None else valid_time.astimezone(UTC)
 
         operations = self._pending_operations()
+        if operations and self._history_config is None and self._store_keeps_history():
+            raise HistoryNotEnabledError(_UNRECORDED)
         layout = self.graphs
         if layout is None and operations:
             self._warn_if_named_graphs()
@@ -1420,6 +1620,16 @@ class CIMRepository:
             (kind, [operation for _kind, operation in run])
             for kind, run in groupby(placed, key=itemgetter(0))
         ]
+
+        writer = self._commit_writer or self._write_runs
+        if writer == self._history_writer:
+            # Read the head before netting: the guard must protect the head the
+            # change set is computed on, or a rival commit landing in between
+            # would pass it.
+            head = self._history_engine()._store.read_head()
+            writer = functools.partial(
+                self._history_writer, expected_head=head.id if head else None
+            )
 
         exact = self._needs_exact_changes()
         if exact:
@@ -1454,7 +1664,7 @@ class CIMRepository:
             ),
             changeset=changeset,
         )
-        revision = (self._commit_writer or self._write_runs)(runs, changeset, draft)
+        revision = writer(runs, changeset, draft)
         self._finish_commit(operations)
         self._run_hooks(revision)
         return revision
@@ -1481,6 +1691,91 @@ class CIMRepository:
         """The commit writer without history: send the runs, keep the draft."""
         self._apply_runs(runs, quads=self.graphs is not None)
         return draft
+
+    def _history_writer(
+        self,
+        runs: list[tuple[str, list[tuple]]],
+        changeset: ChangeSet,
+        draft: Revision,
+        *,
+        expected_head: str | EllipsisType | None = ...,
+    ) -> Revision:
+        """The commit writer with history: the change set in one guarded request.
+
+        The runs are not sent: the exact change set replaces them.
+        :meth:`commit` passes `expected_head`, the head it read before netting
+        the change set; without it, the head is read here.
+        """
+        if expected_head is ...:
+            head = self._history_engine()._store.read_head()
+            expected_head = head.id if head else None
+        return self._commit_changeset(
+            changeset,
+            valid_time=draft.valid_time,
+            source=draft.source,
+            expected_head=expected_head,
+            draft=draft,
+        )
+
+    def _commit_changeset(
+        self,
+        changeset: ChangeSet,
+        *,
+        valid_time: datetime,
+        source: str,
+        expected_head: str | None = None,
+        draft: Revision | None = None,
+    ) -> Revision:
+        """Write a change set as one revision, guarded on the history head.
+
+        It needs no pending edits, so that an imported difference commits the
+        same way. It runs no hooks and clears no caches: its caller does.
+
+        Parameters
+        ----------
+        changeset : ChangeSet
+            The exact change to write.
+        valid_time : datetime
+            When the change is valid; timezone-aware.
+        source : str
+            ``"commit"``, or ``"import:<model urn>"``.
+        expected_head : str | None
+            The head the change was computed on; ``None`` for none.
+        draft : Revision | None
+            The revision as commit built it; built here from `changeset`
+            when ``None``.
+
+        Returns
+        -------
+        Revision
+            The revision as stored, with its seq and previous revision.
+
+        Raises
+        ------
+        ValueError
+            For a naive `valid_time`.
+        BackdatedChangeError, HistoryConflictError
+            When the head forbids the write; nothing is sent.
+        """
+        if valid_time.utcoffset() is None:
+            raise ValueError("valid_time must be timezone-aware")
+        if draft is None:
+            draft = Revision(
+                id=f"urn:uuid:{uuid4()}",
+                seq=-1,
+                previous=None,
+                valid_time=valid_time.astimezone(UTC),
+                committed_at=datetime.now(UTC),
+                source=source,
+                changes=object_changes(
+                    changeset,
+                    lambda iris: self._describe(iris, changeset, query=True),
+                    range_of=self._ontology.declared_range,
+                    is_enumeration=self._is_enumeration,
+                ),
+                changeset=changeset,
+            )
+        return self._history_engine()._store.commit(changeset, draft, expected_head)
 
     def _known_quads(
         self, objects: Iterable[DynamicCIMObject], layout: GraphLayout | None
@@ -1989,6 +2284,7 @@ class CIMRepository:
         self, class_name: str, namespace: str | None, fields: dict[str, Any]
     ) -> DynamicCIMObject:
         """Build, validate, and track a new ontology-driven object (used by `repo.L`)."""
+        self._check_writable(f"creating {class_name}")
         class_iri = self._creation_class(class_name, namespace)
         if class_iri is None:
             raise ValueError(
@@ -2161,6 +2457,7 @@ class CIMRepository:
         uri = obj.uri
         if uri is None or old_value == new_value or uri in self._created:
             return
+        self._check_writable(f"setting {name}")
         field_changes = self._modified.setdefault(uri, {})
         self._edit_count += 1
         self._edited_at[uri, name] = self._edit_count
@@ -2299,6 +2596,7 @@ class CIMRepository:
             setattr(obj, key, value)
             return
         name = property_name(predicate)
+        self._check_writable(f"setting {name}")
         fields = type(obj)._ontology_fields
         if fields and name not in fields:
             raise AttributeError(
@@ -2720,13 +3018,19 @@ class CIMRepository:
         reverse: dict[str, list[dict[str, str]]] = {uri: [] for uri in uris}
 
         # With named graphs, each value says which graph holds it: that is the
-        # graph an edit replaces it in. The query reads every named graph and
-        # the values of other graphs are dropped here: a dataset clause would
-        # do the same, but makes Oxigraph two to three times slower.
+        # graph an edit replaces it in. The store may hold other graphs, such
+        # as the history's snapshots, each repeating the subject's values:
+        # VALUES keeps the query to the data graphs, without a dataset clause,
+        # which makes Oxigraph two to three times slower. Values of other
+        # graphs are still dropped here.
         layout = self.graphs
         in_graphs = layout is not None
         data_graphs = frozenset(layout.data_graphs) if layout else frozenset()
-        triple = "GRAPH ?g { ?s ?p ?o . }" if in_graphs else "?s ?p ?o ."
+        triple = (
+            f"{values_block('?g', layout.data_graphs)} GRAPH ?g {{ ?s ?p ?o . }}"
+            if layout is not None
+            else "?s ?p ?o ."
+        )
 
         for start in range(0, len(uris), self.batch_size):
             chunk = uris[start : start + self.batch_size]

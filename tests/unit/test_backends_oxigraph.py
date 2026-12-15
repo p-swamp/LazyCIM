@@ -211,6 +211,19 @@ def test_a_query_without_graph_sees_every_graph_only_in_union_mode():
     assert plain.execute(query)["boolean"] is False
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        f"ASK FROM <{EQ}> {{ ?s <{CIM}Switch.open> ?o }}",
+        f"ASK FROM NAMED <{EQ}> {{ GRAPH ?g {{ ?s <{CIM}Switch.open> ?o }} }}",
+    ],
+    ids=["from", "from-named"],
+)
+def test_a_dataset_clause_limits_the_query_in_union_mode_too(query, union):
+    # Switch.open is stated in SSH only.
+    assert cgmes_store(union=union).execute(query)["boolean"] is False
+
+
 def test_a_plain_literal_has_no_datatype_in_the_result():
     backend = OxigraphBackend()
     backend.update('INSERT DATA { <urn:a> <urn:p> "x" }')

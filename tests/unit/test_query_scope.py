@@ -48,14 +48,22 @@ def workload(repo: CIMRepository, store: RecordingRDFStore) -> None:
 
 def test_with_no_dataset_the_queries_are_unchanged(repo, store):
     workload(repo, store)
-    plain = list(store.queries)
+    plain = without_history_probe(store.queries)
 
     fresh = RecordingRDFStore(store.graph)
     marked = CIMRepository(fresh, default_namespace=CIM)
     marked._dataset_clause = lambda kind, scope=None: ""
     workload(marked, fresh)
 
-    assert fresh.queries == plain
+    assert without_history_probe(fresh.queries) == plain
+
+
+def without_history_probe(queries: list[str]) -> list[str]:
+    """The queries but the one asking, once and wherever the layout is first
+    looked at, whether the store keeps a LazyCIM history."""
+    probes = [q for q in queries if "urn:lazycim:history:meta" in q]
+    assert len(probes) == 1
+    return [q for q in queries if q not in probes]
 
 
 def test_every_query_passes_through_the_dataset_clause(repo, store):

@@ -92,3 +92,31 @@ def test_a_layout_is_a_value():
 
     assert first == GraphLayout(model={"EQ": EQ})
     assert hash(first) == hash(GraphLayout(model={"EQ": EQ}))
+
+
+def test_a_layout_outside_the_history_namespace_is_accepted():
+    layout = GraphLayout(
+        model={"EQ": "cgmes:model:EQ"}, schema={"EQ": "cgmes:schema:EQ"}
+    )
+
+    layout.validate_reserved("urn:lazycim:history:")
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        GraphLayout(model={"EQ": "urn:lazycim:history:EQ"}),
+        GraphLayout(
+            model={"EQ": "cgmes:model:EQ"}, schema={"EQ": "urn:lazycim:history:s"}
+        ),
+        GraphLayout(model={"EQ": "cgmes:model:EQ"}, unowned="urn:lazycim:history:x"),
+    ],
+    ids=["data", "schema", "unowned"],
+)
+def test_a_graph_inside_the_history_namespace_is_refused(layout):
+    with pytest.raises(
+        ValueError,
+        match=r"^urn:lazycim:history:\S+ is inside the history namespace "
+        r"urn:lazycim:history:, which LazyCIM reserves for its own graphs$",
+    ):
+        layout.validate_reserved("urn:lazycim:history:")

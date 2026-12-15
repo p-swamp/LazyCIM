@@ -5,7 +5,7 @@ from rdflib import Graph, Literal, URIRef
 
 from lazycim import CIMRepository, F, L
 from lazycim.constants import RDF_TYPE
-from lazycim.sparql import iri, literal, values_block, with_dataset
+from lazycim.sparql import has_dataset_clause, iri, literal, values_block, with_dataset
 
 from ..conftest import RecordingRDFStore
 from ..fixtures.graphs import CIM, graph_from_triples
@@ -350,3 +350,32 @@ def test_no_dataset_leaves_the_query_as_it_is():
     query = "SELECT ?s WHERE { ?s ?p ?o }"
 
     assert with_dataset(query, "") is query
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT ?s FROM <urn:g> WHERE { ?s ?p ?o }",
+        "SELECT ?s from named <urn:g> { GRAPH ?g { ?s ?p ?o } }",
+        "ASK FROM <urn:g> { ?s ?p ?o }",
+    ],
+)
+def test_a_dataset_clause_is_found_before_the_where_clause(query):
+    assert has_dataset_clause(query) is True
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT ?from WHERE { ?from ?p ?o }",
+        "SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = 'FROM') }",
+        "PREFIX from: <urn:from#> SELECT ?s WHERE { ?s from:p ?o }",
+        "# FROM <urn:g>\nSELECT ?s WHERE { ?s ?p ?o }",
+        'SELECT ?s WHERE { ?s ?p "FROM <urn:g>" }',
+        "SELECT ?s WHERE { { SELECT ?s FROM <urn:g> WHERE { ?s ?p ?o } } }",
+    ],
+)
+def test_from_in_a_name_string_comment_or_the_where_clause_is_no_dataset_clause(
+    query,
+):
+    assert has_dataset_clause(query) is False

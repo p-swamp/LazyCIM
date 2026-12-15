@@ -254,17 +254,20 @@ def test_an_aware_valid_time_is_kept_in_utc():
 FAST_PATH_COMMIT_QUERIES = 2
 
 
-def test_a_commit_without_hooks_makes_no_history_query():
+def test_a_commit_without_hooks_nets_nothing_against_the_store():
     backend = DatasetSparqlBackend(cgmes_dataset(union=False))
     repo = make(backend)
     terminal = repo.query(L.Terminals).first()
     terminal.ConductingEquipment = repo.query(L.Breakers).first()  # a reference
     repo.query(L.Breakers).first().open = True
+    # Whether the store keeps a LazyCIM history: asked once per repository,
+    # by its first commit, and not part of the fast path measured here.
+    assert repo._store_keeps_history() is False
     before = repo.stats.queries
 
     repo.commit()
 
-    assert repo.stats.by_kind["history"] == 0
+    assert repo.stats.by_kind["history"] == 1  # that question; no netting
     assert repo.stats.queries - before == FAST_PATH_COMMIT_QUERIES
     assert len(backend.updates) == 1
 
@@ -361,10 +364,12 @@ def test_hooks_make_the_revision_exact_at_one_presence_query():
         DatasetSparqlBackend(cgmes_dataset(union=False)), on_commit=[lambda r: None]
     )
     repo.query(L.Breakers).first().open = True
+    repo._store_keeps_history()  # asked once per repository, not by netting
+    before = repo.stats.by_kind["history"]
 
     repo.commit()
 
-    assert repo.stats.by_kind["history"] == 1
+    assert repo.stats.by_kind["history"] - before == 1
 
 
 @pytest.mark.parametrize("fails", [True, False], ids=["write-fails", "nothing-pending"])

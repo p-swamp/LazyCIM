@@ -99,11 +99,13 @@ def test_namespaces_describes_what_the_store_declares():
 def test_discovery_is_one_query_and_waits_for_the_first_look():
     store = mixed_store()
     repo = CIMRepository(store, default_namespace=CIM)
+    repo.graphs  # without a layout: whether the store keeps a history, asked once
+    before = store.query_count
 
     repo.namespaces
     repo.namespaces
 
-    assert store.query_count == 1
+    assert store.query_count - before == 1
 
 
 def test_the_explicit_mode_describes_the_names_it_was_given_without_a_query():
@@ -119,23 +121,27 @@ def test_the_explicit_mode_describes_the_names_it_was_given_without_a_query():
 def test_invalidating_the_caches_discovers_again():
     store = mixed_store()
     repo = CIMRepository(store, default_namespace=CIM)
+    repo.graphs  # without a layout: whether the store keeps a history, asked once
+    before = store.query_count
     repo.namespaces
 
     repo.invalidate_caches()
     repo.namespaces
 
-    assert store.query_count == 2
+    assert store.query_count - before == 2
 
 
 def test_keeping_the_ontology_keeps_the_discovered_namespaces():
     store = mixed_store()
     repo = CIMRepository(store, default_namespace=CIM)
+    repo.graphs  # without a layout: whether the store keeps a history, asked once
+    before = store.query_count
     repo.namespaces
 
     repo.invalidate_caches(ontology=False)
     repo.namespaces
 
-    assert store.query_count == 1
+    assert store.query_count - before == 1
 
 
 def test_a_store_without_an_ontology_has_the_default_namespace_only():

@@ -142,6 +142,9 @@ class DynamicCIMObject(BaseModel):
                 "ontology-defined fields may be created or modified."
             )
 
+        if repo is not None:
+            # Before the value changes: a read-only repository keeps it.
+            repo._check_writable(f"setting {name}")
         old_value = getattr(self, name, None) if repo is not None else None
         super().__setattr__(name, value)
         if repo is not None:

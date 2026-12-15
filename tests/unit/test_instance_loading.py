@@ -221,6 +221,8 @@ def test_loading_an_object_traces_its_queries_and_materialization(captured_logs)
     # Each query is logged with its kind, then its text on the following lines.
     executed = [message.partition("\n") for message in traces if "query:" in message]
     assert [heading for heading, _, _ in executed] == [
+        # Without a layout: whether the store keeps a LazyCIM history, once.
+        "Executing history query:",
         "Executing instance query:",
         "Executing instance query:",
         # The whole schema, read once.
@@ -229,7 +231,7 @@ def test_loading_an_object_traces_its_queries_and_materialization(captured_logs)
         # the alias of another class.
         "Executing ontology query:",
     ]
-    assert "SELECT ?s ?p ?o" in executed[0][2]
+    assert "SELECT ?s ?p ?o" in executed[1][2]
 
 
 def test_an_untyped_resource_asks_the_ontology_nothing():
