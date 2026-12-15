@@ -45,6 +45,7 @@ for name in (
 | `NamespaceInfo`, `NamespaceView`, `NamespaceAlias`, `NamespaceWarning`, `NamespaceAliasWarning`, `AmbiguousNameError` | The namespace registry and what it warns about | [Namespaces](namespaces.md) |
 | `ChangeStatus` | A snapshot of pending changes | [Changes and stats](changes.md) |
 | `ChangeToken` | A fingerprint of the store, to detect changes | [Changes and stats](changes.md) |
+| `lazycim.history` | What a commit changed: `Revision`, `ObjectChange`, `ChangeSet` | [Commit revisions](history.md) |
 | `lazycim.export` | Writing a model back as its CGMES files | [Export](export.md) |
 | `lazycim.sim` | Turning a model into a simulator's input | [Simulator models](sim.md) |
 | `lazycim.frame` | A query result that can be brought up to date | [Live frames](frames.md) |

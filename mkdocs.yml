@@ -173,6 +173,7 @@ nav:
       - Backends: api/backends.md
       - Demo data: api/demo.md
       - Changes and stats: api/changes.md
+      - Commit revisions: api/history.md
       - Export: api/export.md
       - Named graphs: api/named-graphs.md
       - Namespaces: api/namespaces.md
